@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Shell } from "@/components/shell";
@@ -10,6 +11,7 @@ function displayCount(value: number | null) {
 }
 
 export default async function ManagedProcessPage({ params }: PageProps<"/manage/[id]">) {
+  if (process.env.WORKSHAPE_SHOW_MANAGEMENT !== "1") redirect("/processes");
   const actor = await requireActor();
   const { id } = await params;
   let item;

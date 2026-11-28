@@ -4,11 +4,10 @@ import { logout, returnToTestOwner, switchTestProfile } from "../../app/actions"
 import { roleLabel, type Actor } from "@/lib/accounts";
 import { testProfileActor, testProfiles } from "@/lib/test-profiles";
 import { currentWebSession } from "@/lib/web-auth";
-import { listEditableProcesses } from "@/lib/workflow";
 import { Brand } from "./brand";
+import { AiSidebar } from "./ai-sidebar";
 
 export async function Shell({ actor, section, children }: { actor: Actor; section: "home" | "work" | "processes" | "manage" | "accounts" | "account"; children: ReactNode }) {
-  const showManagement = actor.role === "function_owner" || (actor.role === "hr" && listEditableProcesses(actor).length > 0);
   const session = await currentWebSession();
   const profiles = session?.canUseTestProfiles && !session.impersonating
     ? testProfiles.filter(({ key }) => testProfileActor(key)) : [];
@@ -20,11 +19,11 @@ export async function Shell({ actor, section, children }: { actor: Actor; sectio
         <nav aria-label="Main navigation">
           <Link href="/" aria-current={section === "home" ? "page" : undefined}>Home</Link>
           <Link href="/work" aria-current={section === "work" ? "page" : undefined}>Work queue</Link>
-          <Link href="/processes" aria-current={section === "processes" ? "page" : undefined}>Processes</Link>
-          {showManagement && <Link href="/manage" aria-current={section === "manage" ? "page" : undefined}>Management</Link>}
+          <Link href="/processes" aria-current={section === "processes" ? "page" : undefined}>Apps</Link>
           {actor.role === "function_owner" && <Link href="/accounts" aria-current={section === "accounts" ? "page" : undefined}>Accounts</Link>}
         </nav>
         <div className="user-area">
+          {process.env.OPENAI_API_KEY && <AiSidebar key={actor.id} actorId={actor.id} canCreate={actor.role === "function_owner"} />}
           <button type="button" className="account-trigger" popoverTarget="workspace-account" aria-label="Account options">
             <span className="user-avatar" aria-hidden="true">{actor.name.trim().slice(0, 1).toUpperCase()}</span>
             <span className="account-trigger-name">{actor.name}</span>

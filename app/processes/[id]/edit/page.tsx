@@ -16,7 +16,7 @@ export default async function EditProcessPage({ params, searchParams }: PageProp
   const { publishedVersion, hasChanges: _hasChanges, ...initial } = record;
   return <Shell actor={actor} section={from === "manage" ? "manage" : "processes"}>
     <Link className="text-link back-link" href={from === "manage" ? `/manage/${id}` : "/processes"}>
-      {from === "manage" ? "← Process health" : "← Processes"}</Link>
+      {from === "manage" ? "← Process health" : "← Apps"}</Link>
     <ProcessEditor initial={initial} accounts={hrAccounts()} canPublish={actor.role === "function_owner"}
       aiAvailable={Boolean(process.env.OPENAI_API_KEY)}
       publishedVersion={publishedVersion} publishedDefinition={publishedVersion ? publishedProcess(id).definition : undefined}

@@ -1,10 +1,11 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { devLauncherAllowed, devProfile } from "@/lib/dev-profiles";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { authenticate, changePassword, createSession, PasswordError, revokeSession, sessionDuration, type Actor } from "@/lib/accounts";
-import { assignProcessQuestion, decideCase, delegateCase, provisionAccount, readNotification, resolveProcessQuestion,
+import { assignProcessDomain, assignProcessQuestion, createDomain, decideCase, delegateCase, provisionAccount, readNotification, resolveProcessQuestion,
   revokeCaseDelegation, revokeProcessQuestionAssignment, saveDefinition, submitRequest, updateProcessLink, WorkflowError } from "@/lib/workflow";
 import { currentWebSession, requireActor, sessionCookie, testProfileCookie } from "@/lib/web-auth";
 import { testProfileActor, testProfileCookieValue } from "@/lib/test-profiles";
@@ -27,6 +28,17 @@ export async function login(_state: ActionState, data: FormData): Promise<Action
   jar.set(sessionCookie, createSession(actor.id), {
     httpOnly: true, secure: process.env.WORKSHAPE_PUBLIC_URL?.startsWith("https://") === true,
     sameSite: "lax", path: "/", maxAge: sessionDuration,
+  });
+  redirect("/");
+}
+
+export async function loginAsDevProfile(data: FormData) {
+  if (!devLauncherAllowed(await headers())) throw new Error("Development sign-in is unavailable.");
+  const actor = devProfile(String(data.get("profile") ?? ""));
+  const jar = await cookies();
+  jar.delete(testProfileCookie);
+  jar.set(sessionCookie, createSession(actor.id), {
+    httpOnly: true, secure: false, sameSite: "lax", path: "/", maxAge: sessionDuration,
   });
   redirect("/");
 }
@@ -111,6 +123,20 @@ export async function assignDraftQuestion(data: FormData) {
 export async function revokeDraftQuestionAssignment(data: FormData) {
   const actor = await requireActor();
   try { return { revoked: revokeProcessQuestionAssignment(actor, Number(data.get("assignmentId"))) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function addAppDomain(name: string) {
+  const actor = await requireActor();
+  try { return { domain: createDomain(actor, name) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function setAppDomain(processId: string, domainId: string | null) {
+  const actor = await requireActor();
+  if (!z.uuid().safeParse(processId).success || (domainId && !z.uuid().safeParse(domainId).success))
+    return { error: "Choose a valid app and domain." };
+  try { return { changed: assignProcessDomain(actor, processId, domainId) }; }
   catch (error) { return { error: message(error) }; }
 }
 

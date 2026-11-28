@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { answerProcessQuestion, assignDraftQuestion, revokeDraftQuestionAssignment, saveProcess } from "../../app/actions";
@@ -32,7 +32,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   ownershipEvents: { id: number; fromName: string | null; toName: string; changedBy: string; when: string }[];
   questionHistory: QuestionResolution[];
   questionAssignments: QuestionAssignment[];
-  initialStartMode?: "template" | "import";
+  initialStartMode?: "template" | "import" | "ai";
   initialTemplate?: string | null;
 }) {
   const router = useRouter();
@@ -40,9 +40,20 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   const [version, setVersion] = useState(publishedVersion);
   const [savedDraft, setSavedDraft] = useState(JSON.stringify(initial));
   const [description, setDescription] = useState("");
+  useEffect(() => {
+    if (initial.id || initialStartMode !== "ai") return;
+    try {
+      const key = `workshape-ai-draft:${initial.ownerId}`;
+      const handoff = sessionStorage.getItem(key);
+      if (handoff) {
+        setDescription(handoff.slice(0, 1000));
+        sessionStorage.removeItem(key);
+      }
+    } catch { /* The editor remains available for manual entry. */ }
+  }, [initial.id, initial.ownerId, initialStartMode]);
   const [selectedTemplate, setSelectedTemplate] = useState(initialTemplate);
   const [startMode, setStartMode] = useState<"template" | "ai" | "import" | "blank">(initialStartMode);
-  const [showStartOptions, setShowStartOptions] = useState(!initialTemplate && initialStartMode !== "import");
+  const [showStartOptions, setShowStartOptions] = useState(!initialTemplate && initialStartMode === "template");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -93,7 +104,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
     ...publishedDefinition.fields.filter((field) => !currentFields.has(field.key)).map((field) => `Removed field: ${field.label}`),
     ...draft.fields.filter((field) => priorFields.has(field.key) &&
       JSON.stringify(field) !== JSON.stringify(priorFields.get(field.key))).map((field) => `Changed field: ${field.label || field.key}`),
-    ...(draft.name !== publishedDefinition.name ? ["Changed process name"] : []),
+    ...(draft.name !== publishedDefinition.name ? ["Changed app name"] : []),
     ...(draft.purpose !== publishedDefinition.purpose ? ["Changed purpose"] : []),
     ...(JSON.stringify(rule) !== JSON.stringify(publishedDefinition.escalation) ? ["Changed routing: " + ruleLabel(draft)] : []),
   ] : [];
@@ -253,7 +264,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       try {
         const result = await saveProcess(input, publish);
         if (!result.saved) {
-          report(result.error ?? "Could not save the process.");
+          report(result.error ?? "Could not save the app.");
           return;
         }
         const next = { ...input, id: result.saved.id, revision: result.saved.revision };
@@ -264,7 +275,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         if (!input.id) window.history.replaceState(null, "", `/processes/${next.id}/edit`);
         else router.refresh();
       } catch {
-        report("The process could not be saved. Try again.");
+        report("The app could not be saved. Try again.");
       }
     });
   }
@@ -354,7 +365,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
 
   return <>
     <header className="page-heading editor-heading">
-      <div><h1>{input.id ? draft.name || "Untitled process" : "New process"}</h1>
+      <div><h1>{input.id ? draft.name || "Untitled app" : "New app"}</h1>
         <p>{version ? `Published version ${version}` : "Draft"}{unsaved && " · Unsaved changes"}
           {!canPublish && ownerName && ` · Owned by ${ownerName}`}
           {input.id && version && <> · <Link className="text-link" href={`/processes?view=map&process=${input.id}`}>View on map</Link></>}
@@ -415,7 +426,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         {aiAvailable && (input.id || startMode === "ai") && <details className="editor-section editor-ai" open={!input.id}>
           <summary>Draft with AI</summary>
           <form className="stack" onSubmit={generate}>
-            <label>Describe the process
+            <label>Describe the app
               <textarea rows={3} minLength={12} maxLength={6000} required value={description}
                 onChange={(event) => setDescription(event.target.value)} disabled={busy}
                 aria-describedby="description-hint" />
@@ -426,15 +437,15 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         </details>}
         <fieldset className="editor-fields" disabled={busy}>
           <section id="process-details" className="editor-section">
-            <h2 ref={detailsHeading} tabIndex={-1}>Process details</h2>
+            <h2 ref={detailsHeading} tabIndex={-1}>App details</h2>
             <div className="stack">
-              <label>Process name<input value={draft.name} maxLength={100}
+              <label>App name<input value={draft.name} maxLength={100}
                 onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
               <label>Purpose<textarea value={draft.purpose} rows={2} maxLength={1000}
                 onChange={(event) => setDraft({ ...draft, purpose: event.target.value })} /></label>
-              {canPublish && <><label>Process owner<select value={input.ownerId} onChange={(event) => setInput({ ...input, ownerId: event.target.value })}>
+              {canPublish && <><label>App owner<select value={input.ownerId} onChange={(event) => setInput({ ...input, ownerId: event.target.value })}>
                   {accounts.map((account) => <option value={account.id} key={account.id}>{account.name}</option>)}
-                </select></label>{input.id && <p className="field-hint">The owner can edit this process and manage its links.</p>}</>}
+                </select></label>{input.id && <p className="field-hint">The owner can edit this app and manage its links.</p>}</>}
               {ownershipEvents.length > 0 && <details className="ownership-history">
                 <summary>Ownership history</summary>
                 <ol>{ownershipEvents.map((event) => <li key={event.id}>
@@ -518,12 +529,12 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
                 disabled={busy} /></label>
               <label>Applies to<select value={questionTargets[index] ?? "process"} disabled={busy}
                 onChange={(event) => setQuestionTargets((current) => ({ ...current, [index]: event.target.value }))}>
-                <option value="process">Process details</option><option value="routing">Routing</option>
+                <option value="process">App details</option><option value="routing">Routing</option>
                 {draft.fields.map((field) => <option key={field.key} value={`field:${field.key}`}>Field: {field.label || field.key}</option>)}
               </select></label>
               <button type="button" className="button button-secondary" disabled={busy || !input.id || unsaved || !(questionAnswers[index] ?? "").trim()}
                 onClick={() => void resolveQuestion(index)}>{resolvingIndex === index ? "Recording…" : "Record answer"}</button>
-              <div className="question-delegation"><p className="field-hint">Delegate this answer only. The assignee cannot edit or publish the process.</p>
+              <div className="question-delegation"><p className="field-hint">Delegate this answer only. The assignee cannot edit or publish the app.</p>
                 <label>Assign to<select value={assignmentPeople[index] ?? ""} disabled={busy}
                   onChange={(event) => setAssignmentPeople((current) => ({ ...current, [index]: event.target.value }))}>
                   <option value="">Choose an HR colleague</option>
@@ -548,7 +559,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
           </details>}
         </section>}
       </div>
-      <aside id="process-preview" className="panel editor-preview" aria-label="Process preview">
+      <aside id="process-preview" className="panel editor-preview" aria-label="App preview">
         <div className="editor-preview-header"><h2>Preview</h2>
           <div className="workspace-views editor-preview-views" role="group" aria-label="Preview options">
             <button type="button" aria-pressed={previewView === "intake"} onClick={() => setPreviewView("intake")}>Form</button>

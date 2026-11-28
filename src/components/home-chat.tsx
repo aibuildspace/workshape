@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-type ChatAnswer = { answer: string; links: { id: string; name: string }[]; showWorkQueue?: boolean; providerUnavailable?: boolean };
+type ChatAnswer = { answer: string; links: { id: string; name: string }[]; showWorkQueue?: boolean; providerUnavailable?: boolean;
+  createProcessDescription?: string | null };
 type Message = { role: "user" | "assistant"; content: string; result?: ChatAnswer };
 
-export function HomeChat({ aiConfigured }: { aiConfigured: boolean }) {
+export function HomeChat({ actorId, canCreate, aiConfigured }: { actorId: string; canCreate: boolean; aiConfigured: boolean }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
@@ -50,12 +51,8 @@ export function HomeChat({ aiConfigured }: { aiConfigured: boolean }) {
     }
   }
 
-  return <section className="panel home-chat" aria-labelledby="home-chat-title">
-    <header className="home-panel-heading">
-      <h2 id="home-chat-title">Ask Workshape</h2>
-      {messages.length > 0 && <button className="button button-text home-chat-fresh" type="button" onClick={startFresh}
-        disabled={pending}>New chat</button>}
-    </header>
+  return <section className={`home-chat${messages.length || pending ? " has-messages" : ""}`} aria-labelledby="home-chat-title">
+    <h2 className="sr-only" id="home-chat-title">Ask Workshape</h2>
     {(messages.length > 0 || pending) && <div className="home-chat-body" ref={bodyRef}>
       <ol className="home-chat-messages" aria-live="polite" aria-relevant="additions">{messages.map((message, index) => <li
         key={index} className={`home-chat-message home-chat-${message.role}`}>
@@ -65,12 +62,18 @@ export function HomeChat({ aiConfigured }: { aiConfigured: boolean }) {
           <Link className="text-link" href={`/processes/${link.id}/request?from=home`}>{link.name} <span aria-hidden="true">→</span></Link>
         </li>)}</ul> : null}
         {message.result?.showWorkQueue && <Link className="text-link" href="/work">Open work queue <span aria-hidden="true">→</span></Link>}
+        {canCreate && message.result?.createProcessDescription && <Link className="text-link" href="/processes/new?start=ai" onClick={() => {
+          try { sessionStorage.setItem(`workshape-ai-draft:${actorId}`, message.result?.createProcessDescription ?? ""); }
+          catch { /* The editor remains available for manual entry. */ }
+        }}>Open AI app draft <span aria-hidden="true">→</span></Link>}
       </li>)}</ol>
-      {pending && <p className="home-chat-thinking" role="status">Finding a process…</p>}
+      {pending && <>
+        <div className="home-chat-message home-chat-user home-chat-pending"><p>{draft}</p></div>
+        <p className="home-chat-thinking" role="status">Finding a process…</p>
+      </>}
     </div>}
     <form ref={formRef} className="home-chat-form" onSubmit={send}>
       <label htmlFor="home-chat-input">What do you need to request?</label>
-      <div className="home-chat-composer">
         <textarea ref={inputRef} id="home-chat-input" rows={2} maxLength={1000} value={draft}
           onChange={(event) => { setDraft(event.target.value); if (error) setError(""); }}
           onKeyDown={(event) => {
@@ -79,13 +82,16 @@ export function HomeChat({ aiConfigured }: { aiConfigured: boolean }) {
               if (draft.trim() && !pending) formRef.current?.requestSubmit();
             }
           }}
-          placeholder="I need to request leave"
-          aria-describedby={!aiConfigured ? "home-chat-search-mode" : undefined} disabled={pending} required />
+          placeholder="Ask about a request or look for an app"
+          aria-describedby="home-chat-search-mode" disabled={pending} required />
+      {error && <p className="notice error" role="alert">{error}</p>}
+      <div className="home-chat-submit">
+        <small id="home-chat-search-mode">{aiConfigured ? "Find a published app or ask how a process works." : "Searches published forms by name and purpose."}</small>
+        {messages.length > 0 && <button className="button button-text home-chat-fresh" type="button" onClick={startFresh}
+          disabled={pending}>New chat</button>}
         <button className="button button-primary" disabled={pending || !draft.trim()}>
           {pending ? "Sending…" : "Send"}</button>
       </div>
-      {!aiConfigured && <p id="home-chat-search-mode" className="home-chat-mode">Searches published forms by name and purpose.</p>}
-      {error && <p className="notice error" role="alert">{error}</p>}
     </form>
   </section>;
 }

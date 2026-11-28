@@ -36,17 +36,17 @@ export default async function AccountsPage() {
       </details>
     </div>
     <section className="panel account-ownership" aria-labelledby="account-ownership-title">
-      <div className="section-heading"><div><h2 id="account-ownership-title">Process ownership</h2>
-        <p className="muted">Manage ownership in the process editor.</p></div></div>
+      <div className="section-heading"><div><h2 id="account-ownership-title">App ownership</h2>
+        <p className="muted">Manage ownership in the app editor.</p></div></div>
       {processes.length ? <div className="case-table-scroll"><table className="case-table ownership-table">
-          <caption className="sr-only">Processes and their current owners</caption>
-          <thead><tr><th scope="col">Process</th><th scope="col">Owner</th><th scope="col">Publication</th></tr></thead>
+          <caption className="sr-only">Apps and their current owners</caption>
+          <thead><tr><th scope="col">App</th><th scope="col">Owner</th><th scope="col">Publication</th></tr></thead>
           <tbody>{processes.map((process) => <tr key={process.id}>
             <td><Link className="text-link" href={`/processes/${process.id}/edit`}>{processTitle(process.name)}</Link></td>
             <td>{process.ownerName}<small className="row-compact-meta">{process.version ? `Version ${process.version}` : "Draft"}</small></td>
             <td>{process.version ? `Version ${process.version}` : "Draft"}</td>
           </tr>)}</tbody>
-        </table></div> : <p className="account-ownership-empty muted">No processes have been created yet.</p>}
+        </table></div> : <p className="account-ownership-empty muted">No apps have been created yet.</p>}
     </section>
   </Shell>;
 }

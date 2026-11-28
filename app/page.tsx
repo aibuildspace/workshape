@@ -4,11 +4,10 @@ import { HomeApps } from "@/components/home-apps";
 import { Status } from "@/components/case-display";
 import { Shell } from "@/components/shell";
 import { requestManagerId } from "@/lib/accounts";
-import { managementHighlights } from "@/lib/management";
 import { processTitle } from "@/lib/process";
 import { processTemplates } from "@/lib/process-templates";
 import { requireActor } from "@/lib/web-auth";
-import { listAssignedProcessQuestions, listCases, listEditableProcesses, listManagedProcesses, listPublishedProcesses } from "@/lib/workflow";
+import { listAssignedProcessQuestions, listCases, listEditableProcesses, listPublishedProcesses } from "@/lib/workflow";
 
 export default async function HomePage() {
   const actor = await requireActor();
@@ -22,17 +21,13 @@ export default async function HomePage() {
   const actions = listCases(actor).filter((item) => item.needsAction);
   const questions = listAssignedProcessQuestions(actor);
   const actionCount = actions.length + questions.length;
-  const managed = actor.role === "function_owner" || actor.role === "hr" ? listManagedProcesses(actor) : [];
-  const processSignals = managementHighlights(managed, canCreate);
   return <Shell actor={actor} section="home">
     <header className="home-heading">
-      <h1>Workspace</h1>
-      {canCreate && <Link className="button button-primary" href="/processes/new"><span aria-hidden="true">+</span> New process</Link>}
+      <h1>What can I help with, {actor.name.split(" ")[0]}?</h1>
+      <HomeChat key={actor.id} actorId={actor.id} canCreate={canCreate} aiConfigured={Boolean(process.env.OPENAI_API_KEY)} />
     </header>
     <div className="home-grid">
-      <div className="home-main">
-        <HomeChat key={actor.id} aiConfigured={Boolean(process.env.OPENAI_API_KEY)} />
-        <HomeApps apps={apps} canSubmit={canSubmit} emptyState={canCreate && <div className="home-starters">
+        <HomeApps apps={apps} canSubmit={canSubmit} canCreate={canCreate} emptyState={canCreate && <div className="home-starters">
           <h3>Start with a template</h3>
           <ul className="home-starter-list">
             {processTemplates.map((template) => <li key={template.id}>
@@ -43,7 +38,6 @@ export default async function HomePage() {
             </li>)}
           </ul>
         </div>} />
-      </div>
       <div className="home-side">
         <section className="panel home-actions" aria-labelledby="home-actions-title">
           <div className="home-panel-heading">
@@ -65,14 +59,6 @@ export default async function HomePage() {
             <p>No requests or draft questions need your action.</p>
           </div>}
         </section>
-        {managed.length > 0 && <section className="panel home-process-signals" aria-labelledby="home-process-signals-title">
-          <div className="home-panel-heading"><h2 id="home-process-signals-title">Process health</h2>
-            <Link className="text-link" href="/manage">Management <span aria-hidden="true">→</span></Link></div>
-          {processSignals.length ? <ul className="home-action-list">{processSignals.slice(0, 3).map((signal) =>
-            <li key={signal.processId}><Link href={signal.href}><strong>{processTitle(signal.processName)}</strong>
-              <span>{signal.title}</span></Link></li>)}</ul> :
-            <p className="home-action-empty">No open draft questions, unpublished changes, or cases waiting 48 hours.</p>}
-        </section>}
       </div>
     </div>
   </Shell>;

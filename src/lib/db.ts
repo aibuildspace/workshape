@@ -25,6 +25,12 @@ export function db() {
       password_hash TEXT NOT NULL,
       oauth_subject TEXT UNIQUE
     );
+    CREATE TABLE IF NOT EXISTS domains (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id),
@@ -161,6 +167,10 @@ export function db() {
   const eventColumns = database.prepare("PRAGMA table_info(case_events)").all() as { name: string }[];
   if (!eventColumns.some((column) => column.name === "clarification_reason")) {
     database.exec("ALTER TABLE case_events ADD COLUMN clarification_reason TEXT");
+  }
+  const processColumns = database.prepare("PRAGMA table_info(processes)").all() as { name: string }[];
+  if (!processColumns.some((column) => column.name === "domain_id")) {
+    database.exec("ALTER TABLE processes ADD COLUMN domain_id TEXT REFERENCES domains(id)");
   }
   connection = database;
   return database;
