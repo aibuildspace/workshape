@@ -13,7 +13,7 @@ npm run dev
 
 Open [Workshape at localhost](http://127.0.0.1:3000). The app starts with an empty database at `data/workshape.sqlite`. Set `WORKSHAPE_DB` to use a different file. The server keeps `OPENAI_API_KEY` in the environment and uses `gpt-4.1-mini` by default. Set `OPENAI_MODEL` to select another model that supports structured output. On managed networks that trust a private certificate authority in the system store, run `NODE_USE_SYSTEM_CA=1 npm run dev`.
 
-The home page lists searchable published processes as apps and shows the signed-in person's next actions. When `OPENAI_API_KEY` is configured, it also offers AI chat for finding a process and AI process drafting in the editor. Chat uses published process names and purposes only; it does not send case records to the model. Without a configured provider, both AI controls are absent and manual authoring remains usable.
+Home shows published apps, assigned work, and **Ask Workshape**. The chat can find request forms by searching their titles and descriptions. When `OPENAI_API_KEY` is configured, it uses AI to help find a match and falls back to catalog search if the provider is unavailable. The model receives the conversation and the published process catalog. Case records stay in Workshape. AI drafting in the process editor requires a configured provider.
 
 **Work queue** has a searchable, status-filtered case table. **Export CSV** downloads the current view with case IDs, process names, requesters, status, assignees, and update times; it excludes submitted answers and notes. Export resolves the signed-in user again and includes only cases they may list. Filters are retained when opening a case and returning to the table.
 
@@ -30,6 +30,12 @@ stty echo
 Set `WORKSHAPE_OWNER_EMAIL` and `WORKSHAPE_OWNER_NAME` to the real first owner's details before running the command. Use `manager`, `hr`, or `employee` for additional accounts, or let the function owner add them in **Accounts**. Create the manager before the employee and pass `--manager "$WORKSHAPE_MANAGER_EMAIL"` when provisioning an employee at the command line. An assigned manager is required to submit a case. Each person signs in with their own account. The function owner opens **Processes → New process**, drafts a definition, previews it, and publishes it.
 
 Anyone can change their own password in **My account** after signing in. This signs them out of all browser sessions and revokes local MCP tokens. For recovery when a person cannot sign in, a server operator can use `npm run --silent account -- set-password --email "$WORKSHAPE_USER_EMAIL"` with the new password on standard input, using the same hidden-input steps above. The operator must share the replacement password through an approved private channel. Existing OAuth access tokens are managed by their issuer and are not revoked by this local command.
+
+### Test with multiple roles
+
+On a local test database, set `WORKSHAPE_TEST_IMPERSONATION=1` and leave `WORKSHAPE_PUBLIC_URL` unset. Run `npm run --silent account -- setup-test` with a new admin password on standard input, using the hidden-input steps above. This creates `admin@workshape.test` as the function owner and adds synthetic manager, HR, and employee profiles. The test employee reports to the test manager.
+
+Run `npm run dev` with the same settings and sign in as the admin. Open **Account options** and choose a role under **Test as**. Select **Return to admin** to switch back. Requests and decisions are saved under the active test profile. The switcher is available only on the loopback development server. It grants no MCP access.
 
 The new-process editor offers Flexible work, Leave request, and Policy exception templates. Choosing one fills an editable form and decision path; it does not save or publish it. In **Decision path**, choose a manager-only decision or HR review for approved exceptions. The editor shows the path as connected steps and branches. If no suitable routing dropdown exists, choosing HR review adds a required Request category field with starter choices. Review those choices and assign an HR reviewer before publishing.
 

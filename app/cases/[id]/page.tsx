@@ -44,24 +44,20 @@ export default async function CasePage({ params, searchParams }: PageProps<"/cas
     </header>
     <div className="case-layout">
       <div className="panel case-record">
-        {item.status !== "approved" && item.status !== "declined" && <section className="case-section case-next-step">
-          <h2>Next step</h2>
+        {!item.canReview && item.status !== "approved" && item.status !== "declined" && <section className="case-section case-next-step">
+          <h2>{item.status === "needs_information" && item.canRespond ? "Reviewer’s question" : "Next step"}</h2>
           {item.status === "needs_information" ? <>
-            <p>{item.canRespond ? "You need to answer the reviewer’s question. Review your submitted answers below, correct any that changed, then send the information." :
-              `Waiting for ${item.assignedName ?? "the requester"} to provide information. The case then returns for review.`}</p>
+            {!item.canRespond && <p>Waiting for {item.assignedName ?? "the requester"} to reply.</p>}
             {lastEvent?.kind === "Information requested" && <blockquote className="case-question">
               {lastEvent.clarificationReason && <p className="field-hint">{lastEvent.clarificationReason}</p>}
               <p>{lastEvent.note}</p><footer>Asked by {lastEvent.actor_name}</footer>
             </blockquote>}
-          </> : item.canReview ? <p>{item.status === "manager_review" ?
-            sendsToHr ? `Your manager decision is next. Approval sends this request to ${item.hrReviewerName ?? "HR"} for a final decision.` :
-              "Your manager decision is next. Approval completes this request." :
-            "Your final HR decision is next."}</p> :
+          </> :
             <p>Waiting for {item.assignedName ?? "the reviewer"} to review this request.{sendsToHr ?
               ` If approved, it then goes to ${item.hrReviewerName ?? "HR"} for a final decision.` : ""}</p>}
         </section>}
         <section className="case-section">
-          <h2>Current information</h2>
+          <h2>Request details</h2>
           {item.events.some((event) => event.changes.length > 0) &&
             <p className="case-current-note">The requester corrected an answer. Earlier values are in the case history.</p>}
           <dl className="answer-list">{item.definition.fields.map((field) => <div key={field.key}>
@@ -70,7 +66,6 @@ export default async function CasePage({ params, searchParams }: PageProps<"/cas
         </section>
         {(item.canReview || item.canRespond) && lastEvent && <section className="case-section case-review">
           <h2>{item.canRespond ? "Provide information" : "Review request"}</h2>
-          {item.isActingDelegate && item.activeDelegation && <p className="notice">Delegated by {item.activeDelegation.delegatorName} until {formatTimestamp(item.activeDelegation.expiresAt)}. Your decision is recorded under your own name.</p>}
           <ReviewForm key={lastEvent.id} id={id} eventId={lastEvent.id} respond={item.canRespond}
             returnView={returnView} returnQuery={savedReturn} sendsToHr={sendsToHr} hrReviewerName={item.hrReviewerName}
             fields={item.definition.fields} answers={item.answers} />
@@ -81,10 +76,10 @@ export default async function CasePage({ params, searchParams }: PageProps<"/cas
           {item.canRevokeDelegation && lastEvent && <><p className="field-hint">Reclaiming the review removes the delegate’s access and returns the action to you.</p>
             <RevokeCaseDelegation delegationId={item.activeDelegation.id} eventId={lastEvent.id} /></>}
         </section>}
-        {item.canDelegate && lastEvent && <section className="case-section case-delegation">
-          <h2>Delegate this review</h2>
+        {item.canDelegate && lastEvent && <details className="case-section case-delegation">
+          <summary>Delegate this review</summary>
           <CaseDelegationForm caseId={id} eventId={lastEvent.id} candidates={delegationCandidates} />
-        </section>}
+        </details>}
         {nextProcesses.length > 0 && <section className="case-section">
           <h2>Suggested next processes</h2>
           <ul className="suggested-processes">{nextProcesses.map(({ id: nextId, definition }) => <li key={nextId}>

@@ -27,20 +27,22 @@ function formatEditorTimestamp(value: string) {
     timeZone: "Australia/Sydney" }).format(new Date(value));
 }
 
-export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publishedVersion, publishedDefinition, ownershipEvents, questionHistory, questionAssignments, initialStartMode = "template" }: {
+export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publishedVersion, publishedDefinition, ownershipEvents, questionHistory, questionAssignments, initialStartMode = "template", initialTemplate = null }: {
   initial: EditorInput; accounts: Account[]; canPublish: boolean; aiAvailable: boolean; publishedVersion: number | null; publishedDefinition?: Draft;
   ownershipEvents: { id: number; fromName: string | null; toName: string; changedBy: string; when: string }[];
   questionHistory: QuestionResolution[];
   questionAssignments: QuestionAssignment[];
   initialStartMode?: "template" | "import";
+  initialTemplate?: string | null;
 }) {
   const router = useRouter();
   const [input, setInput] = useState(initial);
   const [version, setVersion] = useState(publishedVersion);
   const [savedDraft, setSavedDraft] = useState(JSON.stringify(initial));
   const [description, setDescription] = useState("");
-  const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
+  const [selectedTemplate, setSelectedTemplate] = useState(initialTemplate);
   const [startMode, setStartMode] = useState<"template" | "ai" | "import" | "blank">(initialStartMode);
+  const [showStartOptions, setShowStartOptions] = useState(!initialTemplate && initialStartMode !== "import");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -55,14 +57,18 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   const [previewView, setPreviewView] = useState<"intake" | "routing">("intake");
   const [samples, setSamples] = useState<Record<string, string>>({});
   const errorRef = useRef<HTMLParagraphElement>(null);
+  const detailsHeading = useRef<HTMLHeadingElement>(null);
   const draft = input.draft;
   const rule = draft.escalation;
   const routeFields = draft.fields.filter((field) => field.required && field.type === "select");
   const routedField = routeFields.find((field) => field.key === rule?.field);
+  const sampleChoices = routedField?.options.filter(Boolean) ?? [];
+  const hrSample = rule && sampleChoices.find((choice) => needsHr(draft, { [rule.field]: choice }));
+  const managerSample = rule && sampleChoices.find((choice) => !needsHr(draft, { [rule.field]: choice }));
   const hrName = accounts.find((account) => account.id === input.hrReviewerId)?.name ?? "";
   const ownerName = accounts.find((account) => account.id === input.ownerId)?.name;
   const busy = saving || generating || resolvingIndex !== null;
-  const unsaved = savedDraft !== JSON.stringify(input);
+  const unsaved = (!input.id && initialTemplate !== null) || savedDraft !== JSON.stringify(input);
   const readiness = definitionSchema.safeParse(draft);
   const publishIssues = [
     ...(!readiness.success ? readiness.error.issues.map((issue) => issue.message) : []),
@@ -71,16 +77,14 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   ];
   const definitionIssues = readiness.success ? [] : readiness.error.issues;
   const setupSteps = [
-    { id: "process-details", label: "Details", complete: !definitionIssues.some((issue) => issue.path[0] === "name" || issue.path[0] === "purpose"),
-      hint: "Name the process and explain when employees should use it." },
-    { id: "intake-fields", label: "Intake fields", complete: !definitionIssues.some((issue) => issue.path[0] === "fields"),
-      hint: "Add the information employees need to provide." },
-    { id: "decision-path", label: "Decision path", complete: !definitionIssues.some((issue) => issue.path[0] === "escalation") && (!rule || Boolean(input.hrReviewerId)),
-      hint: "Check the manager route and assign an HR reviewer for exceptions." },
-    { id: "draft-questions", label: "Open questions", complete: input.questions.length === 0,
-      hint: "Record an answer for every open drafting question." },
+    { id: "process-details", label: "Details", issue: definitionIssues.find((issue) => issue.path[0] === "name" || issue.path[0] === "purpose")?.message },
+    { id: "intake-fields", label: "Fields", issue: definitionIssues.find((issue) => issue.path[0] === "fields")?.message },
+    { id: "decision-path", label: "Routing", issue: definitionIssues.find((issue) => issue.path[0] === "escalation")?.message ??
+      (rule && !input.hrReviewerId ? "Assign an HR reviewer for exceptions." : undefined) },
+    ...(input.questions.length || resolutions.length ? [{ id: "draft-questions", label: "Draft questions",
+      issue: input.questions.length ? "Answer the open draft questions." : undefined }] : []),
   ];
-  const nextStep = setupSteps.find((step) => !step.complete);
+  const nextStep = setupSteps.find((step) => step.issue);
   const publishReady = publishIssues.length === 0;
   const priorFields = new Map(publishedDefinition?.fields.map((field) => [field.key, field]));
   const currentFields = new Map(draft.fields.map((field) => [field.key, field]));
@@ -94,12 +98,8 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
     ...(JSON.stringify(rule) !== JSON.stringify(publishedDefinition.escalation) ? ["Changed routing: " + ruleLabel(draft)] : []),
   ] : [];
 
-  function tryRoute(exception: boolean) {
-    if (!rule || !routedField) return;
-    const choice = exception
-      ? routedField.options.find((option) => (rule.operator === "equals" ? option === rule.value : option !== rule.value))
-      : routedField.options.find((option) => (rule.operator === "equals" ? option !== rule.value : option === rule.value));
-    if (!choice) return;
+  function tryRoute(choice: string | null | undefined) {
+    if (!rule || !choice) return;
     setSamples((current) => ({ ...current, [rule.field]: choice }));
     setPreviewView("intake");
   }
@@ -147,10 +147,12 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       !window.confirm("Replace this unsaved form and routing with the selected template?")) return;
     setInput((current) => ({ ...current, draft: next, questions: [] }));
     setSelectedTemplate(id);
+    setShowStartOptions(false);
     setSamples({});
     setError("");
-    setNotice("Template loaded as an editable draft. Review the fields, routing, and HR reviewer before publishing.");
+    setNotice("");
     setPreviewView("routing");
+    requestAnimationFrame(() => detailsHeading.current?.focus());
   }
 
   function chooseStartMode(mode: "template" | "ai" | "import" | "blank") {
@@ -159,9 +161,10 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       setInput((current) => ({ ...current, draft: { name: "", purpose: "", fields: [], escalation: null }, questions: [] }));
       setSelectedTemplate(null);
       setSamples({});
-      setNotice("Blank draft ready. Add details and intake fields below.");
+      setNotice("");
     }
     setStartMode(mode);
+    if (mode !== "template") setShowStartOptions(false);
   }
 
   function report(message: string) {
@@ -202,7 +205,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       setSelectedTemplate(null);
       setSamples({});
       setError("");
-      setNotice("Definition imported as an editable draft. Review ownership and the HR reviewer, then save or publish.");
+      setNotice("Definition imported.");
     } catch {
       report("Could not read this JSON file. Choose a Workshape process definition and try again.");
     }
@@ -350,8 +353,8 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   }
 
   return <>
-    <div className="page-heading">
-      <div><h1>{input.id ? "Edit process" : "New process"}</h1>
+    <header className="page-heading editor-heading">
+      <div><h1>{input.id ? draft.name || "Untitled process" : "New process"}</h1>
         <p>{version ? `Published version ${version}` : "Draft"}{unsaved && " · Unsaved changes"}
           {!canPublish && ownerName && ` · Owned by ${ownerName}`}
           {input.id && version && <> · <Link className="text-link" href={`/processes?view=map&process=${input.id}`}>View on map</Link></>}
@@ -363,44 +366,44 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         {canPublish && <button className="button button-primary" type="button" onClick={() => save(true)}
           disabled={busy || !publishReady} aria-describedby="publish-readiness">Publish</button>}
       </div>
-    </div>
+    </header>
     {error && <p ref={errorRef} tabIndex={-1} className="notice error" role="alert">{error}</p>}
     {notice && <p className="notice success" role="status">{notice}</p>}
-    <section className="panel editor-guide" aria-label="Process setup guide">
-      <div><strong>Build and check</strong><p id="publish-readiness" role="status">
-        {publishReady ? canPublish ? `Definition passes the checks. Preview the form and ${rule ? "both decision routes" : "decision path"}, then publish.`
-          : "Definition passes the checks. The HR function owner can publish after reviewing the preview."
-          : !input.id && !draft.name && !draft.fields.length ? "Choose how to start below, then complete the process details."
-            : `Next: ${nextStep?.label}. ${nextStep?.hint} ${publishIssues.length} ${publishIssues.length === 1 ? "check" : "checks"} remaining.`}
-      </p></div>
-      <nav aria-label="Process setup steps">{setupSteps.map((step, index) =>
-        step.id === "draft-questions" && step.complete ? <span key={step.id} className="editor-guide-step complete">
-          {index + 1}. {step.label} <small>Done</small></span> :
-          <a key={step.id} className={`editor-guide-step${step.complete ? " complete" : " needs-work"}`} href={`#${step.id}`}>
-            {index + 1}. {step.label} <small>{step.complete ? "Done" : "To do"}</small></a>)}</nav>
-    </section>
+    <div className="editor-guide">
+      <nav aria-label="Editor sections">{setupSteps.map((step) =>
+        <a key={step.id} href={`#${step.id}`}>{step.label}</a>)}
+        <a href="#process-preview">Preview</a>
+      </nav>
+      <p id="publish-readiness" role="status">{nextStep && (draft.name || draft.fields.length || input.id)
+        ? <a href={`#${nextStep.id}`}>{nextStep.issue}</a>
+        : publishReady ? canPublish ? "Ready to publish" : "Ready for the HR owner to publish" : null}</p>
+    </div>
     <div className="editor-grid">
       <div className="panel editor-record">
-        {!input.id && <section className="editor-section template-picker" aria-labelledby="start-method-title">
-          <h2 id="start-method-title">Choose how to start</h2>
-          <p className="muted">Each option creates an editable draft. Saving and publishing are separate steps.</p>
-          <div className="start-methods" role="group" aria-label="Starting method">
-            {([ ["template", "Template"], ["ai", "Draft with AI"], ["import", "Import JSON"], ["blank", "Start blank"] ] as const)
-              .filter(([mode]) => aiAvailable || mode !== "ai")
-              .map(([mode, label]) => <button key={mode} type="button" className="button button-secondary"
-                aria-pressed={startMode === mode} disabled={busy} onClick={() => chooseStartMode(mode)}>{label}</button>)}
+        {!input.id && <section className="editor-section" aria-label="Draft source">
+          <div className="editor-source">
+            {showStartOptions ? <h2>Draft source</h2> :
+              <p>{processTemplates.find((template) => template.id === selectedTemplate)?.title ?? { template: "Templates", blank: "Blank draft", import: "Import JSON", ai: "AI draft" }[startMode]}</p>}
+            <button type="button" className="button button-text" aria-expanded={showStartOptions} aria-controls="draft-source-options"
+              onClick={() => setShowStartOptions(!showStartOptions)}>{showStartOptions ? "Hide options" : "Change source"}</button>
           </div>
-          {startMode === "template" && <div className="template-grid">{processTemplates.map((template) => <article className={`template-card${selectedTemplate === template.id ? " template-card-selected" : ""}`} key={template.id}>
-            <h3>{template.title}</h3><p>{template.description}</p>
-            <small>{template.draft.fields.length} fields · {template.route}</small>
-            <button type="button" className="button button-secondary" disabled={busy}
-              onClick={() => useTemplate(template.id)}>{selectedTemplate === template.id ? "Template selected" : `Use ${template.title}`}</button>
-          </article>)}</div>}
-          {startMode === "blank" && <p className="start-method-help">Start with the process name and purpose, then add the fields employees will complete.</p>}
+          <div id="draft-source-options" hidden={!showStartOptions}>
+            <div className="start-methods workspace-views" role="group" aria-label="Starting method">
+              {([ ["template", "Templates"], ["blank", "Blank"], ["import", "Import JSON"], ["ai", "Draft with AI"] ] as const)
+                .filter(([mode]) => aiAvailable || mode !== "ai")
+                .map(([mode, label]) => <button key={mode} type="button"
+                  aria-pressed={startMode === mode} disabled={busy} onClick={() => chooseStartMode(mode)}>{label}</button>)}
+            </div>
+            {startMode === "template" && <ul className="template-list">{processTemplates.map((template) => <li key={template.id}>
+              <button type="button" disabled={busy || selectedTemplate === template.id} onClick={() => useTemplate(template.id)}>
+                <span><strong>{template.title}</strong><small>{template.route}</small></span>
+                <span className="template-action">{selectedTemplate === template.id ? "Selected" : "Use template"}</span>
+              </button>
+            </li>)}</ul>}
+          </div>
         </section>}
         {(input.id || startMode === "import") && <details id="import-process" className="editor-section editor-ai" open={!input.id}>
           <summary>Import process definition</summary>
-          <p className="muted">Import a Workshape JSON file into this editor. Review the draft before saving or publishing.</p>
           <label>Workshape JSON file
             <input type="file" accept=".json,application/json" onChange={(event) => {
               const file = event.target.files?.[0];
@@ -421,6 +424,83 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
             <div><button className="button button-secondary" disabled={busy}>{generating ? "Generating draft…" : "Generate draft"}</button></div>
           </form>
         </details>}
+        <fieldset className="editor-fields" disabled={busy}>
+          <section id="process-details" className="editor-section">
+            <h2 ref={detailsHeading} tabIndex={-1}>Process details</h2>
+            <div className="stack">
+              <label>Process name<input value={draft.name} maxLength={100}
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+              <label>Purpose<textarea value={draft.purpose} rows={2} maxLength={1000}
+                onChange={(event) => setDraft({ ...draft, purpose: event.target.value })} /></label>
+              {canPublish && <><label>Process owner<select value={input.ownerId} onChange={(event) => setInput({ ...input, ownerId: event.target.value })}>
+                  {accounts.map((account) => <option value={account.id} key={account.id}>{account.name}</option>)}
+                </select></label>{input.id && <p className="field-hint">The owner can edit this process and manage its links.</p>}</>}
+              {ownershipEvents.length > 0 && <details className="ownership-history">
+                <summary>Ownership history</summary>
+                <ol>{ownershipEvents.map((event) => <li key={event.id}>
+                  <strong>{event.fromName ? `${event.fromName} → ${event.toName}` : `Assigned to ${event.toName}`}</strong>
+                  <span>{event.changedBy} · {event.when}</span>
+                </li>)}</ol>
+              </details>}
+            </div>
+          </section>
+          <section id="intake-fields" className="editor-section">
+            <div className="section-heading"><h2>Intake fields</h2><button type="button" className="button button-secondary"
+              onClick={addField} disabled={draft.fields.length >= 20}>Add field</button></div>
+            {!draft.fields.length && <p className="muted">Add the questions employees will answer.</p>}
+            {draft.fields.length > 0 && <div className="editor-field-row editor-field-columns" aria-hidden="true">
+              <span>Field label</span><span>Type</span><span>Required</span><span />
+            </div>}
+            <div className="editor-field-list">
+              {draft.fields.map((field, index) => <fieldset className="field-card" key={field.key}>
+                <legend className="sr-only">Field {index + 1}</legend>
+                <div className="editor-field-row">
+                  <label><span className="editor-field-label">Label</span><input value={field.label} maxLength={120} onChange={(event) => changeField(field.key, { label: event.target.value })} /></label>
+                  <label><span className="editor-field-label">Type</span><select value={field.type} onChange={(event) => changeField(field.key, { type: event.target.value as Field["type"] })}>
+                    {fieldTypes.map((type) => <option value={type} key={type}>{typeLabels[type]}</option>)}
+                  </select></label>
+                  <label className="checkbox"><input type="checkbox" checked={field.required} onChange={(event) => changeField(field.key, { required: event.target.checked })} />
+                    <span className="editor-field-label">Required</span></label>
+                  <button type="button" className="button button-text" aria-label={`Remove field ${index + 1}`} onClick={() => removeField(field.key)}>Remove</button>
+                </div>
+                {field.type === "select" && <label>Choices, one per line
+                  <textarea rows={3} value={field.options.join("\n")} onChange={(event) => changeField(field.key, { options: event.target.value.split("\n") })} />
+                </label>}
+              </fieldset>)}
+            </div>
+          </section>
+          <section id="decision-path" className="editor-section">
+            <h2>Routing</h2>
+            <div className="stack">
+              <fieldset className="workflow-mode"><legend>After manager approval</legend><div className="workflow-options">
+                <label className="workflow-option"><input type="radio" name="workflow-mode"
+                  checked={!rule} onChange={() => { setDraft({ ...draft, escalation: null }); setPreviewView("routing"); }} />
+                  <span><strong>Manager decides</strong><small>The manager’s approval is final.</small></span></label>
+                <label className="workflow-option"><input type="radio" name="workflow-mode"
+                  checked={Boolean(rule)} onChange={enableHrRoute} />
+                  <span><strong>HR reviews exceptions</strong><small>Approved requests matching a field choice go to HR.</small></span></label>
+              </div></fieldset>
+              {rule && <>
+                <label>Routing field<select value={routedField?.key ?? ""} onChange={(event) => {
+                  setDraft({ ...draft, escalation: { ...rule, field: event.target.value, value: "" } });
+                }}><option value="">Choose a required dropdown</option>
+                  {routeFields.map((field) => <option value={field.key} key={field.key}>{field.label || "Unlabeled field"}</option>)}</select></label>
+                <div className="field-grid">
+                  <label>Condition<select value={rule.operator}
+                    onChange={(event) => setDraft({ ...draft, escalation: { ...rule, operator: event.target.value === "equals" ? "equals" : "does_not_equal" } })}>
+                    <option value="equals">Is</option><option value="does_not_equal">Is not</option>
+                  </select></label>
+                  <label>Choice<select value={rule.value} onChange={(event) => setDraft({ ...draft, escalation: { ...rule, value: event.target.value } })}>
+                    <option value="">Select a choice</option>
+                    {[...new Set(routedField?.options.map((option) => option.trim()).filter(Boolean))].map((option) => <option key={option}>{option}</option>)}
+                  </select></label>
+                </div>
+                <label>HR reviewer<select value={input.hrReviewerId} onChange={(event) => setInput({ ...input, hrReviewerId: event.target.value })}>
+                  <option value="">Assign a reviewer</option>{accounts.map((account) => <option value={account.id} key={account.id}>{account.name}</option>)}</select></label>
+              </>}
+            </div>
+          </section>
+        </fieldset>
         {(input.questions.length > 0 || resolutions.length > 0) && <section id="draft-questions" className="editor-section editor-questions">
           <h2>Draft questions</h2>
           {input.questions.length > 0 ? <>
@@ -467,100 +547,21 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
                 item.expired ? "Expired" : "Open"}</span></li>)}</ol>
           </details>}
         </section>}
-        <fieldset className="editor-fields" disabled={busy}>
-          <section id="process-details" className="editor-section">
-            <h2>Process details</h2>
-            <div className="stack">
-              <label>Process name<input value={draft.name} maxLength={100} placeholder="e.g. Flexible work request"
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
-              <label>Purpose<textarea value={draft.purpose} rows={2} maxLength={1000}
-                placeholder="When should employees use this process, and what decision will it record?"
-                onChange={(event) => setDraft({ ...draft, purpose: event.target.value })} /></label>
-              {canPublish && <><label>Process owner<select value={input.ownerId} onChange={(event) => setInput({ ...input, ownerId: event.target.value })}>
-                  {accounts.map((account) => <option value={account.id} key={account.id}>{account.name}</option>)}
-                </select></label><p className="field-hint">Saving a new owner transfers draft and link management. Only the HR function owner can publish.</p></>}
-              {ownershipEvents.length > 0 && <details className="ownership-history">
-                <summary>Ownership history</summary>
-                <ol>{ownershipEvents.map((event) => <li key={event.id}>
-                  <strong>{event.fromName ? `${event.fromName} → ${event.toName}` : `Assigned to ${event.toName}`}</strong>
-                  <span>{event.changedBy} · {event.when}</span>
-                </li>)}</ol>
-              </details>}
-            </div>
-          </section>
-          <section id="intake-fields" className="editor-section">
-            <div className="section-heading"><h2>Intake fields</h2><button type="button" className="button button-secondary"
-              onClick={addField} disabled={draft.fields.length >= 20}>Add field</button></div>
-            <p className="field-hint">These questions appear on the employee’s request form. Mark only information needed to decide as required.</p>
-            {!draft.fields.length && <p className="muted">No intake fields yet.</p>}
-            <div className="editor-field-list">
-              {draft.fields.map((field, index) => <fieldset className="field-card" key={field.key}>
-                <legend className="sr-only">Field {index + 1}</legend>
-                <div className="editor-field-row">
-                  <label>Label<input value={field.label} maxLength={120} onChange={(event) => changeField(field.key, { label: event.target.value })} /></label>
-                  <label>Type<select value={field.type} onChange={(event) => changeField(field.key, { type: event.target.value as Field["type"] })}>
-                    {fieldTypes.map((type) => <option value={type} key={type}>{typeLabels[type]}</option>)}
-                  </select></label>
-                  <label className="checkbox"><input type="checkbox" checked={field.required} onChange={(event) => changeField(field.key, { required: event.target.checked })} />Required</label>
-                  <button type="button" className="button button-text" aria-label={`Remove field ${index + 1}`} onClick={() => removeField(field.key)}>Remove</button>
-                </div>
-                {field.type === "select" && <label>Choices, one per line
-                  <textarea rows={3} value={field.options.join("\n")} onChange={(event) => changeField(field.key, { options: event.target.value.split("\n") })} />
-                </label>}
-              </fieldset>)}
-            </div>
-          </section>
-          <section id="decision-path" className="editor-section">
-            <h2>Decision path</h2>
-            <p className="muted">Every request starts with the employee’s manager. Choose where an approved request goes next.</p>
-            <div className="workflow-visual" aria-label="Current workflow">
-              <div className="workflow-step"><span>1 · Intake</span><strong>Employee submits</strong><small>{draft.fields.length} {draft.fields.length === 1 ? "field" : "fields"}</small></div>
-              <div className="workflow-arrow" aria-hidden="true">→</div>
-              <div className="workflow-step"><span>2 · Review</span><strong>Manager reviews</strong><small>Assigned manager</small></div>
-              <div className="workflow-arrow" aria-hidden="true">→</div>
-              <div className="workflow-branches"><p><strong>Routine or declined</strong> → Decision recorded</p>
-                {rule && <p><strong>Approved exception</strong> → HR review ({hrName || "choose reviewer"}) → Decision recorded</p>}</div>
-            </div>
-            <div className="stack">
-              <fieldset className="workflow-mode"><legend>After manager approval</legend><div className="workflow-options">
-                <label className={`workflow-option${!rule ? " workflow-option-selected" : ""}`}><input type="radio" name="workflow-mode"
-                  checked={!rule} onChange={() => { setDraft({ ...draft, escalation: null }); setPreviewView("routing"); }} />
-                  <span><strong>Manager decides</strong><small>The manager’s approval is final.</small></span></label>
-                <label className={`workflow-option${rule ? " workflow-option-selected" : ""}`}><input type="radio" name="workflow-mode"
-                  checked={Boolean(rule)} onChange={enableHrRoute} />
-                  <span><strong>HR reviews exceptions</strong><small>Approved requests matching a field choice go to HR.</small></span></label>
-              </div></fieldset>
-              {rule && <>
-                <label>Routing field<select value={routedField?.key ?? ""} onChange={(event) => {
-                  setDraft({ ...draft, escalation: { ...rule, field: event.target.value, value: "" } });
-                }}><option value="">Choose a required dropdown</option>
-                  {routeFields.map((field) => <option value={field.key} key={field.key}>{field.label || "Unlabeled field"}</option>)}</select></label>
-                <div className="field-grid">
-                  <label>Condition<select value={rule.operator}
-                    onChange={(event) => setDraft({ ...draft, escalation: { ...rule, operator: event.target.value === "equals" ? "equals" : "does_not_equal" } })}>
-                    <option value="equals">Is</option><option value="does_not_equal">Is not</option>
-                  </select></label>
-                  <label>Choice<select value={rule.value} onChange={(event) => setDraft({ ...draft, escalation: { ...rule, value: event.target.value } })}>
-                    <option value="">Select a choice</option>
-                    {[...new Set(routedField?.options.map((option) => option.trim()).filter(Boolean))].map((option) => <option key={option}>{option}</option>)}
-                  </select></label>
-                </div>
-                <label>HR reviewer<select value={input.hrReviewerId} onChange={(event) => setInput({ ...input, hrReviewerId: event.target.value })}>
-                  <option value="">Assign a reviewer</option>{accounts.map((account) => <option value={account.id} key={account.id}>{account.name}</option>)}</select></label>
-              </>}
-            </div>
-          </section>
-        </fieldset>
       </div>
       <aside id="process-preview" className="panel editor-preview" aria-label="Process preview">
-        <div className="workspace-views editor-preview-views" role="group" aria-label="Preview options">
-          <button type="button" aria-pressed={previewView === "intake"} onClick={() => setPreviewView("intake")}>Intake preview</button>
-          <button type="button" aria-pressed={previewView === "routing"} onClick={() => setPreviewView("routing")}>Routing preview</button>
+        <div className="editor-preview-header"><h2>Preview</h2>
+          <div className="workspace-views editor-preview-views" role="group" aria-label="Preview options">
+            <button type="button" aria-pressed={previewView === "intake"} onClick={() => setPreviewView("intake")}>Form</button>
+            <button type="button" aria-pressed={previewView === "routing"} onClick={() => setPreviewView("routing")}>Routing</button>
+          </div>
         </div>
         <div className="editor-section">
-          {rule && routedField && rule.value && <div className="button-group sample-actions">
-            <button type="button" className="button button-secondary" onClick={() => tryRoute(false)}>Try routine route</button>
-            <button type="button" className="button button-secondary" onClick={() => tryRoute(true)}>Try HR route</button>
+          {rule && routedField && rule.value && <div className="sample-actions">
+            <span>Try a route</span>
+            <button type="button" className="button button-text" disabled={!managerSample}
+              onClick={() => tryRoute(managerSample)}>Routine</button>
+            <button type="button" className="button button-text" disabled={!hrSample}
+              onClick={() => tryRoute(hrSample)}>HR exception</button>
           </div>}
           {previewView === "routing" ? <ProcessPreview draft={draft} hrName={hrName} /> :
             draft.fields.length ? <div className="stack">
@@ -571,16 +572,15 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
               </p>}
             </div> : <p className="muted">Add fields to preview the form.</p>}
         </div>
-        <section className="editor-section publish-checks" aria-label="Publish checks">
-          <h2>Publish checks</h2>
-          {publishIssues.length ? <ul>{publishIssues.map((issue, index) => <li key={index}>{issue}</li>)}</ul> :
-            <p className="notice success">Definition is ready to publish. Review the form and decision path before publishing.</p>}
-          {publishedDefinition && <>
-            <h3>Form and routing changes from version {publishedVersion}</h3>
+        {publishIssues.length > 0 && <details className="editor-section publish-checks">
+          <summary>Publish checks <small>{publishIssues.length} remaining</small></summary>
+          <ul>{publishIssues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
+        </details>}
+        {publishedDefinition && <details className="editor-section publish-checks">
+            <summary>Changes since version {publishedVersion}</summary>
             {changes.length ? <ul>{changes.map((change, index) => <li key={index}>{change}</li>)}</ul> :
               <p className="muted">No form or routing changes.</p>}
-          </>}
-        </section>
+        </details>}
       </aside>
     </div>
   </>;

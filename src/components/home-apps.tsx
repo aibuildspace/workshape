@@ -1,25 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 export type HomeApp = { id: string; name: string; purpose: string; ownerName: string;
   version: number; canEdit: boolean };
 
-export function HomeApps({ apps, canSubmit, canCreate }: {
-  apps: HomeApp[]; canSubmit: boolean; canCreate: boolean;
+export function HomeApps({ apps, canSubmit, emptyState }: {
+  apps: HomeApp[]; canSubmit: boolean; emptyState?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const search = query.trim().toLocaleLowerCase();
   const visible = search ? apps.filter((app) =>
     `${app.name} ${app.purpose} ${app.ownerName}`.toLocaleLowerCase().includes(search)) : apps;
   return <section className="panel home-apps" aria-labelledby="home-apps-title">
-    <div className="home-panel-heading"><div><p className="home-eyebrow">Explore</p><h2 id="home-apps-title">Apps</h2></div>
-      <Link className="text-link" href="/processes">View all processes <span aria-hidden="true">→</span></Link></div>
+    <div className="home-panel-heading"><h2 id="home-apps-title">Request apps</h2>
+      <Link className="text-link" href="/processes">Process register <span aria-hidden="true">→</span></Link></div>
     {apps.length > 0 && <div className="home-app-search">
       <label className="sr-only" htmlFor="home-app-query">Search apps</label>
-      <input id="home-app-query" type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search apps by name or purpose" autoComplete="off" />
+      <input ref={searchInput} id="home-app-query" type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+        placeholder="Search request apps" autoComplete="off" />
       <p className="sr-only" role="status">{visible.length} {visible.length === 1 ? "app" : "apps"} found</p>
     </div>}
     {visible.length ? <ul className="home-app-list">{visible.map((app) => <li key={app.id} className="home-app-row">
@@ -32,11 +33,15 @@ export function HomeApps({ apps, canSubmit, canCreate }: {
         {app.canEdit && <Link className="button button-text" href={`/processes/${app.id}/edit`}>
           Edit<span className="sr-only"> {app.name}</span></Link>}
       </div>
-    </li>)}</ul> : <div className="home-empty"><h3>{apps.length ? "No apps match your search" : "No published apps yet"}</h3>
-      <p>{apps.length ? "Try a different name or keyword." : canCreate ?
-        "Create and publish a process to make it available here." : "Published processes will appear here when they are ready."}</p>
-      {apps.length ? <button className="button button-secondary" type="button" onClick={() => setQuery("")}>Clear search</button> :
-        canCreate && <Link className="button button-primary" href="/processes/new">Create process</Link>}
+    </li>)}</ul> : apps.length ? <div className="home-empty">
+      <h3>No results</h3>
+      <button className="button button-secondary" type="button" onClick={() => {
+        setQuery("");
+        searchInput.current?.focus();
+      }}>Clear search</button>
+    </div> : emptyState || <div className="home-empty">
+      <h3>No published apps yet</h3>
+      <p>Request forms appear here after an HR owner publishes them.</p>
     </div>}
   </section>;
 }

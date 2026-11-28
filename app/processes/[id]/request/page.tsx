@@ -31,7 +31,7 @@ export default async function IntakePage({ params, searchParams }: PageProps<"/p
             fromHome={fromHome}
             definition={process.definition} hrReviewerName={process.hrReviewerName} managerName={managerName} />
         : <>
-          <p className="notice">Form preview. An assigned manager is required to submit a request.</p>
+          <p className="notice">Preview only. Ask HR to assign you a manager to submit requests.</p>
           <RequestPreview definition={process.definition} hrReviewerName={process.hrReviewerName} />
         </>}
     </section>

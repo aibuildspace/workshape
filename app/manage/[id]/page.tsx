@@ -27,55 +27,54 @@ export default async function ManagedProcessPage({ params }: PageProps<"/manage/
     <Link className="text-link back-link" href="/manage">← Management</Link>
     <header className="workspace-heading"><div><h1>{item.name}</h1><p className="muted">Owned by {item.ownerName} · {item.version === null ? "Draft" : `Published version ${item.version}`}</p></div>
       <Link className="button button-primary" href={`/processes/${item.id}/edit?from=manage`}>Open editor</Link></header>
-    <div className="manage-summary" aria-label="Process summary">
-      <div className="panel"><strong>{item.totalCases}</strong><span>Cases, all versions</span></div>
-      <div className="panel"><strong>{item.activeCases}</strong><span>Active cases</span></div>
-      <div className="panel"><strong>{item.waiting48h}</strong><span>Waiting 48h</span></div>
-      <div className="panel"><strong>{item.clarifiedCases}</strong><span>Needed clarification</span></div>
-    </div>
+    <dl className="manage-summary" aria-label="Process summary">
+      <div><dt>Cases, all versions</dt><dd>{item.totalCases}</dd></div>
+      <div><dt>Active cases</dt><dd>{item.activeCases}</dd></div>
+      <div><dt>Inactive for 48h+</dt><dd>{item.waiting48h}</dd></div>
+      <div><dt>Needed clarification</dt><dd>{item.clarifiedCases}</dd></div>
+    </dl>
     <div className="manage-detail-grid">
-      <section id="management-current-status" className="panel manage-detail-panel"><h2>Where cases are now</h2>
-        <p className="muted">Current status across every version of this process. Counts do not grant access to individual cases.</p>
+      <section id="management-current-status" className="panel manage-detail-panel"><h2>Case status</h2>
         <dl className="manage-status-list">{statusRows.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}</dl>
-        <p className="field-hint">Waiting 48h counts active cases with no update for at least two days; it is an attention signal.</p>
+        <p className="field-hint">Inactivity counts open cases with no update for at least two days.</p>
       </section>
-      <section className="panel manage-detail-panel"><h2>Process upkeep</h2>
+      <section className="panel manage-detail-panel"><h2>Publication and draft</h2>
         <dl className="manage-status-list"><div><dt>Publication</dt><dd>{item.version === null ? "Draft" : item.hasUnpublishedChanges ? "Draft changes to review" : "Current"}</dd></div>
           <div><dt>Open draft questions</dt><dd>{item.openQuestions}</dd></div></dl>
-        {signals.length ? <ol className="manage-guidance-list">{signals.map((signal) => <li key={signal.title}>
-          <strong>{signal.title}</strong><p>{signal.detail}</p>
-          <Link className="text-link" href={signal.href}>{signal.action} <span aria-hidden="true">→</span></Link>
-        </li>)}</ol> : <p>No open draft questions, unpublished changes, or cases waiting 48 hours.</p>}
-        {!signals.length && <div className="button-group"><Link className="button button-secondary" href={`/processes/${item.id}/edit?from=manage`}>Review process</Link></div>}
+        {signals.length > 0 && <ul className="manage-guidance-list">{signals.map((signal) => <li key={signal.title}>
+          <Link className="text-link" href={signal.href}>{signal.title}</Link><p>{signal.detail}</p>
+        </li>)}</ul>}
       </section>
     </div>
     <div className="manage-detail-grid manage-trends">
       <section className="panel manage-detail-panel" aria-labelledby="management-monthly-title">
         <h2 id="management-monthly-title">Activity by month</h2>
-        <p className="muted">Requests submitted and decisions recorded in the last six UTC calendar months. A decision may happen in a later month than submission. Form visits and abandoned attempts are not counted here.</p>
+        <p className="muted">Submissions and decisions in the last six UTC calendar months.</p>
         <div className="case-table-scroll"><table className="case-table manage-trend-table">
           <thead><tr><th scope="col">Month</th><th scope="col">Submitted</th><th scope="col">Decided</th></tr></thead>
           <tbody>{trends.monthly.map((month) => <tr key={month.key}><th scope="row">{month.label}</th>
             <td>{displayCount(month.submitted)}</td><td>{displayCount(month.decided)}</td></tr>)}</tbody>
         </table></div>
-        <p className="field-hint">Months with one to four cases show “Fewer than 5”. Zero and larger counts are shown exactly.</p>
+        <p className="field-hint">Counts from one to four are shown as “Fewer than 5”.</p>
       </section>
       <section className="panel manage-detail-panel" aria-labelledby="management-step-title">
         <h2 id="management-step-title">Time in each step</h2>
-        <p className="muted">Average elapsed calendar hours among completed cases, across all versions. Time waiting for information is separate from reviewer time; repeated visits to a step are added together.</p>
+        <p className="muted">Average calendar hours per step for completed cases.</p>
         <dl className="manage-status-list">{trends.steps.map((step) => <div key={step.key}><dt>{step.label}</dt>
           <dd>{step.averageHours === null ? step.cases === 0 ? "No completed cases" : "Fewer than 5 cases" :
             `${step.averageHours} h · ${step.cases} cases`}</dd></div>)}</dl>
-        <p className="field-hint">Averages appear after five completed cases have passed through that step. They include evenings and weekends.</p>
+        <details className="metric-note"><summary>How time is measured</summary>
+          <p>Averages include evenings and weekends and appear once five completed cases reach a step. Repeated visits to the same step are added together.</p>
+        </details>
       </section>
     </div>
     <section className="panel manage-detail-panel manage-reasons" aria-labelledby="management-reasons-title">
       <h2 id="management-reasons-title">Why clarification was requested</h2>
-      <p className="muted">Distinct cases by reviewer-selected reason, across all versions. A case can appear in more than one reason. Notes and participant names are not included.</p>
+      {item.clarifiedCases > 0 && <p className="muted">Cases by reason. A case may appear under several reasons.</p>}
       {item.clarifiedCases ? <dl className="manage-status-list">{reasons.map((reason) => <div key={reason.code}>
         <dt>{reason.label}</dt><dd>{displayCount(reason.cases)}</dd></div>)}</dl> :
         <p className="field-hint">No cases have needed clarification.</p>}
-      {item.clarifiedCases > 0 && <p className="field-hint">Reason counts from one to four show “Fewer than 5”. Earlier events may not have a category.</p>}
+      {item.clarifiedCases > 0 && <p className="field-hint">Counts from one to four are shown as “Fewer than 5”.</p>}
     </section>
   </Shell>;
 }

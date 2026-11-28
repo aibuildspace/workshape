@@ -6,7 +6,8 @@ import { z } from "zod";
 import { authenticate, changePassword, createSession, PasswordError, revokeSession, sessionDuration, type Actor } from "@/lib/accounts";
 import { assignProcessQuestion, decideCase, delegateCase, provisionAccount, readNotification, resolveProcessQuestion,
   revokeCaseDelegation, revokeProcessQuestionAssignment, saveDefinition, submitRequest, updateProcessLink, WorkflowError } from "@/lib/workflow";
-import { requireActor, sessionCookie } from "@/lib/web-auth";
+import { currentWebSession, requireActor, sessionCookie, testProfileCookie } from "@/lib/web-auth";
+import { testProfileActor, testProfileCookieValue } from "@/lib/test-profiles";
 import type { EditorInput } from "@/lib/process";
 
 export type ActionState = { error?: string; success?: string; createdId?: string };
@@ -21,7 +22,9 @@ export async function login(_state: ActionState, data: FormData): Promise<Action
   const email = String(data.get("email") ?? "");
   const actor = authenticate(email, String(data.get("password") ?? ""));
   if (!actor) return { error: "The email or password is incorrect." };
-  (await cookies()).set(sessionCookie, createSession(actor.id), {
+  const jar = await cookies();
+  jar.delete(testProfileCookie);
+  jar.set(sessionCookie, createSession(actor.id), {
     httpOnly: true, secure: process.env.WORKSHAPE_PUBLIC_URL?.startsWith("https://") === true,
     sameSite: "lax", path: "/", maxAge: sessionDuration,
   });
@@ -35,11 +38,32 @@ export async function logout() {
     revokeSession(token);
   }
   jar.delete(sessionCookie);
+  jar.delete(testProfileCookie);
   redirect("/login");
 }
 
+export async function switchTestProfile(data: FormData) {
+  const session = await currentWebSession();
+  if (!session) redirect("/login");
+  if (!session.canUseTestProfiles || session.impersonating) return;
+  const key = data.get("profile");
+  if (typeof key !== "string" || !testProfileActor(key)) return;
+  (await cookies()).set(testProfileCookie, testProfileCookieValue(session.token, key), {
+    httpOnly: true, sameSite: "strict", path: "/", maxAge: sessionDuration,
+  });
+  redirect("/");
+}
+
+export async function returnToTestOwner() {
+  (await cookies()).delete(testProfileCookie);
+  redirect("/");
+}
+
 export async function changeOwnPassword(_state: ActionState, data: FormData): Promise<ActionState> {
-  const actor = await requireActor();
+  const session = await currentWebSession();
+  if (!session) redirect("/login");
+  if (session.impersonating) return { error: "Return to your own account to change your password." };
+  const { actor } = session;
   const nextPassword = String(data.get("nextPassword") ?? "");
   if (nextPassword !== String(data.get("confirmPassword") ?? "")) {
     return { error: "The new passwords do not match." };

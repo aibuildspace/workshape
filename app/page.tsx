@@ -6,11 +6,13 @@ import { Shell } from "@/components/shell";
 import { requestManagerId } from "@/lib/accounts";
 import { managementHighlights } from "@/lib/management";
 import { processTitle } from "@/lib/process";
+import { processTemplates } from "@/lib/process-templates";
 import { requireActor } from "@/lib/web-auth";
 import { listAssignedProcessQuestions, listCases, listEditableProcesses, listManagedProcesses, listPublishedProcesses } from "@/lib/workflow";
 
 export default async function HomePage() {
   const actor = await requireActor();
+  const canCreate = actor.role === "function_owner";
   const canSubmit = Boolean(requestManagerId(actor));
   const editable = new Set(listEditableProcesses(actor).map((item) => item.id));
   const apps = listPublishedProcesses().map((item) => ({
@@ -21,19 +23,34 @@ export default async function HomePage() {
   const questions = listAssignedProcessQuestions(actor);
   const actionCount = actions.length + questions.length;
   const managed = actor.role === "function_owner" || actor.role === "hr" ? listManagedProcesses(actor) : [];
-  const processSignals = managementHighlights(managed, actor.role === "function_owner");
+  const processSignals = managementHighlights(managed, canCreate);
   return <Shell actor={actor} section="home">
     <header className="home-heading">
-      <div><p className="home-eyebrow">Your workspace</p><h1>Good to see you, {actor.name.split(" ")[0]}.</h1>
-        <p>{process.env.OPENAI_API_KEY ? "Find a process, pick up a request, or ask for help getting started." :
-          "Find a process or pick up a request."}</p></div>
+      <h1>Workspace</h1>
+      {canCreate && <Link className="button button-primary" href="/processes/new"><span aria-hidden="true">+</span> New process</Link>}
     </header>
-    <div className={`home-grid${actionCount > 0 ? " has-actions" : ""}`}>
-      <HomeApps apps={apps} canSubmit={canSubmit} canCreate={actor.role === "function_owner"} />
+    <div className="home-grid">
+      <div className="home-main">
+        <HomeChat key={actor.id} aiConfigured={Boolean(process.env.OPENAI_API_KEY)} />
+        <HomeApps apps={apps} canSubmit={canSubmit} emptyState={canCreate && <div className="home-starters">
+          <h3>Start with a template</h3>
+          <ul className="home-starter-list">
+            {processTemplates.map((template) => <li key={template.id}>
+              <Link href={`/processes/new?template=${template.id}`}>
+                <span><strong>{template.title}</strong><small>{template.route}</small></span>
+                <span className="home-starter-arrow" aria-hidden="true">→</span>
+              </Link>
+            </li>)}
+          </ul>
+        </div>} />
+      </div>
       <div className="home-side">
         <section className="panel home-actions" aria-labelledby="home-actions-title">
-          <div className="home-panel-heading"><div><p className="home-eyebrow">Next up</p><h2 id="home-actions-title">Your actions</h2></div>
-            {actionCount > 0 && <span className="home-action-count">{actionCount}</span>}</div>
+          <div className="home-panel-heading">
+            <div className="home-action-heading"><h2 id="home-actions-title">Needs attention</h2>
+              {actionCount > 0 && <span className="home-action-count" aria-label={`${actionCount} assigned`}>{actionCount}</span>}</div>
+            <Link className="text-link" href="/work">Work queue <span aria-hidden="true">→</span></Link>
+          </div>
           {actionCount ? <ul className="home-action-list">
             {questions.slice(0, 5).map((item) => <li key={`question-${item.id}`}>
               <Link href={`/questions/${item.id}`}><strong>{processTitle(item.processName)}</strong>
@@ -43,23 +60,19 @@ export default async function HomePage() {
               <span>{item.isRequester ? "Provide information" : item.delegatedByName ?
                 `Delegated review from ${item.delegatedByName}` : `Review request from ${item.requesterName}`}</span>
               <Status value={item.status} /></Link>
-          </li>)}</ul> : <p className="home-action-empty">Nothing needs your attention right now.</p>}
-          <div className="home-action-links">
-            <Link className="text-link" href="/work">Open work queue <span aria-hidden="true">→</span></Link>
-            {canSubmit && <Link className="text-link" href="/processes">Start a request <span aria-hidden="true">→</span></Link>}
-            {actor.role === "function_owner" && <Link className="text-link" href="/processes/new">Create a process <span aria-hidden="true">→</span></Link>}
-          </div>
+          </li>)}</ul> : <div className="home-queue-empty">
+            <span aria-hidden="true">✓</span>
+            <p>No requests or draft questions need your action.</p>
+          </div>}
         </section>
         {managed.length > 0 && <section className="panel home-process-signals" aria-labelledby="home-process-signals-title">
-          <div className="home-panel-heading"><div><p className="home-eyebrow">Process health</p>
-            <h2 id="home-process-signals-title">Processes to check</h2></div>
+          <div className="home-panel-heading"><h2 id="home-process-signals-title">Process health</h2>
             <Link className="text-link" href="/manage">Management <span aria-hidden="true">→</span></Link></div>
           {processSignals.length ? <ul className="home-action-list">{processSignals.slice(0, 3).map((signal) =>
             <li key={signal.processId}><Link href={signal.href}><strong>{processTitle(signal.processName)}</strong>
               <span>{signal.title}</span></Link></li>)}</ul> :
             <p className="home-action-empty">No open draft questions, unpublished changes, or cases waiting 48 hours.</p>}
         </section>}
-        {process.env.OPENAI_API_KEY && <HomeChat />}
       </div>
     </div>
   </Shell>;

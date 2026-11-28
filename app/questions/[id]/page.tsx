@@ -18,7 +18,7 @@ export default async function AssignedQuestionPage({ params }: PageProps<"/quest
       <p>{question.processName} · Assignment expires {formatTimestamp(question.expiresAt)}</p></div></div>
     <section className="panel assigned-question-panel">
       <h2>{question.question}</h2>
-      <p className="muted">Your answer goes to the process owner for review. It will not change the form or routing by itself.</p>
+      <p className="muted">The process owner will review your answer.</p>
       <AssignedQuestionForm question={question} />
     </section>
   </Shell>;

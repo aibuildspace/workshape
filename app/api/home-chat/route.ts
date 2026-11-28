@@ -1,11 +1,15 @@
 import { openai } from "@ai-sdk/openai";
 import { APICallError, generateText, Output } from "ai";
 import { z } from "zod";
+import { findHomeRequestForm } from "@/lib/home-catalog";
 import { processTitle } from "@/lib/process";
 import { currentActor } from "@/lib/web-auth";
 import { listPublishedProcesses } from "@/lib/workflow";
 
-const messageSchema = z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(1000) });
+const messageSchema = z.discriminatedUnion("role", [
+  z.object({ role: z.literal("user"), content: z.string().trim().min(1).max(1000) }),
+  z.object({ role: z.literal("assistant"), content: z.string().trim().min(1).max(1200) }),
+]);
 const requestSchema = z.object({ messages: z.array(messageSchema).min(1).max(8) });
 const answerSchema = z.object({ answer: z.string().trim().min(1).max(1200), processIds: z.array(z.uuid()).max(3) });
 
@@ -14,15 +18,15 @@ export async function POST(request: Request) {
   if (!actor) return Response.json({ error: "Sign in again to use AI chat." }, { status: 401 });
   if (request.headers.get("sec-fetch-site") === "cross-site") return new Response(null, { status: 403 });
   const body = requestSchema.safeParse(await request.json().catch(() => null));
-  if (!body.success || body.data.messages.at(-1)?.role !== "user" ||
-    JSON.stringify(body.data).length > 8_500) {
+  const question = body.success ? body.data.messages.at(-1) : undefined;
+  if (!body.success || question?.role !== "user") {
     return Response.json({ error: "Enter a question of up to 1,000 characters." }, { status: 400 });
-  }
-  if (!process.env.OPENAI_API_KEY) {
-    return Response.json({ error: "AI chat is unavailable. Ask an administrator to configure OpenAI." }, { status: 503 });
   }
   const apps = listPublishedProcesses().map((item) => ({ id: item.id,
     name: processTitle(item.definition.name), purpose: item.definition.purpose }));
+  if (!process.env.OPENAI_API_KEY || !apps.length) {
+    return Response.json({ ...findHomeRequestForm(question.content, apps), source: "catalog" });
+  }
   const byId = new Map(apps.map((item) => [item.id, item]));
   try {
     const { output } = await generateText({
@@ -43,11 +47,10 @@ export async function POST(request: Request) {
       const item = byId.get(id);
       return item ? [{ id: item.id, name: item.name }] : [];
     });
-    return Response.json({ answer: output.answer, links });
+    return Response.json({ answer: output.answer, links, source: "ai" });
   } catch (error) {
     const status = APICallError.isInstance(error) ? error.statusCode : undefined;
     console.error("Workshape home chat failed.", { status: status ?? "unavailable" });
-    return Response.json({ error: status === 429 ? "AI chat is busy. Try again later." :
-      "AI chat could not answer. Try again later or browse the apps." }, { status: 502 });
+    return Response.json({ ...findHomeRequestForm(question.content, apps), source: "catalog", providerUnavailable: true });
   }
 }

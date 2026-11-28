@@ -54,15 +54,13 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
           </form>
         </div>
         <p className="case-table-count" role="status">{rows.length} {rows.length === 1 ? "process" : "processes"} in this view</p>
-        {rows.length ? <><p className="case-table-scroll-hint">Scroll sideways to see all columns.</p>
-          <div className="case-table-scroll"><table className="case-table process-table">
+        {rows.length ? <div className="case-table-scroll"><table className="case-table process-table">
             <caption className="sr-only">Published processes and drafts you can edit</caption>
-            <thead><tr><th scope="col">Process</th><th scope="col">Owner</th><th scope="col">Version</th>
-              <th scope="col">State</th><th scope="col">Actions</th></tr></thead>
+            <thead><tr><th scope="col">Process</th><th scope="col">Owner</th>
+              <th scope="col">Publication</th><th scope="col">Actions</th></tr></thead>
             <tbody>{rows.map((item) => <tr key={item.id}>
               <td><strong>{item.name}</strong>{item.purpose && <small>{item.purpose}</small>}
-                <span className="mobile-process-state">{item.version === null ? "Draft" :
-                  `Published version ${item.version}${item.dirty ? " · Draft changes" : ""}`}</span>
+                <small className="row-compact-meta">{item.ownerName}</small>
                 <span className="process-mobile-actions">
                   {item.version !== null && <Link className="text-link" href={`/processes/${item.id}/request`}>
                     {canSubmit ? "Start request" : "View form"}<span className="sr-only"> for {item.name}</span></Link>}
@@ -72,8 +70,8 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
                     Export<span className="sr-only"> {item.name} JSON</span></a>}
                 </span></td>
               <td>{item.ownerName}</td>
-              <td>{item.version ?? "—"}</td>
-              <td>{item.version === null ? "Draft" : item.dirty ? "Published · Draft changes" : "Published"}</td>
+              <td>{item.version === null ? "Draft" : `Version ${item.version}`}
+                {item.dirty && item.version !== null && <small>Draft changes</small>}</td>
               <td><div className="process-table-actions">
                 {item.version !== null && <Link className="text-link" href={`/processes/${item.id}/request`}>
                   {canSubmit ? "Start request" : "View form"}<span className="sr-only"> for {item.name}</span></Link>}
@@ -83,7 +81,7 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
                   Export<span className="sr-only"> {item.name} JSON</span></a>}
               </div></td>
             </tr>)}</tbody>
-          </table></div></> : <div className="empty"><h2>{query ? "No processes match your search" : "No processes yet"}</h2>
+          </table></div> : <div className="empty"><h2>{query ? "No processes match your search" : "No processes yet"}</h2>
           <p>{query ? "Try a different name, purpose, or owner." : actor.role === "function_owner" ?
             "Create a process to start drafting its form and routing." : "Published processes will appear here."}</p>
         </div>}</>}

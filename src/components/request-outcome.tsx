@@ -11,11 +11,11 @@ export function RequestOutcome({ definition, values, hrReviewerName, managerName
   const escalates = selected && needsHr(definition, values ?? {});
   const reviewer = hrReviewerName ?? "an HR reviewer";
   return <section className="request-outcome" aria-labelledby="request-outcome-title" aria-live="polite">
-    <h2 id="request-outcome-title">What happens next</h2>
-    <p>{managerName ?? "The requester’s assigned manager"} reviews this request first. {rule ? selected ? escalates
-      ? `If the manager approves, the request goes to ${reviewer} for the final decision.`
-      : "If the manager approves, the request is complete."
-      : `If ${ruleLabel(definition)}, manager approval sends the request to ${reviewer} for the final decision. Otherwise, manager approval completes it.`
-      : "Manager approval completes the request."}</p>
+    <h2 id="request-outcome-title">Approval path</h2>
+    <p>{managerName ?? "The assigned manager"} reviews the request. {rule ? selected ? escalates
+      ? `If approved, ${reviewer} makes the final decision.`
+      : "The manager makes the final decision."
+      : `When ${ruleLabel(definition)}, an approved request goes to ${reviewer} for a final decision.`
+      : null}</p>
   </section>;
 }

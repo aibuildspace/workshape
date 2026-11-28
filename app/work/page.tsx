@@ -73,15 +73,16 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
         <a className="button button-secondary" href={exportHref}>Export CSV</a>
       </div>
       <p className="case-table-count" role="status">{visible.length} {visible.length === 1 ? "case" : "cases"} in this view</p>
-      {visible.length ? <><p className="case-table-scroll-hint">Scroll sideways to see all columns.</p>
-        <div className="case-table-scroll" role="region" aria-label="Cases table, scroll for more columns" tabIndex={0}><table className="case-table work-case-table">
+      {visible.length ? <div className="case-table-scroll" role="region" aria-label="Cases table" tabIndex={0}><table className="case-table work-case-table">
         <caption className="sr-only">Cases you can access</caption>
         <thead><tr><th scope="col">Process</th><th scope="col">Requested by</th><th scope="col">Status</th>
-          <th scope="col">Assigned to</th><th scope="col">Updated</th><th scope="col">Details</th></tr></thead>
+          <th scope="col">Assigned to</th><th scope="col">Updated</th></tr></thead>
         <tbody>{visible.map((item) => <tr key={item.id}>
-          <td><strong>{processTitle(item.name)}</strong><small>#{item.id.slice(0, 8)}</small>
-            <Link className="text-link mobile-row-action" href={`/cases/${item.id}?from=${tab}${returnParams ? `&return=${encodeURIComponent(returnParams)}` : ""}`}>
-              Open case<span className="sr-only"> {processTitle(item.name)} #{item.id.slice(0, 8)}</span></Link></td>
+          <td><Link className="text-link work-case-link" href={`/cases/${item.id}?from=${tab}${returnParams ? `&return=${encodeURIComponent(returnParams)}` : ""}`}>
+            {processTitle(item.name)}<small>#{item.id.slice(0, 8)}</small></Link>
+            <small className="row-compact-meta">{item.requesterName} · <time dateTime={item.updatedAt}>{formatDate(item.updatedAt)}</time></small>
+            {!item.needsAction && item.assignedName && <small className="row-compact-meta">Assigned to {item.assignedName}</small>}
+            {item.needsAction && item.delegatedByName && <small className="row-compact-meta">Delegated by {item.delegatedByName}</small>}</td>
           <td>{item.requesterName}</td>
           <td><Status value={item.status} />
             {item.needsAction && Date.now() - Date.parse(item.updatedAt) >= 2 * 24 * 60 * 60 * 1000 &&
@@ -89,10 +90,8 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
           <td>{item.needsAction ? "You" : item.assignedName ?? "—"}
             {item.needsAction && item.delegatedByName && <small>Delegated by {item.delegatedByName}</small>}</td>
           <td><time dateTime={item.updatedAt}>{formatDate(item.updatedAt)}</time></td>
-          <td><Link className="text-link" href={`/cases/${item.id}?from=${tab}${returnParams ? `&return=${encodeURIComponent(returnParams)}` : ""}`}>
-            Open<span className="sr-only"> {processTitle(item.name)} case #{item.id.slice(0, 8)}</span></Link></td>
         </tr>)}</tbody>
-      </table></div></> : <div className="empty">
+      </table></div> : <div className="empty">
         <h2>{filters.query || filters.status !== "all" ? "No cases match these filters" : tab === "assigned" ?
           draftQuestions.length ? "No cases need your attention" : "Nothing needs your attention" :
           tab === "mine" ? "You haven’t submitted any requests" : "No other review cases"}</h2>
