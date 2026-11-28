@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { answerProcessQuestion, assignDraftQuestion, revokeDraftQuestionAssignment, saveProcess } from "../../app/actions";
@@ -32,13 +32,21 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   ownershipEvents: { id: number; fromName: string | null; toName: string; changedBy: string; when: string }[];
   questionHistory: QuestionResolution[];
   questionAssignments: QuestionAssignment[];
-  initialStartMode?: "template" | "import";
+  initialStartMode?: "template" | "import" | "ai";
 }) {
   const router = useRouter();
   const [input, setInput] = useState(initial);
   const [version, setVersion] = useState(publishedVersion);
   const [savedDraft, setSavedDraft] = useState(JSON.stringify(initial));
   const [description, setDescription] = useState("");
+  useEffect(() => {
+    if (initial.id || initialStartMode !== "ai") return;
+    try {
+      const key = `workshape-ai-draft:${initial.ownerId}`;
+      const handoff = sessionStorage.getItem(key);
+      if (handoff) { setDescription(handoff.slice(0, 1000)); sessionStorage.removeItem(key); }
+    } catch { /* The editor remains available for manual entry. */ }
+  }, [initial.id, initial.ownerId, initialStartMode]);
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
   const [startMode, setStartMode] = useState<"template" | "ai" | "import" | "blank">(initialStartMode);
   const [error, setError] = useState("");
@@ -72,7 +80,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   const definitionIssues = readiness.success ? [] : readiness.error.issues;
   const setupSteps = [
     { id: "process-details", label: "Details", complete: !definitionIssues.some((issue) => issue.path[0] === "name" || issue.path[0] === "purpose"),
-      hint: "Name the process and explain when employees should use it." },
+      hint: "Name the app and explain when employees should use it." },
     { id: "intake-fields", label: "Intake fields", complete: !definitionIssues.some((issue) => issue.path[0] === "fields"),
       hint: "Add the information employees need to provide." },
     { id: "decision-path", label: "Decision path", complete: !definitionIssues.some((issue) => issue.path[0] === "escalation") && (!rule || Boolean(input.hrReviewerId)),
@@ -89,7 +97,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
     ...publishedDefinition.fields.filter((field) => !currentFields.has(field.key)).map((field) => `Removed field: ${field.label}`),
     ...draft.fields.filter((field) => priorFields.has(field.key) &&
       JSON.stringify(field) !== JSON.stringify(priorFields.get(field.key))).map((field) => `Changed field: ${field.label || field.key}`),
-    ...(draft.name !== publishedDefinition.name ? ["Changed process name"] : []),
+    ...(draft.name !== publishedDefinition.name ? ["Changed app name"] : []),
     ...(draft.purpose !== publishedDefinition.purpose ? ["Changed purpose"] : []),
     ...(JSON.stringify(rule) !== JSON.stringify(publishedDefinition.escalation) ? ["Changed routing: " + ruleLabel(draft)] : []),
   ] : [];
@@ -250,7 +258,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       try {
         const result = await saveProcess(input, publish);
         if (!result.saved) {
-          report(result.error ?? "Could not save the process.");
+          report(result.error ?? "Could not save the app.");
           return;
         }
         const next = { ...input, id: result.saved.id, revision: result.saved.revision };
@@ -261,7 +269,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         if (!input.id) window.history.replaceState(null, "", `/processes/${next.id}/edit`);
         else router.refresh();
       } catch {
-        report("The process could not be saved. Try again.");
+        report("The app could not be saved. Try again.");
       }
     });
   }
@@ -351,7 +359,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
 
   return <>
     <div className="page-heading">
-      <div><h1>{input.id ? "Edit process" : "New process"}</h1>
+      <div><h1>{input.id ? "Edit app" : "New app"}</h1>
         <p>{version ? `Published version ${version}` : "Draft"}{unsaved && " · Unsaved changes"}
           {!canPublish && ownerName && ` · Owned by ${ownerName}`}
           {input.id && version && <> · <Link className="text-link" href={`/processes?view=map&process=${input.id}`}>View on map</Link></>}
@@ -366,14 +374,17 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
     </div>
     {error && <p ref={errorRef} tabIndex={-1} className="notice error" role="alert">{error}</p>}
     {notice && <p className="notice success" role="status">{notice}</p>}
-    <section className="panel editor-guide" aria-label="Process setup guide">
-      <div><strong>Build and check</strong><p id="publish-readiness" role="status">
+    <section className={`panel editor-guide${publishReady ? " editor-guide-ready" : ""}`} aria-label="App setup guide">
+      <div className="editor-guide-summary"><div><strong>{publishReady ? "Ready for review" : "Next step"}</strong><p id="publish-readiness" role="status">
         {publishReady ? canPublish ? `Definition passes the checks. Preview the form and ${rule ? "both decision routes" : "decision path"}, then publish.`
           : "Definition passes the checks. The HR function owner can publish after reviewing the preview."
-          : !input.id && !draft.name && !draft.fields.length ? "Choose how to start below, then complete the process details."
+          : !input.id && !draft.name && !draft.fields.length ? "Choose how to start below, then complete the app details."
             : `Next: ${nextStep?.label}. ${nextStep?.hint} ${publishIssues.length} ${publishIssues.length === 1 ? "check" : "checks"} remaining.`}
       </p></div>
-      <nav aria-label="Process setup steps">{setupSteps.map((step, index) =>
+        {!publishReady && nextStep && <a className="button button-secondary" href={`#${nextStep.id}`}>Go to {nextStep.label.toLowerCase()} →</a>}
+        {publishReady && <a className="button button-secondary" href="#process-preview">Review preview →</a>}
+      </div>
+      <nav aria-label="App setup steps">{setupSteps.map((step, index) =>
         step.id === "draft-questions" && step.complete ? <span key={step.id} className="editor-guide-step complete">
           {index + 1}. {step.label} <small>Done</small></span> :
           <a key={step.id} className={`editor-guide-step${step.complete ? " complete" : " needs-work"}`} href={`#${step.id}`}>
@@ -383,12 +394,16 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       <div className="panel editor-record">
         {!input.id && <section className="editor-section template-picker" aria-labelledby="start-method-title">
           <h2 id="start-method-title">Choose how to start</h2>
-          <p className="muted">Each option creates an editable draft. Saving and publishing are separate steps.</p>
+          <p className="muted">Pick a starting point, then review the form and decision path before publishing.</p>
           <div className="start-methods" role="group" aria-label="Starting method">
-            {([ ["template", "Template"], ["ai", "Draft with AI"], ["import", "Import JSON"], ["blank", "Start blank"] ] as const)
+            {([ ["template", "Use a template", "Begin with a proven form and route"],
+              ["ai", "Describe it to AI", "Turn your description into an editable draft"],
+              ["import", "Import JSON", "Open a Workshape definition file"],
+              ["blank", "Start blank", "Build every field and route yourself"] ] as const)
               .filter(([mode]) => aiAvailable || mode !== "ai")
-              .map(([mode, label]) => <button key={mode} type="button" className="button button-secondary"
-                aria-pressed={startMode === mode} disabled={busy} onClick={() => chooseStartMode(mode)}>{label}</button>)}
+              .map(([mode, label, help]) => <button key={mode} type="button" className="start-method button button-secondary"
+                aria-pressed={startMode === mode} disabled={busy} onClick={() => chooseStartMode(mode)}>
+                <strong>{label}</strong><span>{help}</span></button>)}
           </div>
           {startMode === "template" && <div className="template-grid">{processTemplates.map((template) => <article className={`template-card${selectedTemplate === template.id ? " template-card-selected" : ""}`} key={template.id}>
             <h3>{template.title}</h3><p>{template.description}</p>
@@ -396,7 +411,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
             <button type="button" className="button button-secondary" disabled={busy}
               onClick={() => useTemplate(template.id)}>{selectedTemplate === template.id ? "Template selected" : `Use ${template.title}`}</button>
           </article>)}</div>}
-          {startMode === "blank" && <p className="start-method-help">Start with the process name and purpose, then add the fields employees will complete.</p>}
+          {startMode === "blank" && <p className="start-method-help">Start with the app name and purpose, then add the fields employees will complete.</p>}
         </section>}
         {(input.id || startMode === "import") && <details id="import-process" className="editor-section editor-ai" open={!input.id}>
           <summary>Import process definition</summary>
@@ -412,12 +427,12 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         {aiAvailable && (input.id || startMode === "ai") && <details className="editor-section editor-ai" open={!input.id}>
           <summary>Draft with AI</summary>
           <form className="stack" onSubmit={generate}>
-            <label>Describe the process
+            <label>Describe the app
               <textarea rows={3} minLength={12} maxLength={6000} required value={description}
                 onChange={(event) => setDescription(event.target.value)} disabled={busy}
                 aria-describedby="description-hint" />
             </label>
-            <p id="description-hint" className="field-hint">Include the fields, reviewer, and any exceptions.</p>
+            <p id="description-hint" className="field-hint">Describe when a request starts, what the employee provides, who decides, and any exception that goes to HR. You can change the result before saving.</p>
             <div><button className="button button-secondary" disabled={busy}>{generating ? "Generating draft…" : "Generate draft"}</button></div>
           </form>
         </details>}
@@ -438,12 +453,12 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
                 disabled={busy} /></label>
               <label>Applies to<select value={questionTargets[index] ?? "process"} disabled={busy}
                 onChange={(event) => setQuestionTargets((current) => ({ ...current, [index]: event.target.value }))}>
-                <option value="process">Process details</option><option value="routing">Routing</option>
+                <option value="process">App details</option><option value="routing">Routing</option>
                 {draft.fields.map((field) => <option key={field.key} value={`field:${field.key}`}>Field: {field.label || field.key}</option>)}
               </select></label>
               <button type="button" className="button button-secondary" disabled={busy || !input.id || unsaved || !(questionAnswers[index] ?? "").trim()}
                 onClick={() => void resolveQuestion(index)}>{resolvingIndex === index ? "Recording…" : "Record answer"}</button>
-              <div className="question-delegation"><p className="field-hint">Delegate this answer only. The assignee cannot edit or publish the process.</p>
+              <div className="question-delegation"><p className="field-hint">Delegate this answer only. The assignee cannot edit or publish the app.</p>
                 <label>Assign to<select value={assignmentPeople[index] ?? ""} disabled={busy}
                   onChange={(event) => setAssignmentPeople((current) => ({ ...current, [index]: event.target.value }))}>
                   <option value="">Choose an HR colleague</option>
@@ -469,14 +484,14 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         </section>}
         <fieldset className="editor-fields" disabled={busy}>
           <section id="process-details" className="editor-section">
-            <h2>Process details</h2>
+            <h2>App details</h2>
             <div className="stack">
-              <label>Process name<input value={draft.name} maxLength={100} placeholder="e.g. Flexible work request"
+              <label>App name<input value={draft.name} maxLength={100} placeholder="e.g. Flexible work request"
                 onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
               <label>Purpose<textarea value={draft.purpose} rows={2} maxLength={1000}
-                placeholder="When should employees use this process, and what decision will it record?"
+                placeholder="When should someone use this app? What decision will it record?"
                 onChange={(event) => setDraft({ ...draft, purpose: event.target.value })} /></label>
-              {canPublish && <><label>Process owner<select value={input.ownerId} onChange={(event) => setInput({ ...input, ownerId: event.target.value })}>
+              {canPublish && <><label>App owner<select value={input.ownerId} onChange={(event) => setInput({ ...input, ownerId: event.target.value })}>
                   {accounts.map((account) => <option value={account.id} key={account.id}>{account.name}</option>)}
                 </select></label><p className="field-hint">Saving a new owner transfers draft and link management. Only the HR function owner can publish.</p></>}
               {ownershipEvents.length > 0 && <details className="ownership-history">
@@ -552,7 +567,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
           </section>
         </fieldset>
       </div>
-      <aside id="process-preview" className="panel editor-preview" aria-label="Process preview">
+      <aside id="process-preview" className="panel editor-preview" aria-label="App preview">
         <div className="workspace-views editor-preview-views" role="group" aria-label="Preview options">
           <button type="button" aria-pressed={previewView === "intake"} onClick={() => setPreviewView("intake")}>Intake preview</button>
           <button type="button" aria-pressed={previewView === "routing"} onClick={() => setPreviewView("routing")}>Routing preview</button>

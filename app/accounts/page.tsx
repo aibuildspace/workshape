@@ -16,7 +16,7 @@ export default async function AccountsPage() {
   const byId = new Map(accounts.map((account) => [account.id, account.name]));
   return <Shell actor={actor} section="accounts">
     <header className="workspace-heading"><h1>People and ownership</h1></header>
-    <p className="account-scope-note">Every process currently belongs to the HR function. Business-unit membership is not recorded.</p>
+    <p className="account-scope-note">Every app currently belongs to the HR function. Business-unit membership is not recorded.</p>
     <div className="accounts-grid">
       <section className="panel content-panel" aria-label="Create account">
         <h2>Create account</h2>
@@ -35,18 +35,18 @@ export default async function AccountsPage() {
       </section>
     </div>
     <section className="panel account-ownership" aria-labelledby="account-ownership-title">
-      <div className="section-heading"><div><h2 id="account-ownership-title">Process ownership</h2>
-        <p className="muted">Assign an HR process owner in the editor. Owners maintain drafts and links; the function owner publishes.</p></div></div>
+      <div className="section-heading"><div><h2 id="account-ownership-title">App ownership</h2>
+        <p className="muted">Assign an HR app owner in the editor. Owners maintain drafts and links; the function owner publishes.</p></div></div>
       {processes.length ? <><p className="case-table-scroll-hint">Scroll sideways to see all columns.</p>
         <div className="case-table-scroll"><table className="case-table">
-          <caption className="sr-only">Processes and their current owners</caption>
-          <thead><tr><th scope="col">Process</th><th scope="col">Owner</th><th scope="col">Published version</th><th scope="col">Action</th></tr></thead>
+          <caption className="sr-only">Apps and their current owners</caption>
+          <thead><tr><th scope="col">App</th><th scope="col">Owner</th><th scope="col">Published version</th><th scope="col">Action</th></tr></thead>
           <tbody>{processes.map((process) => <tr key={process.id}>
             <td><strong>{processTitle(process.name)}</strong></td><td>{process.ownerName}</td>
             <td>{process.version ?? "Draft only"}</td>
             <td><Link className="text-link" href={`/processes/${process.id}/edit`}>Manage ownership<span className="sr-only"> for {processTitle(process.name)}</span></Link></td>
           </tr>)}</tbody>
-        </table></div></> : <p className="account-ownership-empty muted">No processes have been created yet.</p>}
+        </table></div></> : <p className="account-ownership-empty muted">No apps have been created yet.</p>}
     </section>
   </Shell>;
 }

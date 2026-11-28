@@ -10,11 +10,11 @@ export default async function NewProcessPage({ searchParams }: PageProps<"/proce
   const { start } = await searchParams;
   if (actor.role !== "function_owner") notFound();
   return <Shell actor={actor} section="processes">
-    <Link className="text-link back-link" href="/processes">← Processes</Link>
+    <Link className="text-link back-link" href="/processes">← Apps</Link>
     <ProcessEditor initial={{ id: null, revision: 0, draft: { name: "", purpose: "", fields: [], escalation: null },
       ownerId: actor.id, hrReviewerId: "", questions: [] }} accounts={hrAccounts()} canPublish
       aiAvailable={Boolean(process.env.OPENAI_API_KEY)} publishedVersion={null}
       ownershipEvents={[]} questionHistory={[]} questionAssignments={[]}
-      initialStartMode={start === "import" ? "import" : "template"} />
+      initialStartMode={start === "import" ? "import" : start === "ai" && Boolean(process.env.OPENAI_API_KEY) ? "ai" : "template"} />
   </Shell>;
 }

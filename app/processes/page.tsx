@@ -1,10 +1,11 @@
 import Link from "next/link";
+import { AddDomain, AppDomainSelect, AppDragHandle, DomainGroup } from "@/components/app-domains";
 import { ProcessMap } from "@/components/process-map";
 import { Shell } from "@/components/shell";
 import { requestManagerId } from "@/lib/accounts";
 import { processTitle } from "@/lib/process";
 import { requireActor } from "@/lib/web-auth";
-import { listEditableProcesses, listProcessLinks, listPublishedProcesses } from "@/lib/workflow";
+import { listDomains, listEditableProcesses, listProcessLinks, listPublishedProcesses, processDomainAssignments } from "@/lib/workflow";
 
 export default async function ProcessesPage({ searchParams }: PageProps<"/processes">) {
   const actor = await requireActor();
@@ -27,66 +28,70 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
   const rows = [...published, ...drafts].sort((first, second) => first.name.localeCompare(second.name))
     .filter((item) => !query || [item.name, item.purpose, item.ownerName]
       .some((value) => value.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
+  const domains = listDomains();
+  const assignments = processDomainAssignments(rows.map((item) => item.id));
+  const groups = [...domains.map((domain) => ({ ...domain, apps: rows.filter((item) => assignments.get(item.id) === domain.id) })),
+    { id: "", name: "Unassigned", apps: rows.filter((item) => !assignments.get(item.id)) }];
   const publishedIds = new Set(published.map((item) => item.id));
   const selectedId = typeof selectedProcess === "string" && publishedIds.has(selectedProcess) ? selectedProcess : undefined;
   return <Shell actor={actor} section="processes">
     <header className="workspace-heading">
-      <h1>Processes</h1>
+      <h1>Apps</h1>
       <div className="workspace-toolbar">
-        <nav className="workspace-views" aria-label="Process views">
-          <Link href="/processes" aria-current={!map ? "page" : undefined}>Process list</Link>
-          <Link href="/processes?view=map" aria-current={map ? "page" : undefined}>Process map</Link>
+        <nav className="workspace-views" aria-label="App views">
+          <Link href="/processes" aria-current={!map ? "page" : undefined}>All apps</Link>
+          <Link href="/processes?view=map" aria-current={map ? "page" : undefined}>App map</Link>
         </nav>
         {actor.role === "function_owner" && <><Link href="/processes/new?start=import#import-process" className="button button-secondary">Import JSON</Link>
-          <Link href="/processes/new" className="button button-primary">New process</Link></>}
+          <Link href="/processes/new" className="button button-primary">New app</Link></>}
       </div>
     </header>
-    <section className="panel workspace-surface" aria-label={map ? "Published process map" : "Processes"}>
-      {map ? <ProcessMap key={selectedId ?? "map"} initialSelectedId={selectedId} canSubmit={canSubmit}
-        processes={published.map(({ id, name, ownerName, version, canEdit }) => ({ id, name, ownerName, version, canEdit }))}
-        links={listProcessLinks().filter(({ sourceId, targetId }) => publishedIds.has(sourceId) && publishedIds.has(targetId))} /> : <>
-        <div className="case-table-toolbar process-table-toolbar">
-          <form action="/processes" className="case-table-filters">
-            <label>Search processes<input type="search" name="q" defaultValue={query} maxLength={100}
-              placeholder="Name, purpose, or owner" /></label>
-            <button className="button button-secondary" type="submit">Search</button>
-            {query && <Link className="text-link" href="/processes">Clear</Link>}
-          </form>
-        </div>
-        <p className="case-table-count" role="status">{rows.length} {rows.length === 1 ? "process" : "processes"} in this view</p>
-        {rows.length ? <><p className="case-table-scroll-hint">Scroll sideways to see all columns.</p>
-          <div className="case-table-scroll"><table className="case-table process-table">
-            <caption className="sr-only">Published processes and drafts you can edit</caption>
-            <thead><tr><th scope="col">Process</th><th scope="col">Owner</th><th scope="col">Version</th>
-              <th scope="col">State</th><th scope="col">Actions</th></tr></thead>
-            <tbody>{rows.map((item) => <tr key={item.id}>
-              <td><strong>{item.name}</strong>{item.purpose && <small>{item.purpose}</small>}
-                <span className="mobile-process-state">{item.version === null ? "Draft" :
-                  `Published version ${item.version}${item.dirty ? " · Draft changes" : ""}`}</span>
-                <span className="process-mobile-actions">
-                  {item.version !== null && <Link className="text-link" href={`/processes/${item.id}/request`}>
-                    {canSubmit ? "Start request" : "View form"}<span className="sr-only"> for {item.name}</span></Link>}
-                  {item.canEdit && <Link className="text-link" href={`/processes/${item.id}/edit`}>
-                    Edit<span className="sr-only"> {item.name}</span></Link>}
-                  {item.version !== null && <a className="text-link" href={`/processes/${item.id}/export`}>
-                    Export<span className="sr-only"> {item.name} JSON</span></a>}
-                </span></td>
-              <td>{item.ownerName}</td>
-              <td>{item.version ?? "—"}</td>
-              <td>{item.version === null ? "Draft" : item.dirty ? "Published · Draft changes" : "Published"}</td>
-              <td><div className="process-table-actions">
-                {item.version !== null && <Link className="text-link" href={`/processes/${item.id}/request`}>
-                  {canSubmit ? "Start request" : "View form"}<span className="sr-only"> for {item.name}</span></Link>}
-                {item.canEdit && <Link className="text-link" href={`/processes/${item.id}/edit`}>
-                  Edit<span className="sr-only"> {item.name}</span></Link>}
-                {item.version !== null && <a className="text-link" href={`/processes/${item.id}/export`}>
-                  Export<span className="sr-only"> {item.name} JSON</span></a>}
-              </div></td>
-            </tr>)}</tbody>
-          </table></div></> : <div className="empty"><h2>{query ? "No processes match your search" : "No processes yet"}</h2>
-          <p>{query ? "Try a different name, purpose, or owner." : actor.role === "function_owner" ?
-            "Create a process to start drafting its form and routing." : "Published processes will appear here."}</p>
-        </div>}</>}
+    <p className="processes-intro">Find an app, continue a draft, or explore how published apps connect.</p>
+    <section className="panel workspace-surface" aria-label={map ? "Published app map" : "Apps"}>
+      {map ? <ProcessMap key={selectedId ?? "map"} initialSelectedId={selectedId} canSubmit={canSubmit} aiAvailable={Boolean(process.env.OPENAI_API_KEY)}
+        processes={published.map(({ id, name, purpose, ownerName, version, canEdit }) => ({ id, name, purpose, ownerName, version, canEdit }))}
+        links={listProcessLinks().filter(({ sourceId, targetId }) => publishedIds.has(sourceId) && publishedIds.has(targetId))} /> : <div className="process-register">
+          <div className="process-register-top">
+            <form action="/processes" className="process-register-search">
+              <label htmlFor="process-search">Search apps</label>
+              <div><input id="process-search" type="search" name="q" defaultValue={query} maxLength={100}
+                placeholder="Search by name, purpose, or owner" />
+                <button className="button button-secondary" type="submit">Search</button>
+                {query && <Link className="text-link" href="/processes">Clear</Link>}</div>
+            </form>
+            <div className="process-register-tools"><p role="status">{rows.length} {rows.length === 1 ? "app" : "apps"}{query ? " found" : " available"}</p>
+              {actor.role === "function_owner" && <AddDomain />}</div>
+          </div>
+          {(rows.length > 0 || (!query && domains.length > 0)) && <p className="app-domain-help">Drag an app by its handle onto a domain, or use its Domain menu.</p>}
+          {rows.length || (!query && domains.length) ? <div className="app-domain-groups">{groups.filter((group) => !query || group.apps.length).map((group) => <DomainGroup id={group.id} name={group.name} count={group.apps.length} key={group.id || "unassigned"}>
+            {group.apps.length ? <ul className="process-register-list">{group.apps.map((item) => <li key={item.id}>
+            <article className="process-register-card">
+              <div className="process-register-main">
+                <div className="process-register-title">{item.canEdit && <AppDragHandle processId={item.id} name={item.name} />}<h3>{item.name}</h3>
+                  <span className={`process-register-state${item.version === null || item.dirty ? " needs-attention" : ""}`}>
+                    {item.version === null ? "Draft" : item.dirty ? "Draft changes" : `Published · v${item.version}`}</span></div>
+                <p>{item.purpose || "Complete the draft details and intake form before publishing."}</p>
+                <small>Owner: {item.ownerName}{item.version !== null && item.dirty ? ` · Published version ${item.version} is still available` : ""}</small>
+                {item.canEdit && <AppDomainSelect processId={item.id} domainId={assignments.get(item.id) ?? null} domains={domains} />}
+              </div>
+              <div className="process-register-actions">
+                {item.version === null ? <Link className="button button-primary" href={`/processes/${item.id}/edit`}>Continue draft</Link> : <>
+                  <Link className="button button-primary" href={`/processes/${item.id}/request`}>{canSubmit ? "Start request" : "View form"}</Link>
+                  {item.canEdit && <Link className="button button-secondary" href={`/processes/${item.id}/edit`}>
+                    {item.dirty ? "Review draft" : "Edit app"}</Link>}
+                  <Link className="process-register-link" href={`/processes?view=map&process=${item.id}`}>View in map</Link>
+                  <a className="process-register-link" href={`/processes/${item.id}/export`}>Export JSON</a>
+                </>}
+              </div>
+            </article>
+          </li>)}</ul> : <p className="app-domain-empty">Drag an app here, or assign one using its Domain menu.</p>}
+          </DomainGroup>)}</div> : <div className="process-register-empty"><h2>{query ? "No matching apps" : "No apps yet"}</h2>
+            <p>{query ? "Try another name, purpose, or owner." : actor.role === "function_owner" ?
+              "Create a draft to define the form and decision path." : "Published apps will appear here when they are ready."}</p>
+            {query ? <Link className="button button-secondary" href="/processes">Clear search</Link> : actor.role === "function_owner" &&
+              <Link className="button button-primary" href="/processes/new">Create an app</Link>}
+          </div>}
+        </div>}
     </section>
   </Shell>;
 }

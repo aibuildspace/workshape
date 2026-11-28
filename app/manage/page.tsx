@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Shell } from "@/components/shell";
@@ -6,6 +7,7 @@ import { requireActor } from "@/lib/web-auth";
 import { listManagedProcesses, WorkflowError } from "@/lib/workflow";
 
 export default async function ManagementPage() {
+  if (process.env.WORKSHAPE_SHOW_MANAGEMENT !== "1") redirect("/processes");
   const actor = await requireActor();
   let rows;
   try { rows = listManagedProcesses(actor); }

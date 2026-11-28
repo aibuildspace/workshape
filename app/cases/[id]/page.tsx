@@ -86,7 +86,7 @@ export default async function CasePage({ params, searchParams }: PageProps<"/cas
           <CaseDelegationForm caseId={id} eventId={lastEvent.id} candidates={delegationCandidates} />
         </section>}
         {nextProcesses.length > 0 && <section className="case-section">
-          <h2>Suggested next processes</h2>
+          <h2>Suggested next apps</h2>
           <ul className="suggested-processes">{nextProcesses.map(({ id: nextId, definition }) => <li key={nextId}>
             <Link className="text-link" href={`/processes/${nextId}/request`}>{processTitle(definition.name)} <span aria-hidden="true">→</span></Link>
           </li>)}</ul>

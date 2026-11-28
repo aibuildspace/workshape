@@ -380,6 +380,40 @@ export function resolveProcessQuestion(actor: Actor, raw: {
   });
 }
 
+export function listDomains() {
+  return db().prepare("SELECT id, name FROM domains ORDER BY name COLLATE NOCASE")
+    .all().map((row) => ({ id: (row as { id: string }).id, name: (row as { name: string }).name }));
+}
+
+export function processDomainAssignments(ids: string[]) {
+  if (!ids.length) return new Map<string, string | null>();
+  const rows = db().prepare(`SELECT id, domain_id FROM processes WHERE id IN (${ids.map(() => "?").join(",")})`)
+    .all(...ids) as { id: string; domain_id: string | null }[];
+  return new Map(rows.map((row) => [row.id, row.domain_id]));
+}
+
+export function createDomain(actor: Actor, name: string) {
+  if (actor.role !== "function_owner") throw new WorkflowError("Only the HR function owner can add a domain.", 403);
+  const trimmed = name.trim();
+  if (trimmed.length < 2 || trimmed.length > 60) throw new WorkflowError("Enter a domain name of 2 to 60 characters.");
+  if (db().prepare("SELECT 1 FROM domains WHERE name = ? COLLATE NOCASE").get(trimmed))
+    throw new WorkflowError("That domain already exists.");
+  const id = randomUUID();
+  db().prepare("INSERT INTO domains(id, name, created_by, created_at) VALUES (?, ?, ?, ?)")
+    .run(id, trimmed, actor.id, now());
+  return { id, name: trimmed };
+}
+
+export function assignProcessDomain(actor: Actor, processId: string, domainId: string | null) {
+  const row = getProcessRow(processId);
+  if (!row) throw missing();
+  if (!canEditProcess(actor, row)) throw new WorkflowError("Only the app owner or HR function owner can change its domain.", 403);
+  if (domainId && !db().prepare("SELECT 1 FROM domains WHERE id = ?").get(domainId))
+    throw new WorkflowError("Choose an existing domain.");
+  db().prepare("UPDATE processes SET domain_id = ? WHERE id = ?").run(domainId, processId);
+  return true;
+}
+
 export function listProcessLinks() {
   const rows = db().prepare(`SELECT links.source_id, links.target_id FROM process_links links
     JOIN processes source ON source.id = links.source_id

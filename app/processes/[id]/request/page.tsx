@@ -20,7 +20,7 @@ export default async function IntakePage({ params, searchParams }: PageProps<"/p
   const managerId = requestManagerId(actor);
   const managerName = managerId ? accountById(managerId)?.name : undefined;
   return <Shell actor={actor} section="processes">
-    <Link href={fromHome ? "/" : "/processes"} className="text-link back-link">← {fromHome ? "Home" : "Processes"}</Link>
+    <Link href={fromHome ? "/" : "/processes"} className="text-link back-link">← {fromHome ? "Home" : "Apps"}</Link>
     <header className="intake-heading">
       <h1>{processTitle(process.definition.name)}</h1>
       <p>{process.definition.purpose}</p>
