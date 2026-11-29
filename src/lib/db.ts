@@ -28,9 +28,257 @@ export function db() {
     CREATE TABLE IF NOT EXISTS domains (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      description TEXT NOT NULL DEFAULT '',
+      settings_revision INTEGER NOT NULL DEFAULT 1,
       created_by TEXT NOT NULL REFERENCES users(id),
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS domain_memberships (
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      user_id TEXT NOT NULL REFERENCES users(id),
+      role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+      can_organize_apps INTEGER NOT NULL DEFAULT 0 CHECK (can_organize_apps IN (0, 1)),
+      assigned_by TEXT NOT NULL REFERENCES users(id),
+      assigned_at TEXT NOT NULL,
+      PRIMARY KEY (domain_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS domain_memberships_user ON domain_memberships(user_id, domain_id);
+    CREATE TABLE IF NOT EXISTS objects (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tools (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tool_object_links (
+      tool_id TEXT NOT NULL REFERENCES tools(id),
+      object_id TEXT NOT NULL REFERENCES objects(id),
+      PRIMARY KEY (tool_id, object_id)
+    );
+    CREATE TABLE IF NOT EXISTS module_tools (
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      tool_id TEXT NOT NULL REFERENCES tools(id),
+      added_by TEXT NOT NULL REFERENCES users(id),
+      added_at TEXT NOT NULL,
+      PRIMARY KEY (domain_id, tool_id)
+    );
+    CREATE TABLE IF NOT EXISTS module_objects (
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      object_id TEXT NOT NULL REFERENCES objects(id),
+      added_by TEXT NOT NULL REFERENCES users(id),
+      added_at TEXT NOT NULL,
+      PRIMARY KEY (domain_id, object_id)
+    );
+    CREATE TABLE IF NOT EXISTS module_tool_object_links (
+      domain_id TEXT NOT NULL, tool_id TEXT NOT NULL, object_id TEXT NOT NULL,
+      added_by TEXT NOT NULL REFERENCES users(id), added_at TEXT NOT NULL,
+      PRIMARY KEY (domain_id, tool_id, object_id),
+      FOREIGN KEY (domain_id, tool_id) REFERENCES module_tools(domain_id, tool_id) ON DELETE CASCADE,
+      FOREIGN KEY (domain_id, object_id) REFERENCES module_objects(domain_id, object_id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS setup_proposals (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT NOT NULL REFERENCES users(id),
+      template_id TEXT NOT NULL,
+      suggested_domain_id TEXT REFERENCES domains(id),
+      suggested_domain_name TEXT,
+      reason TEXT NOT NULL,
+      question TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      approved_at TEXT,
+      applied_domain_id TEXT REFERENCES domains(id)
+    );
+    CREATE TABLE IF NOT EXISTS setup_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      template_id TEXT NOT NULL,
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      approved_by TEXT NOT NULL REFERENCES users(id),
+      proposal_id TEXT REFERENCES setup_proposals(id),
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS agent_definitions (
+      id TEXT PRIMARY KEY,
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      template_id TEXT NOT NULL,
+      source_tools TEXT NOT NULL DEFAULT '["document","spreadsheet"]',
+      name TEXT NOT NULL,
+      instructions TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('draft', 'active')),
+      revision INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL REFERENCES users(id),
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS agent_definitions_domain ON agent_definitions(domain_id, updated_at);
+    CREATE TABLE IF NOT EXISTS agent_object_links (
+      agent_id TEXT NOT NULL REFERENCES agent_definitions(id) ON DELETE CASCADE,
+      object_id TEXT NOT NULL REFERENCES objects(id),
+      role TEXT NOT NULL CHECK (role IN ('input', 'output', 'reference')),
+      required INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
+      added_by TEXT NOT NULL REFERENCES users(id), added_at TEXT NOT NULL,
+      PRIMARY KEY (agent_id, object_id)
+    );
+    CREATE TABLE IF NOT EXISTS agent_tool_links (
+      agent_id TEXT NOT NULL REFERENCES agent_definitions(id) ON DELETE CASCADE,
+      tool_id TEXT NOT NULL REFERENCES tools(id),
+      added_by TEXT NOT NULL REFERENCES users(id), added_at TEXT NOT NULL,
+      PRIMARY KEY (agent_id, tool_id)
+    );
+    CREATE TABLE IF NOT EXISTS resource_link_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      domain_id TEXT NOT NULL REFERENCES domains(id), actor_id TEXT NOT NULL REFERENCES users(id),
+      link_kind TEXT NOT NULL CHECK (link_kind IN ('tool_object', 'agent_object', 'agent_tool')),
+      source_id TEXT NOT NULL, target_id TEXT NOT NULL,
+      action TEXT NOT NULL CHECK (action IN ('attached', 'detached')),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS resource_link_events_scope ON resource_link_events(domain_id, id);
+    CREATE TABLE IF NOT EXISTS team_actions (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id),
+      title TEXT NOT NULL, details TEXT NOT NULL, assignee_id TEXT NOT NULL REFERENCES users(id),
+      due_date TEXT, status TEXT NOT NULL CHECK (status IN ('open', 'done')),
+      revision INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS team_actions_scope ON team_actions(domain_id, status, updated_at);
+    CREATE TABLE IF NOT EXISTS team_action_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, action_id TEXT NOT NULL REFERENCES team_actions(id),
+      actor_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK (kind IN ('created', 'assigned', 'completed', 'reopened')),
+      note TEXT NOT NULL, assignee_id TEXT REFERENCES users(id), created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS team_action_events_action ON team_action_events(action_id, id);
+    CREATE TABLE IF NOT EXISTS review_documents (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), title TEXT NOT NULL,
+      current_version INTEGER NOT NULL, created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS review_documents_scope ON review_documents(domain_id, updated_at);
+    CREATE TABLE IF NOT EXISTS review_document_versions (
+      document_id TEXT NOT NULL REFERENCES review_documents(id), version INTEGER NOT NULL,
+      filename TEXT NOT NULL, media_type TEXT NOT NULL, bytes BLOB NOT NULL, extracted_text TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'returned')),
+      uploaded_by TEXT NOT NULL REFERENCES users(id), uploaded_at TEXT NOT NULL,
+      reviewed_by TEXT REFERENCES users(id), reviewed_at TEXT, review_note TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (document_id, version)
+    );
+    CREATE TABLE IF NOT EXISTS review_document_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, document_id TEXT NOT NULL, version INTEGER NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL,
+      FOREIGN KEY (document_id, version) REFERENCES review_document_versions(document_id, version)
+    );
+    CREATE INDEX IF NOT EXISTS review_document_comments_version ON review_document_comments(document_id, version, id);
+    CREATE TABLE IF NOT EXISTS review_document_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, document_id TEXT NOT NULL REFERENCES review_documents(id),
+      actor_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK (kind IN ('updated', 'archived', 'restored')),
+      previous_record TEXT NOT NULL, current_record TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS review_document_events_document ON review_document_events(document_id, id);
+    CREATE TABLE IF NOT EXISTS review_document_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, document_id TEXT NOT NULL REFERENCES review_documents(id),
+      actor_id TEXT NOT NULL REFERENCES users(id), version INTEGER NOT NULL,
+      note TEXT NOT NULL, previous_review_due_date TEXT NOT NULL, next_review_due_date TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS review_document_checks_document ON review_document_checks(document_id, id);
+    CREATE TABLE IF NOT EXISTS agent_sources (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL REFERENCES agent_definitions(id),
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      filename TEXT NOT NULL,
+      media_type TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      extracted_text TEXT NOT NULL,
+      source_structure TEXT,
+      uploaded_by TEXT NOT NULL REFERENCES users(id),
+      uploaded_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS agent_sources_agent ON agent_sources(agent_id, uploaded_at);
+    CREATE TABLE IF NOT EXISTS agent_runs (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL REFERENCES agent_definitions(id),
+      source_id TEXT NOT NULL REFERENCES agent_sources(id),
+      proposal TEXT NOT NULL,
+      origin TEXT NOT NULL CHECK (origin IN ('ai', 'manual')),
+      skill_id TEXT,
+      skill_version INTEGER,
+      status TEXT NOT NULL CHECK (status IN ('proposed', 'approved')),
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      approved_by TEXT REFERENCES users(id),
+      approved_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS agent_tool_runs (
+      run_id TEXT NOT NULL REFERENCES agent_runs(id),
+      tool_id TEXT NOT NULL REFERENCES tools(id),
+      result_json TEXT NOT NULL,
+      executed_by TEXT NOT NULL REFERENCES users(id),
+      executed_at TEXT NOT NULL,
+      PRIMARY KEY (run_id, tool_id)
+    );
+    CREATE TABLE IF NOT EXISTS agent_run_reviews (
+      run_id TEXT PRIMARY KEY REFERENCES agent_runs(id),
+      outcome TEXT NOT NULL CHECK (outcome IN ('returned', 'rejected')),
+      reason TEXT NOT NULL,
+      reviewed_by TEXT NOT NULL REFERENCES users(id),
+      reviewed_at TEXT NOT NULL,
+      addressed_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS obligations (
+      id TEXT PRIMARY KEY,
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      agent_id TEXT NOT NULL REFERENCES agent_definitions(id),
+      source_id TEXT NOT NULL REFERENCES agent_sources(id),
+      run_id TEXT NOT NULL REFERENCES agent_runs(id),
+      title TEXT NOT NULL,
+      details TEXT NOT NULL,
+      due_date TEXT,
+      owner TEXT,
+      evidence TEXT NOT NULL,
+      approved_by TEXT NOT NULL REFERENCES users(id),
+      approved_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS obligations_domain ON obligations(domain_id, approved_at);
+    CREATE TABLE IF NOT EXISTS employee_profile_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      changed_by TEXT NOT NULL REFERENCES users(id),
+      previous_manager_id TEXT REFERENCES users(id),
+      manager_id TEXT REFERENCES users(id),
+      previous_job_title TEXT NOT NULL,
+      job_title TEXT NOT NULL,
+      previous_department TEXT NOT NULL,
+      department TEXT NOT NULL,
+      changed_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS employee_profile_events_user ON employee_profile_events(user_id, id);
+    CREATE TABLE IF NOT EXISTS directory_people (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      job_title TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT '',
+      manager_id TEXT,
+      is_manager INTEGER NOT NULL DEFAULT 0 CHECK (is_manager IN (0, 1)),
+      revision INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      archived_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS directory_people_manager ON directory_people(manager_id, archived_at);
+    CREATE TABLE IF NOT EXISTS directory_person_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      person_id TEXT NOT NULL REFERENCES directory_people(id),
+      changed_by TEXT NOT NULL REFERENCES users(id),
+      kind TEXT NOT NULL CHECK (kind IN ('created', 'updated', 'archived', 'restored')),
+      previous_record TEXT,
+      current_record TEXT NOT NULL,
+      changed_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS directory_person_events_person ON directory_person_events(person_id, id);
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id),
@@ -52,6 +300,12 @@ export function db() {
       published_revision INTEGER,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS app_template_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, process_id TEXT NOT NULL REFERENCES processes(id),
+      actor_id TEXT NOT NULL REFERENCES users(id), action TEXT NOT NULL CHECK (action IN ('installed', 'uninstalled', 'reinstalled')),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS app_template_events_process ON app_template_events(process_id, id);
     CREATE TABLE IF NOT EXISTS process_versions (
       process_id TEXT NOT NULL REFERENCES processes(id),
       version INTEGER NOT NULL,
@@ -163,7 +417,66 @@ export function db() {
     CREATE UNIQUE INDEX IF NOT EXISTS process_question_assignment_open ON process_question_assignments(process_id, question_index)
       WHERE revoked_at IS NULL AND completed_at IS NULL;
     CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, read_at, id);
+    CREATE TABLE IF NOT EXISTS finance_imports (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), filename TEXT NOT NULL,
+      digest TEXT NOT NULL, row_count INTEGER NOT NULL, imported_by TEXT NOT NULL REFERENCES users(id),
+      imported_at TEXT NOT NULL, UNIQUE(domain_id, digest)
+    );
+    CREATE TABLE IF NOT EXISTS finance_ledger_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, domain_id TEXT NOT NULL REFERENCES domains(id),
+      import_id TEXT NOT NULL REFERENCES finance_imports(id), journal TEXT NOT NULL, period TEXT NOT NULL,
+      account TEXT NOT NULL, cost_center TEXT NOT NULL, description TEXT NOT NULL,
+      debit_cents INTEGER NOT NULL, credit_cents INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS finance_ledger_scope ON finance_ledger_entries(domain_id, period, account, cost_center);
+    CREATE TABLE IF NOT EXISTS finance_versions (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id),
+      kind TEXT NOT NULL CHECK(kind IN ('budget','forecast')), label TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('draft','approved')), based_on TEXT REFERENCES finance_versions(id),
+      created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+      submitted_by TEXT REFERENCES users(id), submitted_at TEXT,
+      approved_by TEXT REFERENCES users(id), approved_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS finance_lines (
+      version_id TEXT NOT NULL REFERENCES finance_versions(id), period TEXT NOT NULL,
+      account TEXT NOT NULL, cost_center TEXT NOT NULL, amount_cents INTEGER NOT NULL,
+      PRIMARY KEY(version_id, period, account, cost_center)
+    );
+    CREATE TABLE IF NOT EXISTS finance_variances (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), period TEXT NOT NULL,
+      account TEXT NOT NULL, cost_center TEXT NOT NULL, note TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('open','resolved')),
+      created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+      assignee_id TEXT REFERENCES users(id), resolved_by TEXT REFERENCES users(id), resolved_at TEXT,
+      resolution_note TEXT
+    );
+    CREATE TABLE IF NOT EXISTS finance_spend (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), title TEXT NOT NULL,
+      period TEXT NOT NULL, account TEXT NOT NULL, cost_center TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL, reason TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('pending','approved','declined')),
+      requested_by TEXT NOT NULL REFERENCES users(id), requested_at TEXT NOT NULL,
+      decided_by TEXT REFERENCES users(id), decided_at TEXT, decision_note TEXT,
+      posted_journal TEXT, posted_by TEXT REFERENCES users(id), posted_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS finance_closes (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), period TEXT NOT NULL,
+      note TEXT NOT NULL, signed_by TEXT NOT NULL REFERENCES users(id), signed_at TEXT NOT NULL,
+      budget_version_id TEXT REFERENCES finance_versions(id), forecast_version_id TEXT REFERENCES finance_versions(id),
+      UNIQUE(domain_id, period)
+    );
+    CREATE TABLE IF NOT EXISTS finance_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, domain_id TEXT NOT NULL REFERENCES domains(id),
+      entity_kind TEXT NOT NULL, entity_id TEXT NOT NULL, action TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES users(id), note TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS finance_events_scope ON finance_events(domain_id, id);
   `);
+  const domainColumns = database.prepare("PRAGMA table_info(domains)").all() as { name: string }[];
+  if (!domainColumns.some((column) => column.name === "description"))
+    database.exec("ALTER TABLE domains ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  if (!domainColumns.some((column) => column.name === "settings_revision"))
+    database.exec("ALTER TABLE domains ADD COLUMN settings_revision INTEGER NOT NULL DEFAULT 1");
   const eventColumns = database.prepare("PRAGMA table_info(case_events)").all() as { name: string }[];
   if (!eventColumns.some((column) => column.name === "clarification_reason")) {
     database.exec("ALTER TABLE case_events ADD COLUMN clarification_reason TEXT");
@@ -172,6 +485,124 @@ export function db() {
   if (!processColumns.some((column) => column.name === "domain_id")) {
     database.exec("ALTER TABLE processes ADD COLUMN domain_id TEXT REFERENCES domains(id)");
   }
+  if (!processColumns.some((column) => column.name === "template_id"))
+    database.exec("ALTER TABLE processes ADD COLUMN template_id TEXT");
+  if (!processColumns.some((column) => column.name === "uninstalled_at"))
+    database.exec("ALTER TABLE processes ADD COLUMN uninstalled_at TEXT");
+  if (!processColumns.some((column) => column.name === "uninstalled_by"))
+    database.exec("ALTER TABLE processes ADD COLUMN uninstalled_by TEXT REFERENCES users(id)");
+  database.exec("CREATE INDEX IF NOT EXISTS processes_template_domain ON processes(template_id, domain_id, uninstalled_at)");
+  const userColumns = database.prepare("PRAGMA table_info(users)").all() as { name: string }[];
+  if (!userColumns.some((column) => column.name === "job_title")) {
+    database.exec("ALTER TABLE users ADD COLUMN job_title TEXT NOT NULL DEFAULT ''");
+  }
+  if (!userColumns.some((column) => column.name === "department")) {
+    database.exec("ALTER TABLE users ADD COLUMN department TEXT NOT NULL DEFAULT ''");
+  }
+  if (!userColumns.some((column) => column.name === "profile_revision")) {
+    database.exec("ALTER TABLE users ADD COLUMN profile_revision INTEGER NOT NULL DEFAULT 1");
+  }
+  const agentColumns = database.prepare("PRAGMA table_info(agent_definitions)").all() as { name: string }[];
+  if (!agentColumns.some((column) => column.name === "source_tools"))
+    database.exec("ALTER TABLE agent_definitions ADD COLUMN source_tools TEXT NOT NULL DEFAULT '[\"document\",\"spreadsheet\"]'");
+  const agentSourceColumns = database.prepare("PRAGMA table_info(agent_sources)").all() as { name: string }[];
+  if (!agentSourceColumns.some((column) => column.name === "source_structure"))
+    database.exec("ALTER TABLE agent_sources ADD COLUMN source_structure TEXT");
+  const agentRunColumns = database.prepare("PRAGMA table_info(agent_runs)").all() as { name: string }[];
+  if (!agentRunColumns.some((column) => column.name === "skill_id"))
+    database.exec("ALTER TABLE agent_runs ADD COLUMN skill_id TEXT");
+  if (!agentRunColumns.some((column) => column.name === "skill_version"))
+    database.exec("ALTER TABLE agent_runs ADD COLUMN skill_version INTEGER");
+  const reviewColumns = database.prepare("PRAGMA table_info(agent_run_reviews)").all() as { name: string }[];
+  if (!reviewColumns.some((column) => column.name === "addressed_at")) {
+    database.exec("ALTER TABLE agent_run_reviews ADD COLUMN addressed_at TEXT");
+  }
+  const closeColumns = database.prepare("PRAGMA table_info(finance_closes)").all() as { name: string }[];
+  if (!closeColumns.some((column) => column.name === "budget_version_id"))
+    database.exec("ALTER TABLE finance_closes ADD COLUMN budget_version_id TEXT REFERENCES finance_versions(id)");
+  if (!closeColumns.some((column) => column.name === "forecast_version_id"))
+    database.exec("ALTER TABLE finance_closes ADD COLUMN forecast_version_id TEXT REFERENCES finance_versions(id)");
+  const spendColumns = database.prepare("PRAGMA table_info(finance_spend)").all() as { name: string }[];
+  if (!spendColumns.some((column) => column.name === "posted_journal"))
+    database.exec("ALTER TABLE finance_spend ADD COLUMN posted_journal TEXT");
+  if (!spendColumns.some((column) => column.name === "posted_by"))
+    database.exec("ALTER TABLE finance_spend ADD COLUMN posted_by TEXT REFERENCES users(id)");
+  if (!spendColumns.some((column) => column.name === "posted_at"))
+    database.exec("ALTER TABLE finance_spend ADD COLUMN posted_at TEXT");
+  database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS finance_spend_posted_journal
+    ON finance_spend(domain_id, posted_journal) WHERE posted_journal IS NOT NULL`);
+  const versionColumns = database.prepare("PRAGMA table_info(finance_versions)").all() as { name: string }[];
+  if (!versionColumns.some((column) => column.name === "submitted_by"))
+    database.exec("ALTER TABLE finance_versions ADD COLUMN submitted_by TEXT REFERENCES users(id)");
+  if (!versionColumns.some((column) => column.name === "submitted_at"))
+    database.exec("ALTER TABLE finance_versions ADD COLUMN submitted_at TEXT");
+  const varianceColumns = database.prepare("PRAGMA table_info(finance_variances)").all() as { name: string }[];
+  if (!varianceColumns.some((column) => column.name === "assignee_id"))
+    database.exec("ALTER TABLE finance_variances ADD COLUMN assignee_id TEXT REFERENCES users(id)");
+  if (!varianceColumns.some((column) => column.name === "resolution_note"))
+    database.exec("ALTER TABLE finance_variances ADD COLUMN resolution_note TEXT");
+  const documentColumns = database.prepare("PRAGMA table_info(review_documents)").all() as { name: string }[];
+  if (!documentColumns.some((column) => column.name === "reference_code"))
+    database.exec("ALTER TABLE review_documents ADD COLUMN reference_code TEXT NOT NULL DEFAULT ''");
+  if (!documentColumns.some((column) => column.name === "category"))
+    database.exec("ALTER TABLE review_documents ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+  if (!documentColumns.some((column) => column.name === "owner_id"))
+    database.exec("ALTER TABLE review_documents ADD COLUMN owner_id TEXT REFERENCES users(id)");
+  if (!documentColumns.some((column) => column.name === "review_due_date"))
+    database.exec("ALTER TABLE review_documents ADD COLUMN review_due_date TEXT");
+  if (!documentColumns.some((column) => column.name === "description"))
+    database.exec("ALTER TABLE review_documents ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  if (!documentColumns.some((column) => column.name === "metadata_revision"))
+    database.exec("ALTER TABLE review_documents ADD COLUMN metadata_revision INTEGER NOT NULL DEFAULT 1");
+  if (!documentColumns.some((column) => column.name === "archived_at"))
+    database.exec("ALTER TABLE review_documents ADD COLUMN archived_at TEXT");
+  database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS review_documents_reference
+    ON review_documents(domain_id, reference_code COLLATE NOCASE) WHERE reference_code <> ''`);
+  database.prepare(`INSERT OR IGNORE INTO objects (id, kind, name, description) VALUES
+    ('employees', 'employee_list', 'Employee list', 'People, positions, teams, and reporting lines')`).run();
+  database.prepare(`UPDATE objects SET description = 'People, positions, teams, and reporting lines'
+    WHERE id = 'employees' AND description = 'People, positions, departments, and reporting lines'`).run();
+  database.prepare(`INSERT OR IGNORE INTO tools (id, kind, name, description) VALUES
+    ('organisation-chart', 'organisation_chart', 'Organisation chart', 'Explore the reporting structure')`).run();
+  database.prepare(`INSERT OR IGNORE INTO tool_object_links (tool_id, object_id) VALUES
+    ('organisation-chart', 'employees')`).run();
+  database.prepare(`INSERT OR IGNORE INTO objects (id, kind, name, description) VALUES
+    ('contracts', 'contract_documents', 'Contracts', 'Source documents uploaded to contract agents'),
+    ('obligations', 'contract_obligations', 'Obligations', 'Approved obligations linked to source contracts')`).run();
+  database.prepare(`INSERT OR IGNORE INTO objects (id, kind, name, description) VALUES
+    ('finance-ledger', 'finance_ledger', 'General ledger', 'Imported, balanced journal lines'),
+    ('finance-budgets', 'finance_budgets', 'Budgets and forecasts', 'Versioned financial plans'),
+    ('finance-spend', 'finance_spend', 'Spend requests', 'Requests and approval decisions'),
+    ('finance-reviews', 'finance_reviews', 'Variance and close records', 'Explanations and month-end sign-offs')`).run();
+  database.prepare(`INSERT OR IGNORE INTO tools (id, kind, name, description) VALUES
+    ('finance-actuals', 'finance_actuals', 'Budget vs actuals', 'Explore ledger actuals against the approved budget'),
+    ('finance-planner', 'finance_planner', 'Budget planner', 'Create and approve budget versions'),
+    ('finance-forecast', 'finance_forecast', 'Reforecast', 'Create and approve forecast versions'),
+    ('finance-spend-tool', 'finance_spend_tool', 'Spend requests', 'Request and approve planned spend'),
+    ('finance-close', 'finance_close', 'Month-end review', 'Resolve variances and sign off a period')`).run();
+  database.prepare(`INSERT OR IGNORE INTO tool_object_links (tool_id, object_id) VALUES
+    ('finance-actuals','finance-ledger'),('finance-actuals','finance-budgets'),
+    ('finance-planner','finance-budgets'),('finance-forecast','finance-budgets'),
+    ('finance-spend-tool','finance-spend'),('finance-spend-tool','finance-budgets'),
+    ('finance-close','finance-ledger'),('finance-close','finance-reviews')`).run();
+  database.prepare(`INSERT OR IGNORE INTO objects (id, kind, name, description) VALUES
+    ('team-actions', 'team_actions', 'Actions', 'Assigned work with due dates and completion evidence'),
+    ('review-documents', 'review_documents', 'Documents', 'Versioned source files, comments, and review decisions')`).run();
+  database.prepare(`INSERT OR IGNORE INTO tools (id, kind, name, description) VALUES
+    ('action-tracker', 'action_tracker', 'Action tracker', 'Assign and track work to completion'),
+    ('document-review', 'document_review', 'Document review', 'Compare, comment on, and approve document versions'),
+    ('document-registry', 'document_registry', 'Document registry', 'Find and manage department documents')`).run();
+  database.prepare(`INSERT OR IGNORE INTO tool_object_links (tool_id, object_id) VALUES
+    ('action-tracker', 'team-actions'), ('document-review', 'review-documents'),
+    ('document-registry', 'review-documents')`).run();
+  database.prepare(`INSERT OR IGNORE INTO agent_object_links
+    (agent_id, object_id, role, required, added_by, added_at)
+    SELECT id, 'contracts', 'input', 1, created_by, updated_at FROM agent_definitions
+    WHERE template_id = 'contract-obligations'`).run();
+  database.prepare(`INSERT OR IGNORE INTO agent_object_links
+    (agent_id, object_id, role, required, added_by, added_at)
+    SELECT id, 'obligations', 'output', 1, created_by, updated_at FROM agent_definitions
+    WHERE template_id = 'contract-obligations'`).run();
   connection = database;
   return database;
 }

@@ -73,7 +73,7 @@ export function HomeChat({ actorId, canCreate, aiConfigured }: { actorId: string
       </>}
     </div>}
     <form ref={formRef} className="home-chat-form" onSubmit={send}>
-      <label htmlFor="home-chat-input">What do you need to request?</label>
+      <label htmlFor="home-chat-input">Find an app or ask a question</label>
         <textarea ref={inputRef} id="home-chat-input" rows={2} maxLength={1000} value={draft}
           onChange={(event) => { setDraft(event.target.value); if (error) setError(""); }}
           onKeyDown={(event) => {
@@ -82,11 +82,11 @@ export function HomeChat({ actorId, canCreate, aiConfigured }: { actorId: string
               if (draft.trim() && !pending) formRef.current?.requestSubmit();
             }
           }}
-          placeholder="Ask about a request or look for an app"
+          placeholder="For example, request leave or check a process"
           aria-describedby="home-chat-search-mode" disabled={pending} required />
       {error && <p className="notice error" role="alert">{error}</p>}
       <div className="home-chat-submit">
-        <small id="home-chat-search-mode">{aiConfigured ? "Find a published app or ask how a process works." : "Searches published forms by name and purpose."}</small>
+        <small id="home-chat-search-mode">{aiConfigured ? "Find a published app or ask how a process works." : "Searches published apps by name and purpose."}</small>
         {messages.length > 0 && <button className="button button-text home-chat-fresh" type="button" onClick={startFresh}
           disabled={pending}>New chat</button>}
         <button className="button button-primary" disabled={pending || !draft.trim()}>

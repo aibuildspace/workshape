@@ -26,7 +26,8 @@ export async function POST(request: Request) {
   const apps = listPublishedProcesses().map((item) => ({ id: item.id,
     name: processTitle(item.definition.name), purpose: item.definition.purpose }));
   if (!process.env.OPENAI_API_KEY || (!apps.length && actor.role !== "function_owner")) {
-    return Response.json({ ...findHomeRequestForm(question.content, apps), source: "catalog" });
+    return Response.json({ ...findHomeRequestForm(question.content, apps), source: "catalog",
+      providerUnavailable: !process.env.OPENAI_API_KEY });
   }
   const byId = new Map(apps.map((item) => [item.id, item]));
   try {

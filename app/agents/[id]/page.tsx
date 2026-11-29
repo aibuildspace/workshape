@@ -1,0 +1,24 @@
+import Link from "next/link";
+import { departmentBackHref, departmentBackLabel } from "@/lib/department-navigation";
+import { notFound } from "next/navigation";
+import { Shell } from "@/components/shell";
+import { AgentWorkspace } from "@/components/agent-workspace";
+import { agentDetail } from "@/lib/agents";
+import { agentResourceCatalog } from "@/lib/resource-links";
+import { requireActor } from "@/lib/web-auth";
+import { WorkflowError } from "@/lib/workflow";
+
+export default async function AgentPage({ params, searchParams }: PageProps<"/agents/[id]">) {
+  const actor = await requireActor();
+  const { id } = await params;
+  const context = await searchParams;
+  let agent;
+  try { agent = agentDetail(actor, id); }
+  catch (error) { if (error instanceof WorkflowError && error.status === 404) notFound(); throw error; }
+  const resources = agentResourceCatalog(actor, id);
+  return <Shell actor={actor} section="agents">
+    <header className="workspace-heading"><div><Link href={departmentBackHref(agent.domainId, "agents", context)} className="text-link">← {departmentBackLabel(context, `${agent.moduleName} agents`)}</Link>
+      <h1>{agent.name}</h1><p>{agent.status === "active" ? "Active" : "Draft"}</p></div></header>
+    <AgentWorkspace agent={agent} resources={resources} aiAvailable={Boolean(process.env.OPENAI_API_KEY)} />
+  </Shell>;
+}

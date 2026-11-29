@@ -5,6 +5,8 @@ import { Shell } from "@/components/shell";
 import { caseFilters, caseRowsForView } from "@/lib/case-table";
 import { processTitle } from "@/lib/process";
 import { requestManagerId } from "@/lib/accounts";
+import { listPendingAgentReviews, listReturnedAgentFeedback } from "@/lib/agents";
+import { listTeamWork } from "@/lib/team-tools";
 import { requireActor } from "@/lib/web-auth";
 import { listAssignedProcessQuestions, listCases, listNotifications, statuses } from "@/lib/workflow";
 
@@ -13,6 +15,12 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
   const { view, q, status, notice } = await searchParams;
   const cases = listCases(actor);
   const draftQuestions = listAssignedProcessQuestions(actor);
+  const agentReviews = listPendingAgentReviews(actor);
+  const agentFeedback = listReturnedAgentFeedback(actor);
+  const teamWork = listTeamWork(actor);
+  const agentActionCount = agentReviews.reduce((count, agent) => count + agent.pendingCount, 0) +
+    agentFeedback.reduce((count, agent) => count + agent.returnedCount, 0);
+  const teamActionCount = teamWork.actions.length + teamWork.documents.length + teamWork.dueDocuments.length;
   const alerts = listNotifications(actor);
   const reviewCases = cases.filter((item) => !item.needsAction && !item.isRequester);
   const canReview = actor.role !== "employee" || reviewCases.length > 0;
@@ -33,8 +41,8 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
       <div className="workspace-toolbar queue-toolbar">
         <nav className="workspace-views" aria-label="Case views">
           <Link href="/work" aria-current={tab === "assigned" ? "page" : undefined}>
-            Needs action{assigned.length + draftQuestions.length > 0 && <span className="queue-count"
-              aria-label={`${assigned.length} cases and ${draftQuestions.length} draft questions`}>{assigned.length + draftQuestions.length}</span>}
+            Needs action{assigned.length + draftQuestions.length + agentActionCount + teamActionCount > 0 && <span className="queue-count"
+              aria-label={`${assigned.length} cases, ${draftQuestions.length} draft questions, ${agentActionCount} agent items, and ${teamActionCount} tool items`}>{assigned.length + draftQuestions.length + agentActionCount + teamActionCount}</span>}
           </Link>
           <Link href="/work?view=mine" aria-current={tab === "mine" ? "page" : undefined}>My requests</Link>
           {canReview && <Link href="/work?view=history" aria-current={tab === "history" ? "page" : undefined}>Review cases</Link>}
@@ -54,6 +62,40 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
         <div><strong>{item.processName}</strong><p>{item.question}</p>
           <small>Expires {formatDate(item.expiresAt)}</small></div>
         <Link className="button button-secondary" href={`/questions/${item.id}`}>Answer question</Link>
+      </li>)}</ul>
+    </section>}
+    {tab === "assigned" && agentReviews.length > 0 && <section className="panel workspace-surface draft-question-queue" aria-label="Agent proposals awaiting review">
+      <h2>Agent proposals awaiting your review</h2>
+      <ul>{agentReviews.map((agent) => <li key={agent.id}>
+        <div><strong>{agent.name}</strong><p>{agent.pendingCount} {agent.pendingCount === 1 ? "proposal" : "proposals"} · {agent.moduleName}</p></div>
+        <Link className="button button-secondary" href={`/agents/${agent.id}#agent-review`}>Review proposals</Link>
+      </li>)}</ul>
+    </section>}
+    {tab === "assigned" && agentFeedback.length > 0 && <section className="panel workspace-surface draft-question-queue" aria-label="Agent proposals returned for changes">
+      <h2>Agent proposals returned to you</h2>
+      <ul>{agentFeedback.map((agent) => <li key={agent.id}>
+        <div><strong>{agent.name}</strong><p>{agent.returnedCount} returned {agent.returnedCount === 1 ? "proposal" : "proposals"} · {agent.moduleName}</p></div>
+        <Link className="button button-secondary" href={`/agents/${agent.id}#agent-review`}>Read feedback</Link>
+      </li>)}</ul>
+    </section>}
+    {tab === "assigned" && teamWork.actions.length > 0 && <section className="panel workspace-surface draft-question-queue" aria-label="Assigned actions">
+      <h2>Actions assigned to you</h2><ul>{teamWork.actions.map((item) => <li key={item.id}>
+        <div><strong>{item.title}</strong><p>{item.domainName}{item.dueDate ? ` · due ${item.dueDate}` : ""}</p></div>
+        <Link className="button button-secondary" href={`/team/${item.domainId}?view=actions`}>Open action</Link>
+      </li>)}</ul>
+    </section>}
+    {tab === "assigned" && teamWork.documents.length > 0 && <section className="panel workspace-surface draft-question-queue" aria-label="Documents awaiting review">
+      <h2>Documents awaiting your review</h2><ul>{teamWork.documents.map((item) => <li key={item.id}>
+        <div><strong>{item.title}</strong><p>{item.domainName}</p></div>
+        <Link className="button button-secondary" href={`/team/${item.domainId}?view=${item.view}&document=${item.id}`}>Review document</Link>
+      </li>)}</ul>
+    </section>}
+    {tab === "assigned" && teamWork.dueDocuments.length > 0 && <section className="panel workspace-surface draft-question-queue" aria-label="Documents due for review">
+      <h2>Your document reviews</h2><ul>{teamWork.dueDocuments.map((item) => <li key={item.id}>
+        <div><strong>{item.title}</strong><p>{item.domainName} · {item.overdue ? "Overdue" : "Due soon"} · {item.reviewDueDate}
+          {item.status === "returned" ? " · Upload a corrected version" : ""}</p></div>
+        <Link className="button button-secondary" href={`/team/${item.domainId}?view=registry&document=${item.id}`}>
+          {item.status === "returned" ? "Upload version" : "Review document"}</Link>
       </li>)}</ul>
     </section>}
     <section className="panel workspace-surface" aria-label="Requests">
@@ -93,7 +135,7 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
         </tr>)}</tbody>
       </table></div> : <div className="empty">
         <h2>{filters.query || filters.status !== "all" ? "No cases match these filters" : tab === "assigned" ?
-          draftQuestions.length ? "No cases need your attention" : "Nothing needs your attention" :
+          draftQuestions.length || agentActionCount || teamActionCount ? "No cases need your attention" : "Nothing needs your attention" :
           tab === "mine" ? "You haven’t submitted any requests" : "No other review cases"}</h2>
         {(filters.query || filters.status !== "all") && <p>Clear the filters to see the rest of this view.</p>}
       </div>}

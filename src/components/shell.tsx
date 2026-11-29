@@ -7,7 +7,7 @@ import { currentWebSession } from "@/lib/web-auth";
 import { Brand } from "./brand";
 import { AiSidebar } from "./ai-sidebar";
 
-export async function Shell({ actor, section, children }: { actor: Actor; section: "home" | "work" | "processes" | "manage" | "accounts" | "account"; children: ReactNode }) {
+export async function Shell({ actor, section, children }: { actor: Actor; section: "home" | "work" | "processes" | "objects" | "tools" | "agents" | "modules" | "templates" | "manage" | "accounts" | "account"; children: ReactNode }) {
   const session = await currentWebSession();
   const profiles = session?.canUseTestProfiles && !session.impersonating
     ? testProfiles.filter(({ key }) => testProfileActor(key)) : [];
@@ -18,20 +18,20 @@ export async function Shell({ actor, section, children }: { actor: Actor; sectio
         <Link href="/" aria-label="Workshape home"><Brand /></Link>
         <nav aria-label="Main navigation">
           <Link href="/" aria-current={section === "home" ? "page" : undefined}>Home</Link>
-          <Link href="/work" aria-current={section === "work" ? "page" : undefined}>Work queue</Link>
-          <Link href="/processes" aria-current={section === "processes" ? "page" : undefined}>Apps</Link>
-          {actor.role === "function_owner" && <Link href="/accounts" aria-current={section === "accounts" ? "page" : undefined}>Accounts</Link>}
+          <Link href="/work" aria-current={section === "work" ? "page" : undefined}>Work</Link>
+          <Link href="/modules" aria-current={["modules", "processes", "objects", "tools", "agents", "templates"].includes(section)
+            ? (section === "modules" ? "page" : "location") : undefined}>Departments</Link>
         </nav>
         <div className="user-area">
-          {process.env.OPENAI_API_KEY && <AiSidebar key={actor.id} actorId={actor.id} canCreate={actor.role === "function_owner"} />}
+          <AiSidebar key={actor.id} actorId={actor.id} canCreate={actor.role === "function_owner"} />
           <button type="button" className="account-trigger" popoverTarget="workspace-account" aria-label="Account options">
             <span className="user-avatar" aria-hidden="true">{actor.name.trim().slice(0, 1).toUpperCase()}</span>
-            <span className="account-trigger-name">{actor.name}</span>
             <span className="account-chevron" aria-hidden="true" />
           </button>
           <section key={`${actor.id}:${section}`} id="workspace-account" className="account-popover" popover="auto" aria-label="Account options">
             <div className="account-popover-identity"><strong>{actor.name}</strong><small>{roleLabel[actor.role]}</small></div>
             {!session?.impersonating && <Link href="/account" aria-current={section === "account" ? "page" : undefined}>My account</Link>}
+            {actor.role === "function_owner" && <Link href="/accounts" aria-current={section === "accounts" ? "page" : undefined}>Accounts</Link>}
             <form action={logout}><button type="submit">Sign out</button></form>
             {profiles.length > 0 && <form className="account-test-profiles" action={switchTestProfile}>
               <p id="account-test-label">Test as</p>

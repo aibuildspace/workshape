@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAccount, requestManagerId, roles, type Actor } from "./accounts";
 import { clarificationReasonLabel, clarificationReasons, validClarificationReason } from "./clarification";
 import { db, transaction } from "./db";
+import { processTemplates, draftFromTemplate } from "./process-templates";
 import { calculateManagementTrends, managementPrivacyFloor, type ManagementCase, type ManagementEvent } from "./management-metrics";
 import { definitionSchema, draftSchema, needsHr, type Draft, type EditorInput } from "./process";
 
@@ -21,9 +22,9 @@ function now() {
 }
 
 type ProcessRow = {
-  id: string; owner_id: string; owner_name: string; draft: string; hr_reviewer_id: string | null;
+  id: string; owner_id: string; owner_name: string; domain_id: string | null; draft: string; hr_reviewer_id: string | null;
   questions: string; revision: number; published_version: number | null; published_revision: number | null;
-  updated_at: string;
+  updated_at: string; template_id: string | null; uninstalled_at: string | null;
 };
 
 type VersionRow = {
@@ -88,19 +89,20 @@ function parseVersion(row: VersionRow) {
 
 export function listPublishedProcesses() {
   const rows = db().prepare(versionSelect + ` JOIN processes p
-    ON p.id = v.process_id AND p.published_version = v.version ORDER BY v.published_at DESC`).all() as VersionRow[];
+    ON p.id = v.process_id AND p.published_version = v.version
+    WHERE p.uninstalled_at IS NULL ORDER BY v.published_at DESC`).all() as VersionRow[];
   return rows.map(parseVersion);
 }
 
 export function publishedProcess(id: string) {
   const row = db().prepare(versionSelect + ` JOIN processes p ON p.id = v.process_id
-    AND p.published_version = v.version WHERE p.id = ?`).get(id) as VersionRow | undefined;
+    AND p.published_version = v.version WHERE p.id = ? AND p.uninstalled_at IS NULL`).get(id) as VersionRow | undefined;
   if (!row) throw missing();
   return parseVersion(row);
 }
 
 export function listEditableProcesses(actor: Actor) {
-  const rows = db().prepare(processSelect + " WHERE u.id = ? OR ? = 'function_owner' ORDER BY p.updated_at DESC")
+  const rows = db().prepare(processSelect + " WHERE p.uninstalled_at IS NULL AND (u.id = ? OR ? = 'function_owner') ORDER BY p.updated_at DESC")
     .all(actor.id, actor.role) as ProcessRow[];
   return rows.map((row) => ({
     id: row.id, name: parseDraft(row.draft).name || "Untitled process", ownerName: row.owner_name,
@@ -385,6 +387,101 @@ export function listDomains() {
     .all().map((row) => ({ id: (row as { id: string }).id, name: (row as { name: string }).name }));
 }
 
+export type DomainMemberRole = "admin" | "user";
+
+function domainGrant(actor: Actor, domainId: string) {
+  if (actor.role === "function_owner") return { role: "admin" as const, canOrganizeApps: true };
+  const row = db().prepare("SELECT role, can_organize_apps FROM domain_memberships WHERE domain_id = ? AND user_id = ?")
+    .get(domainId, actor.id) as { role: DomainMemberRole; can_organize_apps: number } | undefined;
+  return row && { role: row.role, canOrganizeApps: row.role === "admin" || row.can_organize_apps === 1 };
+}
+
+export function canOrganizeDomain(actor: Actor, domainId: string) {
+  return Boolean(domainGrant(actor, domainId)?.canOrganizeApps);
+}
+
+export function canManageDomain(actor: Actor, domainId: string) {
+  return domainGrant(actor, domainId)?.role === "admin";
+}
+
+export function domainSettings(actor: Actor, domainId: string) {
+  const domain = db().prepare("SELECT id, name, description, settings_revision AS revision FROM domains WHERE id = ?")
+    .get(domainId) as { id: string; name: string; description: string; revision: number } | undefined;
+  const grant = domain && domainGrant(actor, domainId);
+  if (!domain || !grant) throw missing();
+  const members = db().prepare(`SELECT m.user_id AS userId, u.name, u.email, m.role,
+    m.can_organize_apps AS canOrganizeApps FROM domain_memberships m
+    JOIN users u ON u.id = m.user_id WHERE m.domain_id = ? ORDER BY u.name COLLATE NOCASE`)
+    .all(domainId) as { userId: string; name: string; email: string; role: DomainMemberRole; canOrganizeApps: number }[];
+  return { ...domain, canManage: grant.role === "admin", members: members.map((member) => ({
+    ...member, canOrganizeApps: member.role === "admin" || member.canOrganizeApps === 1,
+  })) };
+}
+
+export function updateDomainSettings(actor: Actor, raw: unknown) {
+  const parsed = z.object({
+    domainId: z.uuid(), revision: z.number().int().positive(),
+    name: z.string().trim().min(2).max(60), description: z.string().trim().max(240),
+  }).safeParse(raw);
+  if (!parsed.success) throw new WorkflowError("Enter a department name of 2 to 60 characters and a description up to 240 characters.");
+  const { domainId, revision, name, description } = parsed.data;
+  return transaction(() => {
+    const current = db().prepare("SELECT name, description, settings_revision AS revision FROM domains WHERE id = ?")
+      .get(domainId) as { name: string; description: string; revision: number } | undefined;
+    if (!current || !canManageDomain(actor, domainId)) throw missing();
+    if (current.revision !== revision)
+      throw new WorkflowError("Someone updated these settings. Refresh the department before saving again.", 409);
+    if (current.name === name && current.description === description) return { name, description, revision };
+    if (db().prepare("SELECT 1 FROM domains WHERE name = ? COLLATE NOCASE AND id <> ?").get(name, domainId))
+      throw new WorkflowError("That department name is already in use.", 409);
+    db().prepare("UPDATE domains SET name = ?, description = ?, settings_revision = ? WHERE id = ?")
+      .run(name, description, revision + 1, domainId);
+    return { name, description, revision: revision + 1 };
+  });
+}
+
+export function searchDomainMemberCandidates(actor: Actor, raw: unknown) {
+  const parsed = z.object({ domainId: z.uuid(), query: z.string().trim().min(2).max(100),
+    cursor: z.object({ name: z.string().max(200), id: z.uuid() }).nullable(),
+  }).safeParse(raw);
+  if (!parsed.success) throw new WorkflowError("Enter at least two characters to search accounts.");
+  const { domainId, query, cursor } = parsed.data;
+  if (domainGrant(actor, domainId)?.role !== "admin") throw missing();
+  const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+  const rows = db().prepare(`SELECT u.id, u.name, u.email FROM users u
+    WHERE NOT EXISTS (SELECT 1 FROM domain_memberships m WHERE m.domain_id = ? AND m.user_id = u.id)
+      AND (u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')
+      AND (? IS NULL OR u.name COLLATE NOCASE > ? COLLATE NOCASE
+        OR (u.name COLLATE NOCASE = ? COLLATE NOCASE AND u.id > ?))
+    ORDER BY u.name COLLATE NOCASE, u.id LIMIT 21`)
+    .all(domainId, pattern, pattern, cursor?.name ?? null, cursor?.name ?? null,
+      cursor?.name ?? null, cursor?.id ?? null) as { id: string; name: string; email: string }[];
+  const page = rows.slice(0, 20);
+  const last = page.at(-1);
+  return { accounts: page.map((row) => ({ ...row })),
+    nextCursor: rows.length > 20 && last ? { name: last.name, id: last.id } : null };
+}
+
+export function setDomainMember(actor: Actor, domainId: string, userId: string,
+  role: DomainMemberRole | null, canOrganizeApps = false) {
+  return transaction(() => {
+    if (!db().prepare("SELECT 1 FROM domains WHERE id = ?").get(domainId) || domainGrant(actor, domainId)?.role !== "admin")
+      throw missing();
+    if (!db().prepare("SELECT 1 FROM users WHERE id = ?").get(userId)) throw new WorkflowError("Choose an existing account.");
+    if (role !== null && role !== "admin" && role !== "user") throw new WorkflowError("Choose an admin or user role.");
+    if (role === null) {
+      db().prepare("DELETE FROM domain_memberships WHERE domain_id = ? AND user_id = ?").run(domainId, userId);
+    } else {
+      db().prepare(`INSERT INTO domain_memberships (domain_id, user_id, role, can_organize_apps, assigned_by, assigned_at)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(domain_id, user_id) DO UPDATE SET
+        role = excluded.role, can_organize_apps = excluded.can_organize_apps,
+        assigned_by = excluded.assigned_by, assigned_at = excluded.assigned_at`)
+        .run(domainId, userId, role, role === "admin" || canOrganizeApps ? 1 : 0, actor.id, now());
+    }
+    return true;
+  });
+}
+
 export function processDomainAssignments(ids: string[]) {
   if (!ids.length) return new Map<string, string | null>();
   const rows = db().prepare(`SELECT id, domain_id FROM processes WHERE id IN (${ids.map(() => "?").join(",")})`)
@@ -392,24 +489,102 @@ export function processDomainAssignments(ids: string[]) {
   return new Map(rows.map((row) => [row.id, row.domain_id]));
 }
 
+export function appTemplateInstallations(actor: Actor) {
+  if (actor.role !== "function_owner") return [];
+  const rows = db().prepare(`SELECT id, template_id AS templateId, domain_id AS domainId,
+    published_version AS version, revision, uninstalled_at AS uninstalledAt
+    FROM processes WHERE template_id IS NOT NULL AND domain_id IS NOT NULL
+    ORDER BY updated_at DESC`).all() as { id: string; templateId: string; domainId: string;
+      version: number | null; revision: number; uninstalledAt: string | null }[];
+  return rows.map((row) => ({ ...row }));
+}
+
+export function setAppTemplateInstalled(actor: Actor, raw: unknown) {
+  if (actor.role !== "function_owner") throw new WorkflowError("Only the HR function owner can install or uninstall app templates.", 403);
+  const parsed = z.object({ templateId: z.string().min(1).max(80), domainId: z.uuid(),
+    installed: z.boolean(), processId: z.uuid().nullable(), expectedRevision: z.number().int().positive().nullable() })
+    .safeParse(raw);
+  if (!parsed.success || !processTemplates.some((item) => item.id === parsed.data.templateId))
+    throw new WorkflowError("Choose an app template and department.");
+  const input = parsed.data;
+  return transaction(() => {
+    if (!db().prepare("SELECT 1 FROM domains WHERE id = ?").get(input.domainId))
+      throw new WorkflowError("Choose an existing department.");
+    const active = db().prepare(`SELECT id FROM processes WHERE domain_id = ? AND template_id = ?
+      AND uninstalled_at IS NULL LIMIT 1`).get(input.domainId, input.templateId) as { id: string } | undefined;
+    if (input.installed) {
+      if (active) throw new WorkflowError("This app template is already installed in the department.", 409);
+      const retired = input.processId ? getProcessRow(input.processId) : undefined;
+      if (retired) {
+        if (retired.template_id !== input.templateId || retired.domain_id !== input.domainId ||
+          !retired.uninstalled_at || retired.revision !== input.expectedRevision)
+          throw new WorkflowError("This app changed. Reload before reinstalling it.", 409);
+        const at = now();
+        db().prepare("UPDATE processes SET uninstalled_at = NULL, uninstalled_by = NULL, updated_at = ? WHERE id = ?")
+          .run(at, retired.id);
+        db().prepare("INSERT INTO app_template_events (process_id, actor_id, action, created_at) VALUES (?, ?, 'reinstalled', ?)")
+          .run(retired.id, actor.id, at);
+        return { id: retired.id, version: retired.published_version, changed: true };
+      }
+      if (input.processId || input.expectedRevision) throw new WorkflowError("This app changed. Reload before installing it.", 409);
+      const draft = draftFromTemplate(input.templateId)!;
+      const id = randomUUID();
+      const at = now();
+      db().prepare(`INSERT INTO processes
+        (id, owner_id, draft, hr_reviewer_id, questions, revision, published_version,
+          published_revision, updated_at, domain_id, template_id)
+        VALUES (?, ?, ?, NULL, '[]', 1, NULL, NULL, ?, ?, ?)`)
+        .run(id, actor.id, JSON.stringify(draft), at, input.domainId, input.templateId);
+      db().prepare(`INSERT INTO process_ownership_events
+        (process_id, from_owner_id, to_owner_id, changed_by, changed_at) VALUES (?, NULL, ?, ?, ?)`)
+        .run(id, actor.id, actor.id, at);
+      db().prepare("INSERT INTO app_template_events (process_id, actor_id, action, created_at) VALUES (?, ?, 'installed', ?)")
+        .run(id, actor.id, at);
+      return { id, version: null, changed: true };
+    }
+    if (!input.processId || !input.expectedRevision) throw new WorkflowError("Choose an installed app template.");
+    const current = getProcessRow(input.processId);
+    if (!current || current.template_id !== input.templateId || current.domain_id !== input.domainId)
+      throw missing();
+    if (current.uninstalled_at || current.revision !== input.expectedRevision)
+      throw new WorkflowError("This app changed. Reload before uninstalling it.", 409);
+    const at = now();
+    db().prepare("UPDATE processes SET uninstalled_at = ?, uninstalled_by = ?, updated_at = ? WHERE id = ?")
+      .run(at, actor.id, at, current.id);
+    db().prepare("INSERT INTO app_template_events (process_id, actor_id, action, created_at) VALUES (?, ?, 'uninstalled', ?)")
+      .run(current.id, actor.id, at);
+    return { id: current.id, version: current.published_version, changed: true };
+  });
+}
+
 export function createDomain(actor: Actor, name: string) {
-  if (actor.role !== "function_owner") throw new WorkflowError("Only the HR function owner can add a domain.", 403);
+  if (actor.role !== "function_owner") throw new WorkflowError("Only the HR function owner can add a department.", 403);
   const trimmed = name.trim();
-  if (trimmed.length < 2 || trimmed.length > 60) throw new WorkflowError("Enter a domain name of 2 to 60 characters.");
+  if (trimmed.length < 2 || trimmed.length > 60) throw new WorkflowError("Enter a department name of 2 to 60 characters.");
   if (db().prepare("SELECT 1 FROM domains WHERE name = ? COLLATE NOCASE").get(trimmed))
-    throw new WorkflowError("That domain already exists.");
+    throw new WorkflowError("That department already exists.");
   const id = randomUUID();
-  db().prepare("INSERT INTO domains(id, name, created_by, created_at) VALUES (?, ?, ?, ?)")
-    .run(id, trimmed, actor.id, now());
+  transaction(() => {
+    const createdAt = now();
+    db().prepare("INSERT INTO domains(id, name, created_by, created_at) VALUES (?, ?, ?, ?)")
+      .run(id, trimmed, actor.id, createdAt);
+    db().prepare(`INSERT INTO domain_memberships
+      (domain_id, user_id, role, can_organize_apps, assigned_by, assigned_at) VALUES (?, ?, 'admin', 1, ?, ?)`)
+      .run(id, actor.id, actor.id, createdAt);
+  });
   return { id, name: trimmed };
 }
 
 export function assignProcessDomain(actor: Actor, processId: string, domainId: string | null) {
   const row = getProcessRow(processId);
   if (!row) throw missing();
-  if (!canEditProcess(actor, row)) throw new WorkflowError("Only the app owner or HR function owner can change its domain.", 403);
+  if (row.uninstalled_at) throw new WorkflowError("Reinstall this app template before changing its department.", 409);
+  if (!canEditProcess(actor, row) && !(row.domain_id && domainGrant(actor, row.domain_id)?.canOrganizeApps))
+    throw new WorkflowError("Only the app owner or a department member with app organization permission can change its department.", 403);
   if (domainId && !db().prepare("SELECT 1 FROM domains WHERE id = ?").get(domainId))
-    throw new WorkflowError("Choose an existing domain.");
+    throw new WorkflowError("Choose an existing department.");
+  if (domainId && !canEditProcess(actor, row) && !domainGrant(actor, domainId)?.canOrganizeApps)
+    throw new WorkflowError("You need app organization permission in the destination department.", 403);
   db().prepare("UPDATE processes SET domain_id = ? WHERE id = ?").run(domainId, processId);
   return true;
 }
@@ -419,6 +594,7 @@ export function listProcessLinks() {
     JOIN processes source ON source.id = links.source_id
     JOIN processes target ON target.id = links.target_id
     WHERE source.published_version IS NOT NULL AND target.published_version IS NOT NULL
+      AND source.uninstalled_at IS NULL AND target.uninstalled_at IS NULL
     ORDER BY links.source_id, links.target_id`).all() as { source_id: string; target_id: string }[];
   return rows.map(({ source_id, target_id }) => ({ sourceId: source_id, targetId: target_id }));
 }
@@ -427,7 +603,8 @@ export function updateProcessLink(actor: Actor, sourceId: string, targetId: stri
   if (sourceId === targetId) throw new WorkflowError("Choose two different processes.");
   return transaction(() => {
     const source = getProcessRow(sourceId);
-    if (!source?.published_version || !getProcessRow(targetId)?.published_version) {
+    if (!source?.published_version || source.uninstalled_at ||
+      !getProcessRow(targetId)?.published_version || getProcessRow(targetId)?.uninstalled_at) {
       throw new WorkflowError("Both processes must be published.");
     }
     if (!canEditProcess(actor, source)) {
@@ -481,7 +658,7 @@ const editorSchema = z.object({
   questions: z.array(z.string().max(400)).max(15),
 });
 
-export function saveDefinition(actor: Actor, raw: EditorInput, publish: boolean) {
+export function saveDefinition(actor: Actor, raw: EditorInput, publish: boolean, initialDomainId: string | null = null) {
   const parsed = editorSchema.safeParse(raw);
   if (!parsed.success || JSON.stringify(raw).length > 25_000) {
     throw new WorkflowError("The process draft is invalid or too large.");
@@ -506,8 +683,13 @@ export function saveDefinition(actor: Actor, raw: EditorInput, publish: boolean)
   return transaction(() => {
     const previous = input.id ? getProcessRow(input.id) : undefined;
     if (input.id && !previous) throw missing();
+    if (previous?.uninstalled_at) throw new WorkflowError("Reinstall this app template before editing it.", 409);
     if (actor.role !== "function_owner" && (!previous || previous.owner_id !== actor.id || input.ownerId !== actor.id)) {
       throw new WorkflowError("You do not have permission to change this process.", 403);
+    }
+    if (initialDomainId !== null && (previous || !z.uuid().safeParse(initialDomainId).success ||
+      !db().prepare("SELECT 1 FROM domains WHERE id = ?").get(initialDomainId))) {
+      throw new WorkflowError("Choose an existing department for the new app.");
     }
     if (previous && previous.revision !== input.revision) {
       throw new WorkflowError("Someone saved a newer draft. Reload the editor before trying again.", 409);
@@ -538,8 +720,8 @@ export function saveDefinition(actor: Actor, raw: EditorInput, publish: boolean)
           publish ? revision : previous.published_revision, now(), id);
     } else {
       db().prepare(`INSERT INTO processes(id, owner_id, draft, hr_reviewer_id, questions, revision,
-        published_version, published_revision, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, input.ownerId, definition, reviewer, questions, revision, nextVersion, publish ? revision : null, now());
+        published_version, published_revision, updated_at, domain_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, input.ownerId, definition, reviewer, questions, revision, nextVersion, publish ? revision : null, now(), initialDomainId);
     }
     if (publish && nextVersion !== null && nextVersion !== published) {
       db().prepare("INSERT INTO process_versions VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -593,7 +775,8 @@ export function submitRequest(actor: Actor, input: { processId: string; version:
     const existing = db().prepare("SELECT id, process_id, version, answers FROM cases WHERE requester_id = ? AND idempotency_key = ?")
       .get(actor.id, input.requestKey) as { id: string; process_id: string; version: number; answers: string } | undefined;
     const row = db().prepare(versionSelect + ` JOIN processes p ON p.id = v.process_id
-      WHERE v.process_id = ? AND v.version = ? AND (p.published_version = v.version OR ? = 1)`)
+      WHERE v.process_id = ? AND v.version = ? AND
+        ((p.published_version = v.version AND p.uninstalled_at IS NULL) OR ? = 1)`)
       .get(input.processId, input.version, Number(Boolean(existing))) as VersionRow | undefined;
     if (!row) throw new WorkflowError("This form version is unavailable. Reopen the current form and try again.", 409);
     const answers = JSON.stringify(normalizeAnswers(parseDraft(row.definition), input.answers));
@@ -664,7 +847,7 @@ export function suggestedProcesses(sourceId: string) {
   const rows = db().prepare(versionSelect + `
     JOIN processes p ON p.id = v.process_id AND p.published_version = v.version
     JOIN process_links links ON links.target_id = p.id
-    WHERE links.source_id = ? ORDER BY v.published_at DESC`).all(sourceId) as VersionRow[];
+    WHERE links.source_id = ? AND p.uninstalled_at IS NULL ORDER BY v.published_at DESC`).all(sourceId) as VersionRow[];
   return rows.map(parseVersion);
 }
 

@@ -4,8 +4,10 @@ import { HomeApps } from "@/components/home-apps";
 import { Status } from "@/components/case-display";
 import { Shell } from "@/components/shell";
 import { requestManagerId } from "@/lib/accounts";
+import { listPendingAgentReviews, listReturnedAgentFeedback } from "@/lib/agents";
 import { processTitle } from "@/lib/process";
 import { processTemplates } from "@/lib/process-templates";
+import { listTeamWork } from "@/lib/team-tools";
 import { requireActor } from "@/lib/web-auth";
 import { listAssignedProcessQuestions, listCases, listEditableProcesses, listPublishedProcesses } from "@/lib/workflow";
 
@@ -20,10 +22,15 @@ export default async function HomePage() {
   })).sort((a, b) => a.name.localeCompare(b.name));
   const actions = listCases(actor).filter((item) => item.needsAction);
   const questions = listAssignedProcessQuestions(actor);
-  const actionCount = actions.length + questions.length;
+  const agentReviews = listPendingAgentReviews(actor);
+  const agentFeedback = listReturnedAgentFeedback(actor);
+  const teamWork = listTeamWork(actor);
+  const actionCount = actions.length + questions.length + agentReviews.reduce((count, agent) => count + agent.pendingCount, 0) +
+    agentFeedback.reduce((count, agent) => count + agent.returnedCount, 0) +
+    teamWork.actions.length + teamWork.documents.length + teamWork.dueDocuments.length;
   return <Shell actor={actor} section="home">
     <header className="home-heading">
-      <h1>What can I help with, {actor.name.split(" ")[0]}?</h1>
+      <h1>Welcome, {actor.name.split(" ")[0]}</h1>
       <HomeChat key={actor.id} actorId={actor.id} canCreate={canCreate} aiConfigured={Boolean(process.env.OPENAI_API_KEY)} />
     </header>
     <div className="home-grid">
@@ -54,9 +61,24 @@ export default async function HomePage() {
               <span>{item.isRequester ? "Provide information" : item.delegatedByName ?
                 `Delegated review from ${item.delegatedByName}` : `Review request from ${item.requesterName}`}</span>
               <Status value={item.status} /></Link>
-          </li>)}</ul> : <div className="home-queue-empty">
+          </li>)}
+            {agentReviews.slice(0, 5).map((agent) => <li key={`agent-${agent.id}`}>
+              <Link href={`/agents/${agent.id}#agent-review`}><strong>{agent.name}</strong>
+                <span>Review {agent.pendingCount} {agent.pendingCount === 1 ? "proposal" : "proposals"} · {agent.moduleName}</span></Link></li>)}
+            {agentFeedback.slice(0, 5).map((agent) => <li key={`feedback-${agent.id}`}>
+              <Link href={`/agents/${agent.id}#agent-review`}><strong>{agent.name}</strong>
+                <span>{agent.returnedCount} {agent.returnedCount === 1 ? "proposal was" : "proposals were"} returned for changes · {agent.moduleName}</span></Link></li>)}
+            {teamWork.actions.slice(0, 5).map((item) => <li key={`team-action-${item.id}`}>
+              <Link href={`/team/${item.domainId}?view=actions`}><strong>{item.title}</strong>
+                <span>Assigned action · {item.domainName}{item.dueDate ? ` · due ${item.dueDate}` : ""}</span></Link></li>)}
+            {teamWork.documents.slice(0, 5).map((item) => <li key={`team-document-${item.id}`}>
+              <Link href={`/team/${item.domainId}?view=${item.view}&document=${item.id}`}><strong>{item.title}</strong>
+                <span>Document awaiting review · {item.domainName}</span></Link></li>)}
+            {teamWork.dueDocuments.slice(0, 5).map((item) => <li key={`due-document-${item.id}`}>
+              <Link href={`/team/${item.domainId}?view=registry&document=${item.id}`}><strong>{item.title}</strong>
+                <span>{item.overdue ? "Document review overdue" : "Document review due soon"} · {item.reviewDueDate}</span></Link></li>)}</ul> : <div className="home-queue-empty">
             <span aria-hidden="true">✓</span>
-            <p>No requests or draft questions need your action.</p>
+            <p>No work needs your attention.</p>
           </div>}
         </section>
       </div>

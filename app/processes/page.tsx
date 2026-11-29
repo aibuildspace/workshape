@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { AddDomain, AppDomainSelect, AppDragHandle, DomainGroup } from "@/components/app-domains";
+import { AppDomainSelect, AppDragHandle, DomainGroup } from "@/components/app-domains";
 import { ProcessMap } from "@/components/process-map";
 import { Shell } from "@/components/shell";
 import { requestManagerId } from "@/lib/accounts";
 import { processTitle } from "@/lib/process";
 import { requireActor } from "@/lib/web-auth";
-import { listDomains, listEditableProcesses, listProcessLinks, listPublishedProcesses, processDomainAssignments } from "@/lib/workflow";
+import { canManageDomain, canOrganizeDomain, listDomains, listEditableProcesses, listProcessLinks, listPublishedProcesses, processDomainAssignments } from "@/lib/workflow";
 
 export default async function ProcessesPage({ searchParams }: PageProps<"/processes">) {
   const actor = await requireActor();
@@ -36,7 +36,7 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
   const selectedId = typeof selectedProcess === "string" && publishedIds.has(selectedProcess) ? selectedProcess : undefined;
   return <Shell actor={actor} section="processes">
     <header className="workspace-heading">
-      <h1>Apps</h1>
+      <div><Link className="text-link" href="/modules">← Departments</Link><h1>App register</h1></div>
       <div className="workspace-toolbar">
         <nav className="workspace-views" aria-label="App views">
           <Link href="/processes" aria-current={!map ? "page" : undefined}>All apps</Link>
@@ -59,20 +59,19 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
                 <button className="button button-secondary" type="submit">Search</button>
                 {query && <Link className="text-link" href="/processes">Clear</Link>}</div>
             </form>
-            <div className="process-register-tools"><p role="status">{rows.length} {rows.length === 1 ? "app" : "apps"}{query ? " found" : " available"}</p>
-              {actor.role === "function_owner" && <AddDomain />}</div>
+            <div className="process-register-tools"><p role="status">{rows.length} {rows.length === 1 ? "app" : "apps"}{query ? " found" : " available"}</p></div>
           </div>
-          {(rows.length > 0 || (!query && domains.length > 0)) && <p className="app-domain-help">Drag an app by its handle onto a domain, or use its Domain menu.</p>}
-          {rows.length || (!query && domains.length) ? <div className="app-domain-groups">{groups.filter((group) => !query || group.apps.length).map((group) => <DomainGroup id={group.id} name={group.name} count={group.apps.length} key={group.id || "unassigned"}>
+          {(rows.length > 0 || (!query && domains.length > 0)) && <p className="app-domain-help">Drag an app by its handle onto a department, or use its Department menu.</p>}
+          {rows.length || (!query && domains.length) ? <div className="app-domain-groups">{groups.filter((group) => !query || group.apps.length).map((group) => <DomainGroup id={group.id} name={group.name} count={group.apps.length} canManage={Boolean(group.id && canManageDomain(actor, group.id))} key={group.id || "unassigned"}>
             {group.apps.length ? <ul className="process-register-list">{group.apps.map((item) => <li key={item.id}>
             <article className="process-register-card">
               <div className="process-register-main">
-                <div className="process-register-title">{item.canEdit && <AppDragHandle processId={item.id} name={item.name} />}<h3>{item.name}</h3>
+                <div className="process-register-title">{(item.canEdit || Boolean(group.id && canOrganizeDomain(actor, group.id))) && <AppDragHandle processId={item.id} name={item.name} />}<h3>{item.name}</h3>
                   <span className={`process-register-state${item.version === null || item.dirty ? " needs-attention" : ""}`}>
                     {item.version === null ? "Draft" : item.dirty ? "Draft changes" : `Published · v${item.version}`}</span></div>
                 <p>{item.purpose || "Complete the draft details and intake form before publishing."}</p>
                 <small>Owner: {item.ownerName}{item.version !== null && item.dirty ? ` · Published version ${item.version} is still available` : ""}</small>
-                {item.canEdit && <AppDomainSelect processId={item.id} domainId={assignments.get(item.id) ?? null} domains={domains} />}
+                {(item.canEdit || Boolean(group.id && canOrganizeDomain(actor, group.id))) && <AppDomainSelect processId={item.id} domainId={assignments.get(item.id) ?? null} domains={domains.filter((domain) => item.canEdit || canOrganizeDomain(actor, domain.id))} />}
               </div>
               <div className="process-register-actions">
                 {item.version === null ? <Link className="button button-primary" href={`/processes/${item.id}/edit`}>Continue draft</Link> : <>
@@ -84,7 +83,7 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
                 </>}
               </div>
             </article>
-          </li>)}</ul> : <p className="app-domain-empty">Drag an app here, or assign one using its Domain menu.</p>}
+          </li>)}</ul> : <p className="app-domain-empty">Drag an app here, or assign one using its Department menu.</p>}
           </DomainGroup>)}</div> : <div className="process-register-empty"><h2>{query ? "No matching apps" : "No apps yet"}</h2>
             <p>{query ? "Try another name, purpose, or owner." : actor.role === "function_owner" ?
               "Create a draft to define the form and decision path." : "Published apps will appear here when they are ready."}</p>

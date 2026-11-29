@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { displayAccountEmail } from "@/lib/account-display";
 import { addAccount } from "../../app/actions";
 
 export function AccountForm({ managers }: { managers: { id: string; name: string; email: string }[] }) {
@@ -21,7 +22,10 @@ export function AccountForm({ managers }: { managers: { id: string; name: string
     </select></label>
     {role === "employee" && <label>Assigned manager<select name="managerEmail" required defaultValue="">
       <option value="">Choose a manager</option>
-      {managers.map((manager) => <option value={manager.email} key={manager.id}>{manager.name} · {manager.email}</option>)}
+      {managers.map((manager) => {
+        const email = displayAccountEmail(manager.email);
+        return <option value={manager.email} key={manager.id}>{manager.name}{email ? ` · ${email}` : ""}</option>;
+      })}
     </select></label>}
     {role === "employee" && managers.length === 0 && <p className="notice">Create a manager account before adding an employee.</p>}
     <label>Temporary password<input name="password" type="password" autoComplete="new-password" minLength={15} maxLength={256} required /></label>

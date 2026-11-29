@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccountForm } from "@/components/account-form";
 import { Shell } from "@/components/shell";
+import { displayAccountEmail } from "@/lib/account-display";
 import { roleLabel } from "@/lib/accounts";
 import { processTitle } from "@/lib/process";
 import { requireActor } from "@/lib/web-auth";
@@ -22,12 +23,15 @@ export default async function AccountsPage() {
         <div className="case-table-scroll" role="region" aria-label="People and manager assignments" tabIndex={0}><table className="case-table account-table">
           <caption className="sr-only">People and manager assignments</caption>
           <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Manager</th></tr></thead>
-          <tbody>{accounts.map((account) => <tr key={account.id}>
-            <td><strong>{account.name}</strong><small className="row-compact-meta">{account.email}</small>
-              <small className="row-compact-meta">{roleLabel[account.role]}</small></td>
-            <td>{account.email}</td><td>{roleLabel[account.role]}</td>
-            <td>{account.managerId ? byId.get(account.managerId) ?? "Unknown" : "—"}</td>
-          </tr>)}</tbody>
+          <tbody>{accounts.map((account) => {
+            const email = displayAccountEmail(account.email);
+            return <tr key={account.id}>
+              <td><strong>{account.name}</strong>{email && <small className="row-compact-meta">{email}</small>}
+                <small className="row-compact-meta">{roleLabel[account.role]}</small></td>
+              <td>{email ?? "—"}</td><td>{roleLabel[account.role]}</td>
+              <td>{account.managerId ? byId.get(account.managerId) ?? "Unknown" : "—"}</td>
+            </tr>;
+          })}</tbody>
         </table></div>
       </section>
       <details className="panel content-panel account-create">

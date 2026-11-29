@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition, type DragEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { addAppDomain, setAppDomain } from "../../app/actions";
 
 type Domain = { id: string; name: string };
@@ -9,8 +10,8 @@ const appDragType = "application/x-workshape-app-id";
 
 export function AppDragHandle({ processId, name }: { processId: string; name: string }) {
   return <button type="button" className="app-drag-handle" draggable
-    aria-label={`Move ${name} to a domain. Drag this handle or press Enter to choose from the Domain menu.`}
-    title="Drag to another domain, or press Enter to use the Domain menu"
+    aria-label={`Move ${name} to a department. Drag this handle or press Enter to choose from the Department menu.`}
+    title="Drag to another department, or press Enter to use the Department menu"
     onClick={() => document.getElementById(`domain-${processId}`)?.focus()}
     onDragStart={(event) => {
       event.dataTransfer.setData(appDragType, processId);
@@ -20,8 +21,8 @@ export function AppDragHandle({ processId, name }: { processId: string; name: st
   </button>;
 }
 
-export function DomainGroup({ id, name, count, children }: {
-  id: string; name: string; count: number; children: ReactNode;
+export function DomainGroup({ id, name, count, canManage, children }: {
+  id: string; name: string; count: number; canManage?: boolean; children: ReactNode;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(true);
@@ -77,6 +78,9 @@ export function DomainGroup({ id, name, count, children }: {
       <span className="app-domain-count">{count} {count === 1 ? "app" : "apps"}</span>
       <span className="app-domain-drop-hint">Drop app here</span>
     </button>
+    {id && <Link className="app-domain-settings-link" href={`/modules/${id}`} aria-label={`Open ${name} department`}>Open department</Link>}
+    {id && canManage && <Link className="app-domain-settings-link" href={`/modules/${id}?settings=general`}
+      aria-label={`Settings for ${name}`}>Settings</Link>}
     {error && <p className="form-error app-domain-drop-error" role="alert">{error}</p>}
     <div id={contentId} hidden={!open}>{children}</div>
   </section>;
@@ -95,17 +99,15 @@ export function AddDomain() {
     startTransition(async () => {
       const result = await addAppDomain(name);
       if (result.error) { setError(result.error); return; }
-      setName("");
-      setOpen(false);
-      router.refresh();
+      router.push(`/modules/${result.domain!.id}`);
     });
   }
 
   return <div className="add-domain">
     <button className="button button-secondary" type="button" onClick={() => { setOpen(!open); setError(""); }}
-      aria-expanded={open} aria-controls="add-domain-form" title="Add a domain to group apps">+ Add domain</button>
+      aria-expanded={open} aria-controls="add-domain-form">+ Add department</button>
     {open && <form id="add-domain-form" onSubmit={submit} className="add-domain-form">
-      <label htmlFor="new-domain-name">Domain name</label>
+      <label htmlFor="new-domain-name">Department name</label>
       <div><input id="new-domain-name" autoFocus required minLength={2} maxLength={60} value={name}
         onChange={(event) => setName(event.target.value)} placeholder="e.g. People operations" />
         <button className="button button-primary" type="submit" disabled={pending}>{pending ? "Adding…" : "Add"}</button>
@@ -135,7 +137,7 @@ export function AppDomainSelect({ processId, domainId, domains }: {
   }
 
   return <div className="app-domain-field">
-    <label htmlFor={`domain-${processId}`}>Domain</label>
+    <label htmlFor={`domain-${processId}`}>Department</label>
     <select id={`domain-${processId}`} value={selected} disabled={pending} onChange={(event) => change(event.target.value)}>
       <option value="">Unassigned</option>
       {domains.map((domain) => <option key={domain.id} value={domain.id}>{domain.name}</option>)}

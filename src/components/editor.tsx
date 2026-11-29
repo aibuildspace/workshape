@@ -27,13 +27,14 @@ function formatEditorTimestamp(value: string) {
     timeZone: "Australia/Sydney" }).format(new Date(value));
 }
 
-export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publishedVersion, publishedDefinition, ownershipEvents, questionHistory, questionAssignments, initialStartMode = "template", initialTemplate = null }: {
+export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publishedVersion, publishedDefinition, ownershipEvents, questionHistory, questionAssignments, initialStartMode = "template", initialTemplate = null, initialDomainId = null }: {
   initial: EditorInput; accounts: Account[]; canPublish: boolean; aiAvailable: boolean; publishedVersion: number | null; publishedDefinition?: Draft;
   ownershipEvents: { id: number; fromName: string | null; toName: string; changedBy: string; when: string }[];
   questionHistory: QuestionResolution[];
   questionAssignments: QuestionAssignment[];
   initialStartMode?: "template" | "import" | "ai";
   initialTemplate?: string | null;
+  initialDomainId?: string | null;
 }) {
   const router = useRouter();
   const [input, setInput] = useState(initial);
@@ -262,7 +263,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
     setNotice("");
     startSaving(async () => {
       try {
-        const result = await saveProcess(input, publish);
+        const result = await saveProcess(input, publish, input.id ? null : initialDomainId);
         if (!result.saved) {
           report(result.error ?? "Could not save the app.");
           return;

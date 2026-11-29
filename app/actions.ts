@@ -5,13 +5,68 @@ import { devLauncherAllowed, devProfile } from "@/lib/dev-profiles";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { authenticate, changePassword, createSession, PasswordError, revokeSession, sessionDuration, type Actor } from "@/lib/accounts";
-import { assignProcessDomain, assignProcessQuestion, createDomain, decideCase, delegateCase, provisionAccount, readNotification, resolveProcessQuestion,
-  revokeCaseDelegation, revokeProcessQuestionAssignment, saveDefinition, submitRequest, updateProcessLink, WorkflowError } from "@/lib/workflow";
+import { assignProcessDomain, assignProcessQuestion, createDomain, decideCase, delegateCase, provisionAccount, readNotification, resolveProcessQuestion, searchDomainMemberCandidates, setDomainMember,
+  revokeCaseDelegation, revokeProcessQuestionAssignment, saveDefinition, setAppTemplateInstalled,
+  submitRequest, updateDomainSettings, updateProcessLink, WorkflowError } from "@/lib/workflow";
 import { currentWebSession, requireActor, sessionCookie, testProfileCookie } from "@/lib/web-auth";
+import { displayAccountEmail } from "@/lib/account-display";
 import { testProfileActor, testProfileCookieValue } from "@/lib/test-profiles";
 import type { EditorInput } from "@/lib/process";
+import { createDirectoryPerson, setDirectoryPersonArchived, updateDirectoryPerson, updateEmployeeRecord } from "@/lib/organisation";
+import { approveWorkspaceTemplate, setModulePlacement } from "@/lib/module-setup";
+import { approveProposal, createAgent, reviewProposal, saveAgent, saveProposal, type ObligationInput } from "@/lib/agents";
+import { setAgentResourceLink, setToolObjectLink } from "@/lib/resource-links";
+
+export async function changeToolObjectAttachment(input: {
+  domainId: string; toolId: string; objectId: string; attached: boolean;
+}) {
+  const actor = await requireActor();
+  try { return { changed: setToolObjectLink(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function changeAgentResourceAttachment(input: {
+  agentId: string; kind: "object" | "tool"; resourceId: string; attached: boolean;
+}) {
+  const actor = await requireActor();
+  try { return { changed: setAgentResourceLink(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
 
 export type ActionState = { error?: string; success?: string; createdId?: string };
+
+export async function createContractAgent(input: { templateId: string; domainId: string; name: string; instructions: string;
+  sourceTools: ("document" | "spreadsheet")[]; objectIds: string[]; toolIds: string[] }) {
+  const actor = await requireActor();
+  try { return { created: createAgent(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function saveContractAgent(id: string, input: {
+  expectedRevision: number; name: string; instructions: string; activate: boolean }) {
+  const actor = await requireActor();
+  try { return { saved: saveAgent(actor, id, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function addManualObligation(agentId: string, sourceId: string, obligation: ObligationInput) {
+  const actor = await requireActor();
+  try { return { proposed: saveProposal(actor, agentId, sourceId, [obligation], "manual") }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function approveAgentObligations(agentId: string, runId: string, obligations: ObligationInput[]) {
+  const actor = await requireActor();
+  try { return { approved: approveProposal(actor, agentId, runId, obligations) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function resolveAgentProposal(agentId: string, runId: string,
+  outcome: "returned" | "rejected", reason: string) {
+  const actor = await requireActor();
+  try { return { reviewed: reviewProposal(actor, agentId, runId, outcome, reason) }; }
+  catch (error) { return { error: message(error) }; }
+}
 
 function message(error: unknown) {
   if (error instanceof WorkflowError) return error.message;
@@ -91,10 +146,10 @@ export async function changeOwnPassword(_state: ActionState, data: FormData): Pr
   redirect("/login?passwordChanged=1");
 }
 
-export async function saveProcess(input: EditorInput, publish: boolean) {
+export async function saveProcess(input: EditorInput, publish: boolean, initialDomainId: string | null = null) {
   const actor = await requireActor();
   try {
-    return { saved: saveDefinition(actor, input, publish === true) };
+    return { saved: saveDefinition(actor, input, publish === true, initialDomainId) };
   } catch (error) {
     return { error: message(error) };
   }
@@ -132,10 +187,95 @@ export async function addAppDomain(name: string) {
   catch (error) { return { error: message(error) }; }
 }
 
+export async function saveDomainSettings(input: { domainId: string; revision: number; name: string; description: string }) {
+  const actor = await requireActor();
+  try { return { saved: updateDomainSettings(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function changeDomainMember(input: {
+  domainId: string; userId: string; role: "admin" | "user" | null; canOrganizeApps: boolean;
+}) {
+  const actor = await requireActor();
+  const parsed = z.object({ domainId: z.uuid(), userId: z.uuid(),
+    role: z.enum(["admin", "user"]).nullable(), canOrganizeApps: z.boolean() }).safeParse(input);
+  if (!parsed.success) return { error: "Choose a valid account and permission." };
+  try { return { changed: setDomainMember(actor, parsed.data.domainId, parsed.data.userId,
+    parsed.data.role, parsed.data.canOrganizeApps) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function findDomainMemberCandidates(input: {
+  domainId: string; query: string; cursor: { name: string; id: string } | null;
+}) {
+  const actor = await requireActor();
+  try {
+    const result = searchDomainMemberCandidates(actor, input);
+    return { accounts: result.accounts.map((account) => ({ ...account,
+      email: displayAccountEmail(account.email) })), nextCursor: result.nextCursor };
+  } catch (error) { return { error: message(error) }; }
+}
+
+export async function saveEmployeeRecord(input: {
+  personId: string; expectedRevision: number; jobTitle: string; department: string; managerId: string | null;
+}) {
+  const actor = await requireActor();
+  try { return { saved: updateEmployeeRecord(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function addDirectoryPerson(input: {
+  name: string; jobTitle: string; department: string; managerId: string | null; isManager: boolean;
+}) {
+  const actor = await requireActor();
+  try { return { created: createDirectoryPerson(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function saveDirectoryPerson(input: {
+  personId: string; expectedRevision: number; name: string; jobTitle: string; department: string;
+  managerId: string | null; isManager: boolean;
+}) {
+  const actor = await requireActor();
+  try { return { saved: updateDirectoryPerson(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function changeDirectoryArchive(input: { personId: string; expectedRevision: number; archive: boolean }) {
+  const actor = await requireActor();
+  try { return { saved: setDirectoryPersonArchived(actor, input.personId, input.expectedRevision, input.archive) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function approveTemplateSetup(input: {
+  templateId: string; domainId: string | null; newDomainName: string; proposalId: string | null;
+}) {
+  const actor = await requireActor();
+  try { return { applied: approveWorkspaceTemplate(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function changeAppTemplateInstallation(input: {
+  templateId: string; domainId: string; installed: boolean;
+  processId: string | null; expectedRevision: number | null;
+}) {
+  const actor = await requireActor();
+  try { return { saved: setAppTemplateInstalled(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function changeModulePlacement(input: {
+  domainId: string; kind: "tool" | "object"; resourceId: string; placed: boolean;
+}) {
+  const actor = await requireActor();
+  try { return { changed: setModulePlacement(actor, input) }; }
+  catch (error) { return { error: message(error) }; }
+}
+
 export async function setAppDomain(processId: string, domainId: string | null) {
   const actor = await requireActor();
   if (!z.uuid().safeParse(processId).success || (domainId && !z.uuid().safeParse(domainId).success))
-    return { error: "Choose a valid app and domain." };
+    return { error: "Choose a valid app and department." };
   try { return { changed: assignProcessDomain(actor, processId, domainId) }; }
   catch (error) { return { error: message(error) }; }
 }
