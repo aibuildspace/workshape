@@ -6,8 +6,9 @@ import { runTracedAi } from "@/lib/ai-activity";
 import type { AppDraftGuidance } from "@/lib/ai-activity-types";
 import { chatMessageSchema, generateChatReply } from "@/lib/ai-chat";
 import { chatGuidanceForRun, chatPromptVersion, tableChatPromptVersion } from "@/lib/ai-chat-evals";
+import { activeChatPromptPilot } from "@/lib/ai-chat-prompt-pilot";
 import { appLinkAssessment, chatScoringPilot, scoreAppLink } from "@/lib/ai-chat-scoring";
-import { chatModelRoute, runRoutedAi } from "@/lib/ai-model-routing";
+import { chatModelRoutes, chatModelTier, liveChatRoutingVersion, runRoutedAi } from "@/lib/ai-model-routing";
 import { chatEventsType, type ChatReplyEvent } from "@/lib/chat-reply-events";
 import { tableChatContext } from "@/lib/dbt-tables";
 import { tableIdentifier } from "@/lib/table-view";
@@ -39,8 +40,11 @@ export async function POST(request: Request) {
     const table = body.data.tableModel ? tableChatContext(actor, body.data.tableModel) : undefined;
     if (!aiProviderAvailable()) return Response.json({ error: "Connect an OpenAI API key to use AI chat." }, { status: 503 });
     const messages = table ? [question] : body.data.messages;
-    const route = chatModelRoute(messages, Boolean(table));
+    const routes = chatModelRoutes();
+    const route = routes[chatModelTier(messages, Boolean(table))];
+    const pilot = !table && actor.role === "function_owner" ? activeChatPromptPilot(actor, liveChatRoutingVersion(routes)) : null;
     let modelUsed = route.model;
+    let appliedPilot = pilot;
     let guidance: AppDraftGuidance | null = null;
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]);
     const { result, traceId } = await runTracedAi(actor, "chat", null, async () => {
@@ -53,17 +57,22 @@ export async function POST(request: Request) {
       });
       const selected = await runRoutedAi(route, signal, async (model) => {
         modelUsed = model;
-        guidance = table ? null : chatGuidanceForRun(actor, model);
-        return generateChatReply({ model: aiModel(model), role: actor.role, messages, workspace, table, guidance, signal });
+        // The comparison used the candidate without personal guidance or model fallback.
+        appliedPilot = model === route.model ? pilot : null;
+        guidance = table || appliedPilot ? null : chatGuidanceForRun(actor, model);
+        return generateChatReply({ model: aiModel(model), role: actor.role, messages, workspace, table, guidance, signal,
+          experiment: appliedPilot?.experiment });
       });
       if (selected.output.handoff) {
         modelUsed = selected.output.handoff;
         guidance = null;
+        appliedPilot = null;
       }
       return { ...selected.output, apps: workspace.apps };
-    }, { chatTurn: body.data.chatTurn, modelRoute: () => ({ model: modelUsed, guidance }),
+    }, { chatTurn: body.data.chatTurn, modelRoute: () => ({ model: modelUsed, guidance,
+      ...(appliedPilot ? { promptVersion: appliedPilot.version, promptPilotEventId: appliedPilot.id } : {}) }),
       evaluation: { promptVersion: table ? tableChatPromptVersion : chatPromptVersion, check: (result) => result.checks } });
-    const reply = { ...result.response, traceId, checks: result.checks };
+    const reply = { ...result.response, traceId, checks: result.checks, ...(appliedPilot ? { promptPilot: true as const } : {}) };
     const assessment = !table && reply.source === "ai" && body.data.assessReply && allowsWebMutation(request)
       ? appLinkAssessment(messages, result.apps, result.response, result.checks) : null;
     const judge = assessment && await chatScoringPilot();

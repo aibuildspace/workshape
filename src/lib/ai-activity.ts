@@ -21,11 +21,12 @@ type TraceRow = {
   started_at: string | null; model_calls: string | null; trace_spans: string | null; review_criteria: string | null;
   chat_turn: number | null; chat_turn_id: string | null;
   chat_checks: string | null;
+  prompt_pilot_event_id: string | null;
 };
 
 const traceColumns = `id, kind, model, status, duration_ms, error_category, review_score, review_outcome, review_reason,
   created_at, reviewed_at, prompt_version, guidance_reason, draft_check, started_at, model_calls, trace_spans, review_criteria,
-  chat_turn, chat_turn_id, chat_checks`;
+  chat_turn, chat_turn_id, chat_checks, prompt_pilot_event_id`;
 
 type ChatTurn = { number: number; id?: string };
 
@@ -37,17 +38,19 @@ function recordActivity(input: {
   id: string; actorId: string; kind: AiActivityKind; resourceId: string | null; model: string;
   status: AiTraceStatus; startedAt: string; durationMs: number; spans: AiTraceSpan[]; errorCategory: ErrorCategory | null;
   promptVersion?: string; guidance?: AppDraftGuidance | null; draftCheck?: AppDraftCheck;
+  promptPilotEventId?: string;
   chatTurn?: ChatTurn;
   chatChecks?: ChatChecks;
 }) {
   try {
     db().prepare(`INSERT INTO ai_activities
       (id, actor_id, kind, resource_id, model, status, duration_ms, error_category, created_at, prompt_version,
-        guidance_reason, draft_check, started_at, trace_spans, chat_turn, chat_turn_id, chat_checks)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(input.id, input.actorId, input.kind, input.resourceId,
+        guidance_reason, draft_check, started_at, trace_spans, chat_turn, chat_turn_id, chat_checks, prompt_pilot_event_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(input.id, input.actorId, input.kind, input.resourceId,
         input.model, input.status, input.durationMs, input.errorCategory, new Date().toISOString(), input.promptVersion ?? null,
         input.guidance ?? null, input.draftCheck ?? null, input.startedAt, JSON.stringify(input.spans),
-        input.chatTurn?.number ?? null, input.chatTurn?.id ?? null, input.chatChecks ? JSON.stringify(input.chatChecks) : null);
+        input.chatTurn?.number ?? null, input.chatTurn?.id ?? null, input.chatChecks ? JSON.stringify(input.chatChecks) : null,
+        input.promptPilotEventId ?? null);
     return input.id;
   } catch {
     console.error("Workshape AI activity recording failed.");
@@ -59,7 +62,7 @@ export async function runTracedAi<T>(actor: Actor, kind: AiActivityKind, resourc
   work: () => Promise<T>, options?: {
     evaluation?: { promptVersion: string; guidance?: AppDraftGuidance | null; check: (result: T) => AppDraftCheck | ChatChecks };
     chatTurn?: ChatTurn;
-    modelRoute?: () => { model: string; guidance: AppDraftGuidance | null };
+    modelRoute?: () => { model: string; guidance: AppDraftGuidance | null; promptVersion?: string; promptPilotEventId?: string };
   }): Promise<{ result: T; traceId: string | null }> {
   const evaluation = options?.evaluation;
   const trace = { started: performance.now(), parentId: 0, spans: [] as AiTraceSpan[] };
@@ -102,6 +105,7 @@ function activityFromRow(row: TraceRow) {
     errorCategory: row.error_category, reviewScore: row.review_score, reviewOutcome: row.review_outcome,
     reviewReason: row.review_reason, createdAt: row.created_at, reviewedAt: row.reviewed_at,
     promptVersion: row.prompt_version, guidance: row.guidance_reason, draftCheck: row.draft_check,
+    promptPilotEventId: row.prompt_pilot_event_id,
     startedAt: row.started_at, spans, hasSpanTiming: row.trace_spans !== null || row.model_calls !== null,
     reviewCriteria: row.review_criteria === null ? null : JSON.parse(row.review_criteria) as AiReviewCriteria,
     chatTurn: row.chat_turn, chatTurnId: row.chat_turn_id,

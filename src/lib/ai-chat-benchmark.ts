@@ -9,7 +9,7 @@ import { activeJevTuning } from "./ai-jev-tuning";
 import { chatPromptVersion } from "./ai-chat-evals";
 import { followUpExperiment, type ChatBenchmarkOptions } from "./ai-chat-experiments";
 import { getChatEvaluationCase } from "./ai-chat-evaluation-case";
-import { aiModelRoute, chatModelTier, runRoutedAi, type AiModelTier } from "./ai-model-routing";
+import { chatModelRoutes, chatModelTier, liveChatRoutingVersion, runRoutedAi, type AiModelTier } from "./ai-model-routing";
 import { aiModel, aiProviderAvailable } from "./ai-provider";
 import { db } from "./db";
 import { WorkflowError } from "./workflow";
@@ -214,6 +214,8 @@ export type ChatBenchmarkView = ChatBenchmarkSuite | "saved" | "regression";
 export type ChatBenchmarkTarget = { suite: ChatBenchmarkSuite } | { caseId: string } | { regressionCaseIds: unknown[] };
 
 const regressionVersion = "chat-regression-v1";
+const builtInSuites = Object.values(benchmarkSuites);
+export const chatRegressionFixtureVersion = builtInSuites.map(({ version }) => version).join(":");
 export const chatRegressionSuitePattern = "chat-regression-*:*";
 export const chatRegressionSavedCaseLimit = 4;
 export const chatRegressionBaseCases = coreCases.length + boundaryCases.length + conversationCases.length;
@@ -411,11 +413,10 @@ function benchmarkPlan(actor: Actor, target: ChatBenchmarkTarget): { version: st
   const selected = z.array(z.uuid()).max(chatRegressionSavedCaseLimit).safeParse(target.regressionCaseIds);
   if (!selected.success) throw new WorkflowError(`Choose up to ${chatRegressionSavedCaseLimit} saved cases.`, 400);
   const ids = [...new Set(selected.data.map((id) => id.toLowerCase()))].sort();
-  const builtIn = Object.values(benchmarkSuites);
   const saved = ids.map((caseId) => ({ ...savedBenchmark(actor, caseId), label: "Saved cases", caseId }));
-  const groups: (typeof saved[number] | typeof builtIn[number])[] = [...builtIn, ...saved];
+  const groups: (typeof saved[number] | typeof builtInSuites[number])[] = [...builtInSuites, ...saved];
   // Use the full case set and fixture versions to match comparable runs.
-  const fingerprint = createHash("sha256").update(JSON.stringify([builtIn.map(({ version }) => version),
+  const fingerprint = createHash("sha256").update(JSON.stringify([builtInSuites.map(({ version }) => version),
     saved.map(({ version, caseId }) => [version, caseId])])).digest("hex");
   return {
     version: `${regressionVersion}:${fingerprint}`,
@@ -426,7 +427,18 @@ function benchmarkPlan(actor: Actor, target: ChatBenchmarkTarget): { version: st
   };
 }
 
-async function evaluate(testCase: BenchmarkCase, workspace: ChatWorkspace, route: ReturnType<typeof aiModelRoute>,
+export function isCurrentPromptPilotRun(actor: Actor, run: ChatBenchmark, routingVersion: string) {
+  if (run.promptVersion !== chatPromptVersion || !run.suiteVersion.endsWith(`${routingVersion}:${followUpExperiment.id}`)) return false;
+  const regressionCaseIds = run.cases.flatMap(({ group }) => group?.caseId ? [group.caseId] : []);
+  const { version, tasks } = benchmarkPlan(actor, { regressionCaseIds });
+  return run.suiteVersion === `${version}${routingVersion}:${followUpExperiment.id}` &&
+    run.cases.length === tasks.length && tasks.every(({ testCase, group }, index) => {
+      const result = run.cases[index];
+      return result.name === testCase.name && result.group?.version === group?.version && result.group?.caseId === group?.caseId;
+    });
+}
+
+async function evaluate(testCase: BenchmarkCase, workspace: ChatWorkspace, route: ReturnType<typeof chatModelRoutes>[AiModelTier],
   guidance: AppDraftGuidance | null, experiment: ChatBenchmarkOptions["experiment"],
   deadline: AbortSignal, judge: { tuning: ActiveJevTuning | null } | null): Promise<BenchmarkJudgment> {
   if (deadline.aborted) return { outcome: "unavailable" };
@@ -482,9 +494,9 @@ export async function runChatBenchmark(actor: Actor, guidance: AppDraftGuidance,
   const { version, tasks } = benchmarkPlan(actor, target);
   const evaluationCaseId = "caseId" in target ? target.caseId : null;
   if (!aiProviderAvailable()) throw new WorkflowError("Connect an AI provider before running the benchmark.", 503);
-  const routes = { default: aiModelRoute("default"), fast: aiModelRoute("fast"), reasoning: aiModelRoute("reasoning") };
+  const routes = chatModelRoutes();
   const modelName = routes.default.model;
-  const routingVersion = routing === "live" ? `:live:${createHash("sha256").update(JSON.stringify(routes)).digest("hex")}` : "";
+  const routingVersion = routing === "live" ? liveChatRoutingVersion(routes) : "";
   const suiteVersion = `${version}${routingVersion}${experiment ? `:${experiment}` : ""}`;
   const runGuidance = experiment ? "completeness" : guidance;
   const id = randomUUID();

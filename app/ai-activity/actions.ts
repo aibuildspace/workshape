@@ -5,6 +5,7 @@ import { z } from "zod";
 import { isChatBenchmarkSuite, runChatBenchmark, type ChatBenchmarkTarget } from "@/lib/ai-chat-benchmark";
 import { createChatEvaluationCase, type ChatEvaluationCaseRef } from "@/lib/ai-chat-evaluation-case";
 import { followUpExperiment } from "@/lib/ai-chat-experiments";
+import { changeChatPromptPilot } from "@/lib/ai-chat-prompt-pilot";
 import { reviewChatRegression } from "@/lib/ai-chat-regression-review";
 import { chatEvaluationHistoryLimit, chatGuidance, type AppDraftGuidance } from "@/lib/ai-activity-types";
 import { setAiLearning } from "@/lib/ai-feedback";
@@ -78,5 +79,22 @@ export async function saveRegressionReview(_state: { error?: string; saved?: boo
     if (error instanceof WorkflowError) return { error: error.message };
     console.error("Workshape could not save a regression review.");
     return { error: "Workshape could not save the review. Try again." };
+  }
+}
+
+export async function saveChatPromptPilot(_state: { error?: string; saved?: boolean }, form: FormData):
+  Promise<{ error?: string; saved?: boolean }> {
+  const actor = await requireActor();
+  const intent = form.get("intent");
+  const currentEventId = form.get("currentEventId");
+  try {
+    changeChatPromptPilot(actor, intent === "approve" ?
+      { intent, currentEventId, runId: form.get("runId"), reviewId: form.get("reviewId") } : { intent, currentEventId });
+    revalidatePath("/ai-activity");
+    return { saved: true };
+  } catch (error) {
+    if (error instanceof WorkflowError) return { error: error.message };
+    console.error("Workshape could not save a chat prompt pilot decision.");
+    return { error: "Workshape could not save your prompt pilot decision. Try again." };
   }
 }

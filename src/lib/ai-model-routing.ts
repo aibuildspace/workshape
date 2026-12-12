@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { APICallError } from "ai";
 import type { ChatMessage } from "./ai-chat";
 import { configuredModel, savedModelRouting } from "./ai-settings";
@@ -10,12 +11,25 @@ export function defaultAiModel() {
 }
 
 export function aiModelRoute(profile: AiModelTier) {
-  const saved = savedModelRouting();
+  return resolveModelRoute(profile, savedModelRouting());
+}
+
+function resolveModelRoute(profile: AiModelTier, saved: ReturnType<typeof savedModelRouting>) {
   const baseline = saved?.defaultModel ?? configuredModel(process.env.OPENAI_MODEL) ?? defaultModel;
   const override = profile === "fast" ? saved?.fastModel ?? configuredModel(process.env.OPENAI_FAST_MODEL) :
     profile === "reasoning" ? saved?.reasoningModel ?? configuredModel(process.env.OPENAI_REASONING_MODEL) : undefined;
   const model = override ?? baseline;
   return { model, fallback: model === baseline ? null : baseline };
+}
+
+export function chatModelRoutes() {
+  const settings = savedModelRouting();
+  return { default: resolveModelRoute("default", settings), fast: resolveModelRoute("fast", settings),
+    reasoning: resolveModelRoute("reasoning", settings) };
+}
+
+export function liveChatRoutingVersion(routes: ReturnType<typeof chatModelRoutes>) {
+  return `:live:${createHash("sha256").update(JSON.stringify(routes)).digest("hex")}`;
 }
 
 export function chatModelRoute(messages: readonly ChatMessage[], table: boolean) {

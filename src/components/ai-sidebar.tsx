@@ -225,6 +225,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, a
         role: "assistant", content: result.answer, turnId: turn.id, table: current.table ?? undefined, links: result.links,
         workspaceHandoff: result.source === "workspace" && !result.namedAppLinkCorrected ? true : undefined,
         namedAppLinkCorrected: result.namedAppLinkCorrected,
+        promptPilot: result.promptPilot,
         showWorkQueue: result.showWorkQueue, clarification: result.clarification ?? undefined,
         replyTraceId: result.traceId ?? undefined, checks: result.checks, assessment: scoring ? "pending" : undefined,
         createProcessDescription: canCreate ? result.createProcessDescription ?? undefined : undefined,
@@ -341,7 +342,8 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, a
                 {message.role === "assistant" && <span className="ai-sidebar-avatar" aria-hidden="true">✦</span>}
                 <div className="ai-sidebar-turn"><strong>{message.role === "user" ? "You" : "Workshape"}{message.role === "user" && message.table && <small> · {message.table.title}</small>}
                   {message === sent && error && <small> · Reply failed</small>}
-                  {message.workspaceHandoff && <small> · Workspace handoff</small>}</strong>
+                  {message.workspaceHandoff && <small> · Workspace handoff</small>}
+                  {message.promptPilot && <small> · Prompt pilot</small>}</strong>
                   <div className="ai-sidebar-bubble"><p>{message.content}</p>
                     {message.clarification && message.turnId && questionTurnId === message.turnId && message.clarification.choices.length > 0 &&
                       <div className="ai-chat-choices" role="group" aria-label="Suggested answers">

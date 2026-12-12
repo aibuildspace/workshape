@@ -14,7 +14,8 @@
 - [x] Add Workshape calibration training, paired holdout comparisons, explicit activation, and recovery of earlier passing scorers for fictional evaluations.
 - [x] Correct a model-proposed link when the user explicitly names one current published app and the model links a different app.
 - [ ] Run the Jev pilot and tuning holdouts with a configured live Jev key and independently reconciled labels. Verify agreement and coverage against the release targets.
-- [ ] Track a reviewed prompt change from its synthetic failure and evaluation through an explicitly approved pilot release.
+- [x] Link a reviewed regression to an explicit, reversible prompt pilot approval for the HR function owner’s chat.
+- [ ] Approve a live prompt candidate after a qualifying regression shows an improvement.
 
 ## What the source review found
 
@@ -119,6 +120,10 @@ For the CLI version, add `--scope=app-links` to the review-sheet command, then r
 **Explicit app editor request (`chat-v8`).** The live replay showed the model offering Agent setup alongside the requested app draft. Workshape now checks the function-owner role and passes the original brief to the app editor as a single workspace handoff. The routed regression passed all 14 cases in both arms. The app draft and map continuation cases used Workshape handoffs, and the other cases used the configured OpenAI provider.
 
 **Exact published app link (`chat-v9`).** When a lookup names one current published app and the model proposes a different link, Workshape replaces the reply with the matching app link. It records a failed link check in AI Activity and a named failure in the **Chat follow-ups** benchmark. A live OpenAI smoke test chose the exact fictional app, and browser tests injected the wrong published link and verified the correction and intake destination.
+
+**Prompt pilot approvals.** The regression page lists approval and rollback decisions and links each approval to its accepted evidence. A candidate is eligible when every case passes, at least one improves, and both arms used the same configured models without fallback. The pilot is private to the approving HR function owner. Its chat traces link back to the exact approval.
+
+**Current live comparison (`chat-v9`).** Standard and **Carry forward earlier answers (v1)** each passed all 14 built-in cases through live OpenAI routing. The candidate showed no improvement, so it did not qualify for approval.
 
 ## Build order and acceptance gates
 

@@ -46,6 +46,7 @@ function TraceJsonDetail({ row, span, parent, linked }: { row: AiActivity; span:
       finishedAt: row.createdAt,
       errorCategory: row.errorCategory,
       promptVersion: row.promptVersion ?? undefined,
+      promptPilotEventId: row.promptPilotEventId ?? undefined,
       guidance: row.guidance ?? undefined,
       chatChecks: row.chatChecks ?? undefined,
     } : {}),
@@ -128,7 +129,7 @@ function TraceJsonDetail({ row, span, parent, linked }: { row: AiActivity; span:
   </section>;
 }
 
-function TraceChecks({ row }: { row: AiActivity }) {
+function TraceChecks({ row, pilotEvidenceHref }: { row: AiActivity; pilotEvidenceHref?: string }) {
   const chatScore = row.chatChecks && chatCheckScore(row.chatChecks);
   return <section className="trace-checks" aria-labelledby="trace-checks-title">
     <div className="trace-checks-heading">
@@ -143,14 +144,16 @@ function TraceChecks({ row }: { row: AiActivity }) {
           </span></li>)}
     </ul> : row.draftCheck && <p className="trace-inspector-note">{appDraftChecks[row.draftCheck]}</p>}
     {row.promptVersion && <p className="trace-inspector-note">
-      {row.guidance ? `Feedback guidance · ${aiReviewReasons[row.guidance]}` : "Standard prompt"} · {row.promptVersion}
+      {row.promptPilotEventId ? "Prompt pilot" : row.guidance ? `Feedback guidance · ${aiReviewReasons[row.guidance]}` : "Standard prompt"} · {row.promptVersion}
     </p>}
+    {pilotEvidenceHref && <Link className="ai-inline-trace-link" href={pilotEvidenceHref}>Open prompt approval evidence</Link>}
   </section>;
 }
 
-export function TraceInspector({ row, back, backToEvaluations, initialEvaluation, evaluationCase, linkedSpanId, unavailableSpanLink }: {
+export function TraceInspector({ row, back, backToEvaluations, initialEvaluation, evaluationCase, linkedSpanId, unavailableSpanLink, pilotEvidenceHref }: {
   row: AiActivity; back: string; backToEvaluations?: boolean; initialEvaluation?: boolean;
   evaluationCase?: ChatEvaluationCaseRef; linkedSpanId: number | null; unavailableSpanLink: boolean;
+  pilotEvidenceHref?: string;
 }) {
   const [selected, setSelected] = useState(linkedSpanId ?? 0);
   const hasChecks = Boolean(row.chatChecks || row.draftCheck);
@@ -245,7 +248,7 @@ export function TraceInspector({ row, back, backToEvaluations, initialEvaluation
     </div>
     {showEvaluations && <div id="trace-review-view" className="trace-inspector-body trace-review"
       hidden={view !== "review"}>
-      {hasChecks && <TraceChecks row={row} />}
+      {(hasChecks || row.promptPilotEventId) && <TraceChecks row={row} pilotEvidenceHref={pilotEvidenceHref} />}
       {row.status === "succeeded" && <section aria-labelledby="trace-review-title">
         <h3 id="trace-review-title">Quality review</h3>
         <p className="trace-inspector-note">Review the original result against the task and the information it had available.</p>

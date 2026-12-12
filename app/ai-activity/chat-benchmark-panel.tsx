@@ -15,6 +15,7 @@ import { aiProviderAvailable } from "@/lib/ai-provider";
 import { chatJudgeAvailable, jevFailureLabels, type JevAssessment } from "@/lib/ai-chat-judge";
 import type { Actor } from "@/lib/accounts";
 import { date } from "./display";
+import { ChatPromptPilotPanel } from "./chat-prompt-pilot-panel";
 import { RegressionReviewForm } from "./regression-review-form";
 import { RegressionReviewStatus, RegressionRunHistory, regressionRunHref } from "./regression-run-history";
 
@@ -278,5 +279,6 @@ export function ChatBenchmarkPanel({ actor, suggested, suite, suiteLink, evaluat
         </details>}
       </section>}
     </>}
+    {regression && <ChatPromptPilotPanel actor={actor} run={latest ?? null} review={review} />}
   </section>;
 }

@@ -9,12 +9,14 @@ import { isChatBenchmarkSuite, type ChatBenchmarkView } from "@/lib/ai-chat-benc
 import { chatEvaluation } from "@/lib/ai-chat-evals";
 import { aiModelRoute } from "@/lib/ai-model-routing";
 import { chatEvaluationCaseForTrace } from "@/lib/ai-chat-evaluation-case";
+import { chatPromptPilotEvidence } from "@/lib/ai-chat-prompt-pilot";
 import { appDraftEvaluation } from "@/lib/ai-draft-evals";
 import type { AiLearningKind } from "@/lib/ai-feedback";
 import { requireActor } from "@/lib/web-auth";
 
 import { ChatBenchmarkPanel } from "./chat-benchmark-panel";
 import { chatCheckScore, date, duration, number, traceStatus, traceTitle } from "./display";
+import { regressionRunHref } from "./regression-run-history";
 import { TraceFilters } from "./trace-filters";
 import { TraceInspector } from "./trace-inspector";
 
@@ -248,6 +250,7 @@ export default async function AiActivityPage({ searchParams }: PageProps<"/ai-ac
     const unavailableSpanLink = params.span !== undefined && linkedSpanId === null;
     const backToEvaluations = params.view === "evaluations";
     const initialEvaluation = params.traceTab === "evaluations" && linkedSpanId === null;
+    const evidence = selected.promptPilotEventId ? chatPromptPilotEvidence(actor, selected.promptPilotEventId) : null;
     const back = backToEvaluations ? `${explorerLink(1, undefined, "evaluations")}#${selected.kind === "app_draft" ? "app-draft-evaluation" : "chat-evaluation"}`
       : `${explorerLink(filter.page ?? 1)}#trace-${selected.id}`;
     return <Shell actor={actor} section="ai-activity">
@@ -255,6 +258,7 @@ export default async function AiActivityPage({ searchParams }: PageProps<"/ai-ac
         <TraceInspector key={`${selected.id}:${linkedSpanId ?? (initialEvaluation ? "evaluation" : unavailableSpanLink ? "unavailable" : "trace")}`}
           row={selected} back={back} backToEvaluations={backToEvaluations} initialEvaluation={initialEvaluation}
           linkedSpanId={linkedSpanId} unavailableSpanLink={unavailableSpanLink}
+          pilotEvidenceHref={evidence ? regressionRunHref(evidence.runId, undefined, "chat-prompt-pilot") : undefined}
           evaluationCase={selected.kind === "chat" ? chatEvaluationCaseForTrace(actor, selected.id) : undefined} />
         <p className="ai-trace-privacy">Your traces are private. Workshape stores timing, usage, and review metadata.</p>
       </div>

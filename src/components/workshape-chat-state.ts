@@ -8,6 +8,7 @@ export type ChatMessage = {
   content: string;
   workspaceHandoff?: boolean;
   namedAppLinkCorrected?: true;
+  promptPilot?: true;
   turnId?: string;
   clarification?: ChatClarification;
   replyTraceId?: string;

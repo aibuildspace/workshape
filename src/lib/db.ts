@@ -13,6 +13,7 @@ const aiTraceColumns = {
   chat_turn_id: "TEXT",
   chat_checks: "TEXT CHECK (chat_checks IS NULL OR json_valid(chat_checks))",
   review_criteria: "TEXT CHECK (review_criteria IS NULL OR json_valid(review_criteria))",
+  prompt_pilot_event_id: "TEXT REFERENCES ai_chat_prompt_pilot_events(id)",
 } as const;
 
 const createAiActivities = `CREATE TABLE IF NOT EXISTS ai_activities (
@@ -672,6 +673,15 @@ export function db() {
     );
     CREATE INDEX IF NOT EXISTS ai_chat_regression_reviews_run
       ON ai_chat_regression_reviews(run_id, reviewer_id);
+    CREATE TABLE IF NOT EXISTS ai_chat_prompt_pilot_events (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT NOT NULL REFERENCES users(id),
+      review_id TEXT REFERENCES ai_chat_regression_reviews(id),
+      fixture_version TEXT,
+      created_at TEXT NOT NULL,
+      CHECK ((review_id IS NULL) = (fixture_version IS NULL))
+    );
+    CREATE INDEX IF NOT EXISTS ai_chat_prompt_pilot_events_actor ON ai_chat_prompt_pilot_events(actor_id);
     ${aiProviderTables.ai_provider_settings};
     ${aiProviderTables.ai_provider_events};
     CREATE TABLE IF NOT EXISTS ai_model_routing (
