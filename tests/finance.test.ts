@@ -97,3 +97,45 @@ test("Finance tools share governed objects and keep an auditable month-end path"
   assert.throws(() => addVariance(member, domain.id, { period: "2026-11", account: "Travel", costCenter: "OPS",
     note: "Late note" }), /signed off/);
 });
+
+test("Finance work follows the reporting period and a signed month keeps its recorded plans", () => {
+  const owner = account("finance-period-owner", "function_owner");
+  const outsider = account("finance-period-outsider");
+  const domain = createDomain(owner, "Financial reporting");
+  installFinance(owner, domain.id);
+  importLedger(owner, domain.id, "periods.csv", [
+    "journal,period,account,cost_center,description,debit,credit",
+    "A1,2026-10,Travel,OPS,Trip,100,0",
+    "A1,2026-10,Cash,OPS,Payment,0,100",
+    "B1,2026-11,Travel,OPS,Trip,80,0",
+    "B1,2026-11,Cash,OPS,Payment,0,80",
+  ].join("\n"));
+  const budget = createFinanceVersion(owner, domain.id, "budget", "Recorded plan",
+    "period,account,cost_center,amount\n2026-10,Travel,OPS,90");
+  submitFinanceVersion(owner, domain.id, budget.id);
+  approveFinanceVersion(owner, domain.id, budget.id);
+  signClose(owner, domain.id, "2026-10", "October reviewed");
+
+  const forecast = createFinanceVersion(owner, domain.id, "forecast", "Later forecast",
+    "period,account,cost_center,amount\n2026-10,Travel,OPS,95\n2026-11,Travel,OPS,88");
+  submitFinanceVersion(owner, domain.id, forecast.id);
+  approveFinanceVersion(owner, domain.id, forecast.id);
+  const dimension = { period: "2026-11", account: "Travel", costCenter: "OPS" };
+  const request = requestSpend(owner, domain.id, { ...dimension, title: "November travel", amount: "20", reason: "Upcoming visit" });
+  const variance = addVariance(owner, domain.id, { ...dimension, note: "Fewer trips this month" });
+
+  const signed = financeDetail(owner, domain.id, "2026-10", forecast.id);
+  assert.equal(signed.budgetId, budget.id);
+  assert.equal(signed.forecastId, undefined);
+  assert.equal(signed.hasForecastLines, false);
+  assert.equal(signed.hasSelectedLines, true);
+  assert.deepEqual(signed.spends, []);
+  assert.deepEqual(signed.variances, []);
+
+  const active = financeDetail(owner, domain.id, "2026-11");
+  assert.equal(active.hasForecastLines, true);
+  assert.equal(active.hasBudgetLines, false);
+  assert.deepEqual(active.spends.map(({ id }) => id), [request]);
+  assert.deepEqual(active.variances.map(({ id }) => id), [variance]);
+  assert.throws(() => financeDetail(outsider, domain.id, "2026-11"), /unavailable/);
+});

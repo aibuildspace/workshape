@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Actor } from "./accounts";
 import { db, transaction } from "./db";
 import { workspaceTemplate } from "./workspace-templates";
-import { canManageDomain, listDomains, listEditableProcesses, listPublishedProcesses, processDomainAssignments, WorkflowError } from "./workflow";
+import { canManageDomain, canReadDomain, listDomains, listEditableProcesses, listPublishedProcesses, processDomainAssignments, WorkflowError } from "./workflow";
 
 type Proposal = { id: string; actor_id: string; template_id: string; created_at: string; approved_at: string | null };
 
@@ -39,16 +39,15 @@ export function moduleDetail(actor: Actor, id: string) {
   const apps = [
     ...published.map((item) => ({ id: item.id, name: item.definition.name, purpose: item.definition.purpose, version: item.version,
       canEdit: editable.has(item.id), dirty: editable.get(item.id)?.dirty ?? false })),
-    ...drafts.map(({ id, name, version, dirty }) => ({ id, name, purpose: "", version, dirty, canEdit: true })),
+    ...drafts.map(({ id, name, purpose, version, dirty }) => ({ id, name, purpose, version, dirty, canEdit: true })),
   ].filter((item) => assignments.get(item.id) === id);
   const agents = db().prepare("SELECT id, name, status FROM agent_definitions WHERE domain_id = ? ORDER BY name")
     .all(id) as { id: string; name: string; status: string }[];
-  const isMember = actor.role === "function_owner" || Boolean(db().prepare(
-    "SELECT 1 FROM domain_memberships WHERE domain_id = ? AND user_id = ?").get(id, actor.id));
+  const isMember = canReadDomain(actor, id);
   const templateDrafts = isMember ? (db().prepare(`SELECT id, draft FROM processes WHERE domain_id = ? AND template_id IS NOT NULL
     AND published_version IS NULL AND uninstalled_at IS NULL ORDER BY updated_at DESC`)
     .all(id) as { id: string; draft: string }[]).filter((item) => !editable.has(item.id)) : [];
-  return { ...module, canManage: canManageDomain(actor, id),
+  return { ...module, canManage: canManageDomain(actor, id), canReadMap: isMember,
     tools: tools.filter((item) => isMember || !(item.id.startsWith("finance-") ||
       item.id === "action-tracker" || item.id === "document-review" || item.id === "document-registry")).map((item) => ({ ...item })),
     objects: objects.filter((item) => isMember || !(item.id.startsWith("finance-") ||

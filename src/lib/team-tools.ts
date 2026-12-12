@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Actor } from "./accounts";
 import { db, transaction } from "./db";
-import { canManageDomain, WorkflowError } from "./workflow";
+import { filterDocumentList, type DocumentList } from "./team-views";
+import { canManageDomain, canReadDomain, domainGrant, WorkflowError } from "./workflow";
 
 type ToolId = "action-tracker" | "document-review" | "document-registry";
 const unavailable = () => new WorkflowError("This tool or record is unavailable or you do not have access.", 404);
@@ -12,10 +13,9 @@ function scope(actor: Actor, domainId: string, toolId: ToolId, manage = false) {
     .get(domainId) as { id: string; name: string } | undefined;
   if (!domain || !db().prepare("SELECT 1 FROM module_tools WHERE domain_id = ? AND tool_id = ?")
     .get(domainId, toolId)) throw unavailable();
-  const member = actor.role === "function_owner" || Boolean(db().prepare(
-    "SELECT 1 FROM domain_memberships WHERE domain_id = ? AND user_id = ?").get(domainId, actor.id));
-  if (!member || (manage && !canManageDomain(actor, domainId))) throw unavailable();
-  return { ...domain, canManage: canManageDomain(actor, domainId) };
+  const grant = domainGrant(actor, domainId);
+  if (!grant || (manage && grant.role !== "admin")) throw unavailable();
+  return { ...domain, canManage: grant.role === "admin" };
 }
 
 function documentScope(actor: Actor, domainId: string, manage = false) {
@@ -26,9 +26,9 @@ function documentScope(actor: Actor, domainId: string, manage = false) {
   return scope(actor, domainId, installed.tool_id, manage);
 }
 
-function localToday() {
+export function workDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Australia/Sydney", year: "numeric",
-    month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+    month: "2-digit", day: "2-digit" }).formatToParts(date);
   const value = (type: string) => parts.find((part) => part.type === type)!.value;
   return `${value("year")}-${value("month")}-${value("day")}`;
 }
@@ -46,26 +46,25 @@ export function teamToolCatalog(actor: Actor) {
     JOIN objects o ON o.id = link.object_id WHERE t.id IN ('action-tracker', 'document-review', 'document-registry')
     ORDER BY d.name, t.name`).all() as { domainId: string; domainName: string; id: ToolId;
       name: string; description: string; objectId: string; objectName: string }[];
-  return rows.filter((row) => actor.role === "function_owner" || db().prepare(
-    "SELECT 1 FROM domain_memberships WHERE domain_id = ? AND user_id = ?").get(row.domainId, actor.id));
+  return rows.filter((row) => canReadDomain(actor, row.domainId));
 }
 
 export function listTeamWork(actor: Actor) {
   const actions = db().prepare(`SELECT a.id, a.domain_id AS domainId, d.name AS domainName,
-    a.title, a.due_date AS dueDate FROM team_actions a JOIN domains d ON d.id = a.domain_id
+    a.title, a.due_date AS dueDate, a.updated_at AS updatedAt FROM team_actions a JOIN domains d ON d.id = a.domain_id
     JOIN module_tools mt ON mt.domain_id = a.domain_id AND mt.tool_id = 'action-tracker'
     WHERE a.assignee_id = ? AND a.status = 'open' ORDER BY a.due_date IS NULL, a.due_date, a.updated_at`)
-    .all(actor.id) as { id: string; domainId: string; domainName: string; title: string; dueDate: string | null }[];
+    .all(actor.id) as { id: string; domainId: string; domainName: string; title: string; dueDate: string | null; updatedAt: string }[];
   const documents = db().prepare(`SELECT d.id, d.domain_id AS domainId, dept.name AS domainName,
-    d.title, CASE WHEN EXISTS (SELECT 1 FROM module_tools reg WHERE reg.domain_id = d.domain_id
+    d.title, d.updated_at AS updatedAt, CASE WHEN EXISTS (SELECT 1 FROM module_tools reg WHERE reg.domain_id = d.domain_id
       AND reg.tool_id = 'document-registry') THEN 'registry' ELSE 'documents' END AS view
     FROM review_documents d JOIN domains dept ON dept.id = d.domain_id
     JOIN review_document_versions v ON v.document_id = d.id AND v.version = d.current_version
     WHERE v.status = 'pending' AND d.archived_at IS NULL AND EXISTS (SELECT 1 FROM module_tools mt
       WHERE mt.domain_id = d.domain_id AND mt.tool_id IN ('document-review', 'document-registry'))
     ORDER BY d.updated_at`).all() as { id: string; domainId: string;
-      domainName: string; title: string; view: "registry" | "documents" }[];
-  const today = localToday();
+      domainName: string; title: string; view: "registry" | "documents"; updatedAt: string }[];
+  const today = workDate();
   const dueDocuments = db().prepare(`SELECT d.id, d.domain_id AS domainId, dept.name AS domainName,
     d.title, d.review_due_date AS reviewDueDate, v.status FROM review_documents d
     JOIN domains dept ON dept.id = d.domain_id
@@ -76,12 +75,10 @@ export function listTeamWork(actor: Actor) {
     ORDER BY d.review_due_date, d.title`).all(actor.id, reviewWindowEnd(today)) as {
       id: string; domainId: string; domainName: string; title: string;
       reviewDueDate: string; status: "approved" | "returned" }[];
-  return { actions: actions.filter((item) => actor.role === "function_owner" || Boolean(db().prepare(
-    "SELECT 1 FROM domain_memberships WHERE domain_id = ? AND user_id = ?").get(item.domainId, actor.id)))
+  return { actions: actions.filter((item) => canReadDomain(actor, item.domainId))
     .map((item) => ({ ...item })),
   documents: documents.filter((item) => canManageDomain(actor, item.domainId)).map((item) => ({ ...item })),
-  dueDocuments: dueDocuments.filter((item) => actor.role === "function_owner" || Boolean(db().prepare(
-    "SELECT 1 FROM domain_memberships WHERE domain_id = ? AND user_id = ?").get(item.domainId, actor.id)))
+  dueDocuments: dueDocuments.filter((item) => canReadDomain(actor, item.domainId))
     .map((item) => ({ ...item, overdue: item.reviewDueDate < today })) };
 }
 
@@ -110,7 +107,8 @@ export function actionWorkspace(actor: Actor, domainId: string) {
     LEFT JOIN users assignee ON assignee.id = e.assignee_id WHERE a.domain_id = ? ORDER BY e.id`)
     .all(domainId) as { actionId: string; kind: string; note: string; createdAt: string;
       actorName: string; assigneeName: string | null }[];
-  return { domain, people, actions: rows.map((row) => ({ ...row, canComplete: domain.canManage || row.assigneeId === actor.id,
+  return { domain, people, today: workDate(), actions: rows.map((row) => ({
+    ...row, isMine: row.assigneeId === actor.id, canComplete: domain.canManage || row.assigneeId === actor.id,
     events: events.filter((event) => event.actionId === row.id) })) };
 }
 
@@ -167,11 +165,8 @@ export function changeTeamAction(actor: Actor, domainId: string, raw: unknown) {
   });
 }
 
-export function documentWorkspace(actor: Actor, domainId: string, selectedId?: string) {
-  const domain = documentScope(actor, domainId);
-  const today = localToday();
-  const dueSoonThrough = reviewWindowEnd(today);
-  const documents = db().prepare(`SELECT d.id, d.title, d.current_version AS currentVersion,
+function documentSummaries(domainId: string) {
+  return db().prepare(`SELECT d.id, d.title, d.current_version AS currentVersion,
     d.reference_code AS referenceCode, d.category, d.owner_id AS ownerId, owner.name AS ownerName,
     d.review_due_date AS reviewDueDate, d.description, d.metadata_revision AS metadataRevision,
     d.archived_at AS archivedAt, v.status, v.filename, d.updated_at AS updatedAt FROM review_documents d
@@ -181,12 +176,23 @@ export function documentWorkspace(actor: Actor, domainId: string, selectedId?: s
       currentVersion: number; status: "pending" | "approved" | "returned"; filename: string; updatedAt: string;
       referenceCode: string; category: string; ownerId: string | null; ownerName: string | null;
       reviewDueDate: string | null; description: string; metadataRevision: number; archivedAt: string | null }[];
+}
+
+export function documentWorkspace(actor: Actor, domainId: string, selectedId?: string, list?: DocumentList) {
+  const domain = documentScope(actor, domainId);
+  const today = workDate();
+  const dueSoonThrough = reviewWindowEnd(today);
+  const documents = documentSummaries(domainId);
   const owners = db().prepare(`SELECT u.id, u.name FROM users u WHERE u.role = 'function_owner' OR
     EXISTS (SELECT 1 FROM domain_memberships m WHERE m.domain_id = ? AND m.user_id = u.id)
     ORDER BY u.name`).all(domainId) as { id: string; name: string }[];
-  const chosen = selectedId ? documents.find((item) => item.id === selectedId) : documents[0];
-  if (selectedId && !chosen) throw unavailable();
-  if (!chosen) return { domain, documents, owners, today, dueSoonThrough, selected: null };
+  const explicit = selectedId ? documents.find((item) => item.id === selectedId) : undefined;
+  if (selectedId && !explicit) throw unavailable();
+  const listOptions = list && { ...list, filter: list.filter ?? (explicit?.archivedAt ? "archived" as const : "active" as const) };
+  const visible = listOptions ? filterDocumentList(documents, listOptions, today, dueSoonThrough) : documents;
+  const chosen = explicit ?? (listOptions ? undefined : visible[0]);
+  const workspace = { domain, documents: visible, documentCount: documents.length, owners, today, dueSoonThrough, listOptions };
+  if (!chosen) return { ...workspace, selected: null };
   const record = db().prepare("SELECT created_by FROM review_documents WHERE id = ? AND domain_id = ?")
     .get(chosen.id, domainId) as { created_by: string };
   const versions = db().prepare(`SELECT v.version, v.filename,
@@ -209,7 +215,7 @@ export function documentWorkspace(actor: Actor, domainId: string, selectedId?: s
     u.name AS actorName FROM review_document_checks c JOIN users u ON u.id = c.actor_id
     WHERE c.document_id = ? ORDER BY c.id DESC`).all(chosen.id) as { createdAt: string; note: string;
       version: number; previousReviewDueDate: string; nextReviewDueDate: string; actorName: string }[];
-  return { domain, documents, owners, today, dueSoonThrough, selected: { ...chosen,
+  return { ...workspace, selected: { ...chosen,
     canUploadVersion: domain.canManage || record.created_by === actor.id || chosen.ownerId === actor.id,
     canEditMetadata: domain.canManage || record.created_by === actor.id,
     canConfirmCurrent: (domain.canManage || chosen.ownerId === actor.id) && chosen.status === "approved" &&
@@ -354,18 +360,14 @@ export function setDocumentArchived(actor: Actor, domainId: string, raw: unknown
   });
 }
 
-export function documentRegistryRows(actor: Actor, domainId: string) {
+export function documentRegistryRows(actor: Actor, domainId: string, list?: DocumentList) {
   scope(actor, domainId, "document-registry");
-  const rows = db().prepare(`SELECT d.id, d.reference_code AS referenceCode, d.title, d.category,
-    owner.name AS ownerName, d.review_due_date AS reviewDueDate, d.archived_at AS archivedAt,
-    d.current_version AS currentVersion, v.status, d.updated_at AS updatedAt
-    FROM review_documents d JOIN review_document_versions v ON v.document_id = d.id
-      AND v.version = d.current_version LEFT JOIN users owner ON owner.id = d.owner_id
-    WHERE d.domain_id = ? ORDER BY d.archived_at IS NOT NULL, d.updated_at DESC`).all(domainId) as
-    { id: string; referenceCode: string; title: string; category: string; ownerName: string | null;
-      reviewDueDate: string | null; archivedAt: string | null; currentVersion: number; status: string;
-      updatedAt: string }[];
-  return rows.map((item) => ({ ...item }));
+  const rows = documentSummaries(domainId);
+  const today = workDate();
+  const filtered = list ? filterDocumentList(rows, list, today, reviewWindowEnd(today)) : rows;
+  return filtered.map(({ id, referenceCode, title, category, ownerName, reviewDueDate, archivedAt, currentVersion, status, updatedAt }) => ({
+    id, referenceCode, title, category, ownerName, reviewDueDate, archivedAt, currentVersion, status, updatedAt,
+  }));
 }
 
 export function canSuggestRegistryDetails(actor: Actor, domainId: string) {
@@ -379,7 +381,7 @@ export function confirmDocumentCurrent(actor: Actor, domainId: string, raw: unkn
     note: z.string().trim().min(5).max(1000) }).safeParse(raw);
   if (!parsed.success) throw new WorkflowError("Explain the review and choose a valid next review date.");
   const input = parsed.data;
-  if (input.nextReviewDueDate <= localToday())
+  if (input.nextReviewDueDate <= workDate())
     throw new WorkflowError("Choose a next review date after today.");
   return transaction(() => {
     const current = db().prepare(`SELECT d.owner_id, d.review_due_date, d.metadata_revision,

@@ -7,6 +7,7 @@ import { actionWorkspace, addDocumentComment, addDocumentVersion, canSuggestRegi
   documentFile, documentRegistryRows, documentWorkspace, listTeamWork, reviewDocumentVersion,
   setDocumentArchived, teamToolCatalog, updateDocumentMetadata } from "../src/lib/team-tools";
 import { createDomain, setDomainMember } from "../src/lib/workflow";
+import { readDocumentList } from "../src/lib/team-views";
 
 process.env.WORKSHAPE_DB = ":memory:";
 
@@ -58,11 +59,18 @@ test("action and document templates install as scoped tools with reviewed state 
   changeTeamAction(admin, domain.id, { id: action.id, expectedRevision: 3,
     operation: "assign", note: "Member will correct it", assigneeId: member.id });
   assert.equal(actionWorkspace(member, domain.id).actions[0].assigneeId, member.id);
+  assert.equal(actionWorkspace(member, domain.id).actions[0].isMine, true);
+  assert.equal(actionWorkspace(admin, domain.id).actions[0].isMine, false);
 
   const first = addDocumentVersion(member, domain.id, { documentId: null, expectedVersion: null,
     title: "Project plan", filename: "plan-v1.txt", mediaType: "text/plain",
     text: "First plan", bytes: Buffer.from("First plan") });
   assert.deepEqual(listTeamWork(admin).documents.map((item) => item.id), [first.id]);
+  const pending = readDocumentList("project v1", "pending", false);
+  const matching = documentWorkspace(admin, domain.id, undefined, pending);
+  assert.deepEqual(matching.documents.map(({ id }) => id), [first.id]);
+  assert.equal(matching.selected, null);
+  assert.throws(() => documentWorkspace(outsider, domain.id, undefined, pending), /unavailable/);
   assert.equal(listTeamWork(member).documents.length, 0);
   assert.throws(() => documentWorkspace(outsider, domain.id, first.id), /unavailable/);
   assert.throws(() => documentFile(outsider, domain.id, first.id, 1), /unavailable/);
@@ -93,6 +101,9 @@ test("action and document templates install as scoped tools with reviewed state 
     decision: "approved", note: "Ready to use." });
   assert.equal(listTeamWork(admin).documents.length, 0);
   assert.equal(documentWorkspace(member, domain.id, first.id).selected?.status, "approved");
+  const afterReview = documentWorkspace(admin, domain.id, first.id, readDocumentList("project", "pending", false));
+  assert.equal(afterReview.documents.length, 0);
+  assert.equal(afterReview.selected?.status, "approved");
   assert.throws(() => documentWorkspace(member, domain.id, "00000000-0000-0000-0000-000000000000"), /unavailable/);
 });
 
@@ -168,7 +179,16 @@ test("document registry works as a standalone department tool with controlled me
   assert.equal(setDocumentArchived(admin, domain.id, { documentId: saved.id,
     expectedRevision: 3, archive: true }).revision, 4);
   assert.equal(documentWorkspace(member, domain.id, saved.id).selected?.events.length, 2);
+  const archived = documentWorkspace(member, domain.id, saved.id, readDocumentList("policy", undefined, true));
+  assert.equal(archived.listOptions?.filter, "archived");
+  assert.deepEqual(archived.documents.map(({ id }) => id), [saved.id]);
+  assert.deepEqual(documentWorkspace(member, domain.id, undefined, readDocumentList("", "approved", true)).documents, []);
   assert.equal(documentRegistryRows(member, domain.id)[0].archivedAt !== null, true);
+  const archivedFilter = readDocumentList("policy-v2.txt annual", "archived", true);
+  assert.deepEqual(documentRegistryRows(member, domain.id, archivedFilter).map(({ id }) => id), [saved.id]);
+  assert.deepEqual(documentRegistryRows(member, domain.id, readDocumentList("annual", "active", true)), []);
+  assert.deepEqual(documentRegistryRows(member, domain.id, readDocumentList("different reference", "archived", true)), []);
+  assert.throws(() => documentRegistryRows(outsider, domain.id, archivedFilter), /unavailable/);
   assert.equal(documentFile(member, domain.id, saved.id, 1).bytes.toString(), "Synthetic policy");
   assert.throws(() => addDocumentComment(member, domain.id, { documentId: saved.id,
     version: 1, text: "Change" }), /unavailable/);

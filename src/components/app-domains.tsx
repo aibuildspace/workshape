@@ -21,8 +21,8 @@ export function AppDragHandle({ processId, name }: { processId: string; name: st
   </button>;
 }
 
-export function DomainGroup({ id, name, count, canManage, children }: {
-  id: string; name: string; count: number; canManage?: boolean; children: ReactNode;
+export function DomainGroup({ id, name, count, canManage, revealMatches = false, children }: {
+  id: string; name: string; count: number; canManage?: boolean; revealMatches?: boolean; children: ReactNode;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(true);
@@ -33,13 +33,14 @@ export function DomainGroup({ id, name, count, canManage, children }: {
   const contentId = `domain-content-${id || "unassigned"}`;
 
   useEffect(() => {
+    if (revealMatches) return;
     try { setOpen(localStorage.getItem(storageKey) !== "closed"); }
     catch { /* Keep the group open when storage is unavailable. */ }
-  }, [storageKey]);
+  }, [storageKey, revealMatches]);
 
   function toggle() {
     setOpen((current) => {
-      try { localStorage.setItem(storageKey, current ? "closed" : "open"); }
+      try { if (!revealMatches) localStorage.setItem(storageKey, current ? "closed" : "open"); }
       catch { /* The control still works for this visit. */ }
       return !current;
     });
@@ -59,7 +60,7 @@ export function DomainGroup({ id, name, count, canManage, children }: {
     setOver(false);
     setOpen(true);
     setError("");
-    try { localStorage.setItem(storageKey, "open"); } catch { /* Keep this visit's state. */ }
+    try { if (!revealMatches) localStorage.setItem(storageKey, "open"); } catch { /* Keep this visit's state. */ }
     startTransition(async () => {
       const result = await setAppDomain(processId, id || null);
       if (result.error) { setError(result.error); return; }
@@ -78,7 +79,7 @@ export function DomainGroup({ id, name, count, canManage, children }: {
       <span className="app-domain-count">{count} {count === 1 ? "app" : "apps"}</span>
       <span className="app-domain-drop-hint">Drop app here</span>
     </button>
-    {id && <Link className="app-domain-settings-link" href={`/modules/${id}`} aria-label={`Open ${name} department`}>Open department</Link>}
+    {id && <Link className="app-domain-settings-link" href={`/modules/${id}`} aria-label={`Open department: ${name}`}>Open department</Link>}
     {id && canManage && <Link className="app-domain-settings-link" href={`/modules/${id}?settings=general`}
       aria-label={`Settings for ${name}`}>Settings</Link>}
     {error && <p className="form-error app-domain-drop-error" role="alert">{error}</p>}

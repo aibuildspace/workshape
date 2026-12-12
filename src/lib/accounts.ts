@@ -19,9 +19,7 @@ const accountSchema = z.object({
   oauthSubject: z.string().trim().min(1).max(250).optional(),
 });
 
-export const roleLabel: Record<Role, string> = {
-  employee: "Employee", manager: "Manager", hr: "HR reviewer", function_owner: "HR function owner",
-};
+export { roleLabel } from "./account-display";
 
 function digest(value: string) {
   return createHash("sha256").update(value).digest("hex");

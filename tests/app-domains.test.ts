@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { accountByEmail, createAccount } from "../src/lib/accounts";
 import { db } from "../src/lib/db";
 import { moduleDetail } from "../src/lib/module-setup";
-import { assignProcessDomain, createDomain, domainSettings, listDomains, processDomainAssignments, saveDefinition, searchDomainMemberCandidates, setDomainMember, updateDomainSettings } from "../src/lib/workflow";
+import { assignProcessDomain, createDomain, DepartmentSettingsConflictError, domainSettings, listDomains, processDomainAssignments, saveDefinition, searchDomainMemberCandidates, setDomainMember, updateDomainSettings } from "../src/lib/workflow";
 
 process.env.WORKSHAPE_DB = ":memory:";
 
@@ -63,7 +63,11 @@ test("departments persist and only authorized users manage groupings", () => {
   assert.throws(() => updateDomainSettings(employee, { ...details, name: "finance" }), /already in use/);
   assert.throws(() => updateDomainSettings(employee, { ...details, name: " " }), /department name/);
   assert.deepEqual(updateDomainSettings(employee, details), { name: "People Operations", description: "Hiring and onboarding", revision: 2 });
-  assert.throws(() => updateDomainSettings(admin, details), /Someone updated/);
+  assert.throws(() => updateDomainSettings(admin, details), (error) => {
+    assert.ok(error instanceof DepartmentSettingsConflictError);
+    assert.deepEqual(error.latest, { name: "People Operations", description: "Hiring and onboarding", revision: 2 });
+    return true;
+  });
   assert.equal(moduleDetail(owner, domain.id).description, "Hiring and onboarding");
   assert.equal(processDomainAssignments([draft.id]).get(draft.id), domain.id);
   assert.equal(domainSettings(owner, domain.id).name, "People Operations");

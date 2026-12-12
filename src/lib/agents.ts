@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Actor } from "./accounts";
 import { db, transaction } from "./db";
-import { canManageDomain, WorkflowError } from "./workflow";
+import { canManageDomain, canReadDomain, WorkflowError } from "./workflow";
 import { agentSkill } from "./agent-skills";
 import { sourceStructureSchema, type SourceStructure } from "./document-tools";
 import { agentTemplate } from "./agent-templates";
@@ -55,16 +55,12 @@ function ownerChecks(actor: Actor, agentId: string, domainId: string,
 }
 
 function missing() { return new WorkflowError("This agent is unavailable or you do not have access.", 404); }
-function member(actor: Actor, domainId: string) {
-  return actor.role === "function_owner" || Boolean(db().prepare(
-    "SELECT 1 FROM domain_memberships WHERE domain_id = ? AND user_id = ?").get(domainId, actor.id));
-}
 function row(id: string) {
   return db().prepare("SELECT * FROM agent_definitions WHERE id = ?").get(id) as AgentRow | undefined;
 }
 function allowed(actor: Actor, id: string, manage = false) {
   const agent = row(id);
-  if (!agent || !(manage ? canManageDomain(actor, agent.domain_id) : member(actor, agent.domain_id))) throw missing();
+  if (!agent || !(manage ? canManageDomain(actor, agent.domain_id) : canReadDomain(actor, agent.domain_id))) throw missing();
   return agent;
 }
 
@@ -78,7 +74,7 @@ export function listAgents(actor: Actor) {
     FROM agent_definitions a JOIN domains d ON d.id = a.domain_id ORDER BY a.updated_at DESC`)
     .all(actor.id) as { id: string; name: string; status: string; templateId: string; domainId: string; moduleName: string;
       pendingCount: number; returnedCount: number }[];
-  return rows.filter((item) => member(actor, item.domainId));
+  return rows.filter((item) => canReadDomain(actor, item.domainId));
 }
 
 export function listPendingAgentReviews(actor: Actor) {
@@ -240,19 +236,45 @@ export function saveProposal(actor: Actor, agentId: string, sourceId: string,
   const parsed = obligationListSchema.safeParse(raw);
   if (!parsed.success) throw new WorkflowError("Add 1 to 25 obligations with a title, details, and source quote.");
   return transaction(() => {
-    const id = randomUUID();
     const at = new Date().toISOString();
-    db().prepare(`INSERT INTO agent_runs
-      (id, agent_id, source_id, proposal, origin, skill_id, skill_version, status, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?)`)
-      .run(id, agentId, sourceId, JSON.stringify(parsed.data), origin, skill?.id ?? null, skill?.version ?? null, actor.id, at);
-    const checks = ownerChecks(actor, agentId, source.domain_id, parsed.data);
-    if (checks) db().prepare(`INSERT INTO agent_tool_runs
-      (run_id, tool_id, result_json, executed_by, executed_at) VALUES (?, 'organisation-chart', ?, ?, ?)`)
-      .run(id, JSON.stringify(checks), actor.id, at);
+    const id = insertProposal(actor, source, parsed.data, origin, at, skill);
     db().prepare(`UPDATE agent_run_reviews SET addressed_at = ? WHERE outcome = 'returned' AND addressed_at IS NULL
       AND run_id IN (SELECT id FROM agent_runs WHERE agent_id = ? AND source_id = ? AND created_by = ? AND id <> ?)`)
       .run(at, agentId, sourceId, actor.id, id);
+    return { id };
+  });
+}
+
+function insertProposal(actor: Actor, source: SourceRow, items: z.infer<typeof obligationListSchema>,
+  origin: "ai" | "manual", at: string, skill?: { id: string; version: number }) {
+  const id = randomUUID();
+  db().prepare(`INSERT INTO agent_runs
+    (id, agent_id, source_id, proposal, origin, skill_id, skill_version, status, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?)`)
+    .run(id, source.agent_id, source.id, JSON.stringify(items), origin, skill?.id ?? null, skill?.version ?? null, actor.id, at);
+  const checks = ownerChecks(actor, source.agent_id, source.domain_id, items);
+  if (checks) db().prepare(`INSERT INTO agent_tool_runs
+    (run_id, tool_id, result_json, executed_by, executed_at) VALUES (?, 'organisation-chart', ?, ?, ?)`)
+    .run(id, JSON.stringify(checks), actor.id, at);
+  return id;
+}
+
+export function reviseReturnedProposal(actor: Actor, agentId: string, runId: string, raw: unknown) {
+  requireActiveAgent(actor, agentId);
+  const parsed = obligationListSchema.safeParse(raw);
+  if (!parsed.success) throw new WorkflowError("Add 1 to 25 obligations with a title, details, and source quote.");
+  return transaction(() => {
+    const run = db().prepare(`SELECT r.source_id AS sourceId, review.outcome, review.addressed_at AS addressedAt
+      FROM agent_runs r JOIN agent_run_reviews review ON review.run_id = r.id
+      WHERE r.id = ? AND r.agent_id = ? AND r.created_by = ?`).get(runId, agentId, actor.id) as
+      { sourceId: string; outcome: string; addressedAt: string | null } | undefined;
+    if (!run) throw missing();
+    if (run.outcome !== "returned" || run.addressedAt) throw new WorkflowError("This proposal is no longer awaiting revision.", 409);
+
+    const source = sourceForAgent(actor, agentId, run.sourceId);
+    const at = new Date().toISOString();
+    const id = insertProposal(actor, source, parsed.data, "manual", at);
+    db().prepare("UPDATE agent_run_reviews SET addressed_at = ? WHERE run_id = ?").run(at, runId);
     return { id };
   });
 }

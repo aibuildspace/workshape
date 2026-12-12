@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Actor } from "./accounts";
 import { db, transaction } from "./db";
-import { canManageDomain, WorkflowError } from "./workflow";
+import { canManageDomain, canReadDomain, WorkflowError } from "./workflow";
 
 const financeTools = ["finance-actuals", "finance-planner", "finance-forecast", "finance-spend-tool", "finance-close"] as const;
 const financeObjects = ["finance-ledger", "finance-budgets", "finance-spend", "finance-reviews"] as const;
@@ -16,13 +16,9 @@ function row(domainId: string) {
   return db().prepare(`SELECT d.id, d.name FROM domains d JOIN module_tools mt ON mt.domain_id = d.id
     AND mt.tool_id = 'finance-actuals' WHERE d.id = ?`).get(domainId) as { id: string; name: string } | undefined;
 }
-function member(actor: Actor, domainId: string) {
-  return actor.role === "function_owner" || Boolean(db().prepare(
-    "SELECT 1 FROM domain_memberships WHERE domain_id = ? AND user_id = ?").get(domainId, actor.id));
-}
 function scope(actor: Actor, domainId: string, manage = false) {
   const domain = row(domainId);
-  if (!domain || !(manage ? canManageDomain(actor, domainId) : member(actor, domainId))) throw unavailable();
+  if (!domain || !(manage ? canManageDomain(actor, domainId) : canReadDomain(actor, domainId))) throw unavailable();
   return domain;
 }
 function money(value: string) {
@@ -75,7 +71,7 @@ function event(domainId: string, kind: string, id: string, action: string, actor
 export function financeDepartments(actor: Actor) {
   return (db().prepare(`SELECT d.id, d.name FROM domains d JOIN module_tools mt ON mt.domain_id = d.id
     AND mt.tool_id = 'finance-actuals' ORDER BY d.name`).all() as { id: string; name: string }[])
-    .filter((domain) => member(actor, domain.id));
+    .filter((domain) => canReadDomain(actor, domain.id));
 }
 export function financeToolCatalog(actor: Actor) {
   return financeDepartments(actor).flatMap((domain) => [
@@ -365,13 +361,16 @@ export function financeDetail(actor: Actor, domainId: string, selectedPeriod?: s
   const latest = db().prepare("SELECT MAX(period) AS period FROM finance_ledger_entries WHERE domain_id = ?")
     .get(domainId) as { period: string | null };
   const chosenPeriod = selectedPeriod && periodSchema.safeParse(selectedPeriod).success ? selectedPeriod : latest.period || new Date().toISOString().slice(0, 7);
-  const closeForPeriod = db().prepare(`SELECT budget_version_id AS budgetId, forecast_version_id AS forecastId
-    FROM finance_closes WHERE domain_id = ? AND period = ?`).get(domainId, chosenPeriod) as
-    { budgetId: string | null; forecastId: string | null } | undefined;
+  const closes = db().prepare(`SELECT c.id, c.period, c.note, c.signed_at AS signedAt, u.name AS signedBy,
+    c.budget_version_id AS budgetVersionId, c.forecast_version_id AS forecastVersionId
+    FROM finance_closes c JOIN users u ON u.id = c.signed_by WHERE c.domain_id = ? ORDER BY c.period DESC`)
+    .all(domainId) as { id: string; period: string; note: string; signedAt: string; signedBy: string;
+      budgetVersionId: string | null; forecastVersionId: string | null }[];
+  const closeForPeriod = closes.find((item) => item.period === chosenPeriod);
   const approved = (kind: "budget" | "forecast") => versions.filter((item) => item.kind === kind && item.status === "approved")
     .sort((a, b) => (b.approvedAt || "").localeCompare(a.approvedAt || ""))[0]?.id;
-  const budgetId = closeForPeriod?.budgetId || approved("budget");
-  const forecastId = closeForPeriod?.forecastId || approved("forecast");
+  const budgetId = closeForPeriod ? closeForPeriod.budgetVersionId ?? undefined : approved("budget");
+  const forecastId = closeForPeriod ? closeForPeriod.forecastVersionId ?? undefined : approved("forecast");
   const actuals = db().prepare(`SELECT account, cost_center AS costCenter,
     SUM(debit_cents - credit_cents) AS actual FROM finance_ledger_entries
     WHERE domain_id = ? AND period = ? GROUP BY account, cost_center`).all(domainId, chosenPeriod) as
@@ -402,8 +401,8 @@ export function financeDetail(actor: Actor, domainId: string, selectedPeriod?: s
     v.assignee_id AS assigneeId, a.name AS assigneeName, v.resolution_note AS resolutionNote,
     v.created_at AS createdAt, u.name AS createdBy FROM finance_variances v
     JOIN users u ON u.id = v.created_by LEFT JOIN users a ON a.id = v.assignee_id
-    WHERE v.domain_id = ? ORDER BY v.created_at DESC LIMIT 100`)
-    .all(domainId) as { id: string; period: string; account: string; costCenter: string; note: string; status: string;
+    WHERE v.domain_id = ? AND v.period = ? ORDER BY v.created_at DESC LIMIT 100`)
+    .all(domainId, chosenPeriod) as { id: string; period: string; account: string; costCenter: string; note: string; status: string;
       assigneeId: string | null; assigneeName: string | null; resolutionNote: string | null; createdAt: string; createdBy: string }[];
   const members = canManage ? db().prepare(`SELECT m.user_id AS id, u.name FROM domain_memberships m
     JOIN users u ON u.id = m.user_id WHERE m.domain_id = ? ORDER BY u.name`).all(domainId) as
@@ -411,21 +410,18 @@ export function financeDetail(actor: Actor, domainId: string, selectedPeriod?: s
   const spends = db().prepare(`SELECT s.id, s.title, s.period, s.account, s.cost_center AS costCenter, s.amount_cents AS amount,
     s.reason, s.status, s.decision_note AS decisionNote, s.posted_journal AS postedJournal,
     s.requested_at AS requestedAt, u.name AS requestedBy
-    FROM finance_spend s JOIN users u ON u.id = s.requested_by WHERE s.domain_id = ? ORDER BY s.requested_at DESC LIMIT 100`)
-    .all(domainId) as { id: string; title: string; period: string; account: string; costCenter: string; amount: number;
+    FROM finance_spend s JOIN users u ON u.id = s.requested_by WHERE s.domain_id = ? AND s.period = ?
+    ORDER BY s.requested_at DESC LIMIT 100`)
+    .all(domainId, chosenPeriod) as { id: string; title: string; period: string; account: string; costCenter: string; amount: number;
       reason: string; status: string; decisionNote: string | null; postedJournal: string | null;
       requestedAt: string; requestedBy: string }[];
   const spendsWithAvailability = spends.map((item) => ({ ...item, available: item.status === "pending" ?
     availableForSpend(domainId, item.period, item.account, item.costCenter) : null }));
-  const closes = db().prepare(`SELECT c.id, c.period, c.note, c.signed_at AS signedAt, u.name AS signedBy,
-    c.budget_version_id AS budgetVersionId, c.forecast_version_id AS forecastVersionId
-    FROM finance_closes c JOIN users u ON u.id = c.signed_by WHERE c.domain_id = ? ORDER BY c.period DESC`)
-    .all(domainId) as { id: string; period: string; note: string; signedAt: string; signedBy: string;
-      budgetVersionId: string | null; forecastVersionId: string | null }[];
   const events = db().prepare(`SELECT e.action, e.entity_kind AS entityKind, e.note, e.created_at AS createdAt,
     u.name AS actorName FROM finance_events e JOIN users u ON u.id = e.actor_id
     WHERE e.domain_id = ? ORDER BY e.id DESC LIMIT 25`).all(domainId) as
     { action: string; entityKind: string; note: string; createdAt: string; actorName: string }[];
   return { domain, actorId: actor.id, canManage, imports, versions, period: chosenPeriod, comparison,
-    selectedVersion, planComparison, variances, members, spends: spendsWithAvailability, closes, events, budgetId, forecastId };
+    selectedVersion, planComparison, variances, members, spends: spendsWithAvailability, closes, events, budgetId, forecastId,
+    hasBudgetLines: budgets.length > 0, hasForecastLines: forecasts.length > 0, hasSelectedLines: selectedLines.length > 0 };
 }

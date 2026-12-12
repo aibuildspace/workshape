@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { addManualObligation, approveAgentObligations, resolveAgentProposal, saveContractAgent } from "../../app/actions";
+import { addManualObligation, approveAgentObligations, resolveAgentProposal, resubmitAgentProposal, saveContractAgent } from "../../app/actions";
 import { agentSkill } from "@/lib/agent-skills";
 import { agentTemplate } from "@/lib/agent-templates";
 import { documentTools } from "@/lib/document-tools";
@@ -18,29 +18,51 @@ const timestamp = new Intl.DateTimeFormat("en-AU", {
 function formatTimestamp(value: string) { return timestamp.format(new Date(value)); }
 
 type Agent = ReturnType<typeof agentDetail>;
+type ProposalRun = Agent["runs"][number];
+type EditableObligation = { index: number; item: ObligationInput };
+type EvidenceRequest = { quote: string; trigger: HTMLButtonElement };
+type ReviewNotice = { message: string; showRecords?: boolean };
 type SavedObligation = { id: string; sourceId: string; title: string; details: string; dueDate: string | null;
   owner: string | null; evidence: string; approvedBy: string; approvedAt: string };
 
+function ObligationFields({ item, onChange, evidenceInput }: {
+  item: ObligationInput; onChange: (change: Partial<ObligationInput>) => void;
+  evidenceInput?: React.Ref<HTMLTextAreaElement>;
+}) {
+  return <>
+    <label>Title<input required minLength={2} maxLength={180} value={item.title}
+      onChange={(event) => onChange({ title: event.target.value })} /></label>
+    <label>Details<textarea required minLength={2} maxLength={2000} value={item.details}
+      onChange={(event) => onChange({ details: event.target.value })} /></label>
+    <div className="agent-fields"><label>Due date stated in source<input type="date" value={item.dueDate ?? ""}
+      onChange={(event) => onChange({ dueDate: event.target.value || null })} /></label>
+      <label>Owner stated in source<input maxLength={160} value={item.owner ?? ""}
+        onChange={(event) => onChange({ owner: event.target.value || null })} /></label></div>
+    <label>Exact source quote<textarea ref={evidenceInput} required minLength={2} maxLength={700} value={item.evidence}
+      onChange={(event) => onChange({ evidence: event.target.value })} /></label>
+  </>;
+}
+
 function ReviewRun({ agentId, run, sourceName, canManage, onFindQuote, onDecision }: {
-  agentId: string; run: Agent["runs"][number]; sourceName: string; canManage: boolean;
-  onFindQuote: (quote: string) => void;
-  onDecision: (message: string) => void;
+  agentId: string; run: ProposalRun; sourceName: string; canManage: boolean;
+  onFindQuote: (evidence: EvidenceRequest) => void;
+  onDecision: (notice: ReviewNotice) => void;
 }) {
   const router = useRouter();
   const [items, setItems] = useState(run.proposal.map((item, index) => ({ index, item })));
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
-  function update(index: number, key: keyof ObligationInput, value: string) {
+  function update(index: number, change: Partial<ObligationInput>) {
     setItems((current) => current.map((entry) => entry.index === index ?
-      { ...entry, item: { ...entry.item, [key]: key === "dueDate" || key === "owner" ? value || null : value } } : entry));
+      { ...entry, item: { ...entry.item, ...change } } : entry));
   }
   function approve() {
     setError("");
     start(async () => {
       const result = await approveAgentObligations(agentId, run.id, items.map(({ item }) => item));
       if (result.error) { setError(result.error); return; }
-      onDecision(`${items.length} ${items.length === 1 ? "obligation" : "obligations"} approved and saved.`);
+      onDecision({ message: `${items.length} ${items.length === 1 ? "obligation" : "obligations"} approved and saved.`, showRecords: true });
       router.refresh();
     });
   }
@@ -49,7 +71,7 @@ function ReviewRun({ agentId, run, sourceName, canManage, onFindQuote, onDecisio
     start(async () => {
       const result = await resolveAgentProposal(agentId, run.id, outcome, reason);
       if (result.error) { setError(result.error); return; }
-      onDecision(outcome === "returned" ? "Proposal returned for changes." : "Proposal rejected.");
+      onDecision({ message: outcome === "returned" ? "Proposal returned for changes." : "Proposal rejected." });
       router.refresh();
     });
   }
@@ -61,18 +83,14 @@ function ReviewRun({ agentId, run, sourceName, canManage, onFindQuote, onDecisio
     {items.map(({ item, index }, position) => <div className="agent-obligation-edit" key={index}>
       {canManage ? <>
         <span className="agent-item-number">Obligation {position + 1}</span>
-        <label>Title<input value={item.title} maxLength={180} onChange={(event) => update(index, "title", event.target.value)} /></label>
-        <label>Details<textarea value={item.details} maxLength={2000} onChange={(event) => update(index, "details", event.target.value)} /></label>
-        <div className="agent-fields"><label>Due date<input type="date" value={item.dueDate || ""} onChange={(event) => update(index, "dueDate", event.target.value)} /></label>
-          <label>Owner named in source<input value={item.owner || ""} maxLength={160} onChange={(event) => update(index, "owner", event.target.value)} /></label></div>
-        <label>Exact source quote<textarea value={item.evidence} maxLength={700} onChange={(event) => update(index, "evidence", event.target.value)} /></label>
+        <ObligationFields item={item} onChange={(change) => update(index, change)} />
         {items.length > 1 && <button type="button" className="text-link agent-inline-action" onClick={() =>
           setItems((current) => current.filter((entry) => entry.index !== index))}>Remove this obligation</button>}
       </> : <><strong>{item.title}</strong><p>{item.details}</p>
         <small>{item.dueDate || "No stated due date"} · {item.owner || "No stated owner"}</small>
         <blockquote>{item.evidence}</blockquote></>}
       <button type="button" className="text-link agent-inline-action" disabled={!item.evidence.trim()}
-        onClick={() => onFindQuote(item.evidence.trim())}>Find quote in source</button>
+        onClick={(event) => onFindQuote({ quote: item.evidence.trim(), trigger: event.currentTarget })}>Find quote in source</button>
       {run.ownerChecks && <p className="field-hint" role="status">Organisation chart check: {item.owner !== run.ownerChecks[index]?.owner ?
         "The owner was edited after this check. Review the new name manually." :
         !item.owner ? "No owner was named in the source." :
@@ -128,12 +146,16 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
   const view = isDraft ? "settings" : requestedView ?? initialView;
   const evidenceInput = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const revisionHeading = useRef<HTMLHeadingElement>(null);
   const [name, setName] = useState(agent.name);
   const [instructions, setInstructions] = useState(agent.instructions);
   const [revision, setRevision] = useState(agent.revision);
   const [sourceId, setSourceId] = useState(sources[0]?.id ?? "");
   const [reviewId, setReviewId] = useState("");
-  const [quote, setQuote] = useState("");
+  const [evidence, setEvidence] = useState<EvidenceRequest | null>(null);
+  const [recordId, setRecordId] = useState("");
+  const [returnedDraft, setReturnedDraft] = useState<{ runId: string; items: EditableObligation[] } | null>(null);
+  const [revisionError, setRevisionError] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ObligationInput>>({});
   const [manualOpen, setManualOpen] = useState(!aiAvailable);
@@ -142,29 +164,76 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
   const [proposalError, setProposalError] = useState("");
   const [configMessage, setConfigMessage] = useState("");
   const [proposalNotice, setProposalNotice] = useState<{ message: string; submitted?: boolean } | null>(null);
-  const [decisionMessage, setDecisionMessage] = useState("");
+  const [decisionNotice, setDecisionNotice] = useState<ReviewNotice | null>(null);
   const [configPending, startConfig] = useTransition();
   const [manualPending, startManual] = useTransition();
+  const [revisionPending, startRevision] = useTransition();
   const [uploadPending, setUploadPending] = useState(false);
   const [suggestPending, setSuggestPending] = useState(false);
   const busy = manualPending || uploadPending || suggestPending;
   const selectedSource = sources.find((source) => source.id === sourceId);
   const selectedRun = pendingRuns.find((run) => run.id === reviewId) ?? pendingRuns[0];
-  const reviewSource = sources.find((source) => source.id === selectedRun?.source_id);
+  const revising = returnedRuns.find((run) => run.id === returnedDraft?.runId);
+  const reviewSource = sources.find((source) => source.id === (revising ?? selectedRun)?.source_id);
+  const record = saved.find((item) => item.id === recordId);
+  const recordSource = sources.find((source) => source.id === record?.sourceId);
   const draft = drafts[sourceId] ?? emptyProposal;
   const sourceNames = new Map(sources.map((source) => [source.id, source.filename]));
 
   useEffect(() => {
-    function readHash() { setRequestedView(viewFromHash(window.location.hash)); }
+    function readHash() {
+      setRequestedView(viewFromHash(window.location.hash));
+      setEvidence(null);
+      setRecordId("");
+    }
     readHash();
     window.addEventListener("hashchange", readHash);
     return () => window.removeEventListener("hashchange", readHash);
   }, []);
 
+  const revisingId = revising?.id;
+  useEffect(() => {
+    if (view === "review" && revisingId) revisionHeading.current?.focus();
+  }, [view, revisingId]);
+
   function openView(next: View) {
     const anchor = views.find((item) => item.id === next)?.anchor;
     if (anchor && window.location.hash !== `#${anchor}`) window.history.pushState(null, "", `#${anchor}`);
     setRequestedView(next);
+    setEvidence(null);
+    setRecordId("");
+  }
+
+  function startEditingReturned(run: ProposalRun) {
+    setReturnedDraft({ runId: run.id, items: run.proposal.map((item, index) => ({ index, item })) });
+    setRevisionError("");
+    setEvidence(null);
+    setDecisionNotice(null);
+  }
+
+  function changeRevisionItems(update: (items: EditableObligation[]) => EditableObligation[]) {
+    setReturnedDraft((current) => current && { ...current, items: update(current.items) });
+  }
+
+  function submitRevision(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!returnedDraft || revisionPending) return;
+    setRevisionError("");
+    startRevision(async () => {
+      const result = await resubmitAgentProposal(agent.id, returnedDraft.runId, returnedDraft.items.map(({ item }) => item));
+      if (!result.proposed) { setRevisionError(result.error); return; }
+      setReturnedDraft(null);
+      setEvidence(null);
+      setReviewId(result.proposed.id);
+      setDecisionNotice({ message: "Revised proposal submitted for review." });
+      router.refresh();
+    });
+  }
+
+  function backFromEvidence() {
+    evidence?.trigger.focus();
+    setEvidence(null);
+    setRecordId("");
   }
 
   function chooseSource(nextId: string) {
@@ -219,7 +288,7 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
       const result = await response.json() as { runId?: string; question?: string; error?: string };
       if (!response.ok || result.error) { setProposalError(result.error || "Could not create a proposal."); return; }
       if (result.runId) {
-        setQuote(""); setReviewId(result.runId); setDecisionMessage("");
+        setEvidence(null); setReviewId(result.runId); setDecisionNotice(null);
         setProposalNotice({ submitted: true,
           message: result.question ? `Proposal submitted for review. Question from extraction: ${result.question}` : "Proposal submitted for review." });
         router.refresh();
@@ -236,7 +305,7 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
       const result = await addManualObligation(agent.id, sourceId, draft);
       if (!result.proposed) { setProposalError(result.error); return; }
       setDrafts((current) => ({ ...current, [sourceId]: emptyProposal }));
-      setQuote(""); setReviewId(result.proposed.id); setDecisionMessage("");
+      setEvidence(null); setReviewId(result.proposed.id); setDecisionNotice(null);
       setProposalNotice({ submitted: true, message: "Manual proposal submitted for review." });
       router.refresh();
     });
@@ -323,16 +392,7 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
           <details className="agent-run-disclosure" open={manualOpen} onToggle={(event) => setManualOpen(event.currentTarget.open)}>
             <summary>Add an obligation manually</summary>
             <form className="agent-form" onSubmit={manual}>
-              <label>Title<input required minLength={2} maxLength={180} value={draft.title}
-                onChange={(event) => updateDraft({ title: event.target.value })} /></label>
-              <label>Details<textarea required minLength={2} maxLength={2000} value={draft.details}
-                onChange={(event) => updateDraft({ details: event.target.value })} /></label>
-              <div className="agent-fields"><label>Due date stated in source<input type="date" value={draft.dueDate ?? ""}
-                onChange={(event) => updateDraft({ dueDate: event.target.value || null })} /></label>
-                <label>Owner stated in source<input maxLength={160} value={draft.owner ?? ""}
-                  onChange={(event) => updateDraft({ owner: event.target.value || null })} /></label></div>
-              <label>Exact source quote<textarea ref={evidenceInput} required minLength={2} maxLength={700} value={draft.evidence}
-                onChange={(event) => updateDraft({ evidence: event.target.value })} /></label>
+              <ObligationFields item={draft} onChange={updateDraft} evidenceInput={evidenceInput} />
               <button className={`button ${aiAvailable ? "button-secondary" : "button-primary"}`} disabled={busy}>
                 {manualPending ? "Submitting…" : "Submit for review"}</button>
             </form>
@@ -350,29 +410,57 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
     {view === "review" && <div id="agent-review" className="agent-workspace-grid">
       <section className="panel content-panel" aria-labelledby="agent-review-heading">
         <h2 id="agent-review-heading">{agent.canManage ? "Review queue" : "Proposals and feedback"}</h2>
-        {decisionMessage && <div className="notice"><p role="status">{decisionMessage}</p>
-          {saved.length > 0 && <button type="button" className="text-link agent-inline-action" onClick={() => openView("records")}>View records</button>}</div>}
-        {returnedRuns.length > 0 && <div className="agent-feedback">
-          <h3>Returned to you</h3>
-          {returnedRuns.map((run) => <div key={run.id}>
-            <strong>{sourceNames.get(run.source_id)}</strong><p>{run.reviewReason}</p>
-            <button className="button button-secondary" type="button" onClick={() => {
-              chooseSource(run.source_id); openView("run");
-            }}>Revise proposal</button>
-          </div>)}
-        </div>}
-        {selectedRun ? <>
-          <label className="agent-source-select">Proposal awaiting review
-            <select value={selectedRun.id} onChange={(event) => { setQuote(""); setReviewId(event.target.value); setDecisionMessage(""); }}>
-              {pendingRuns.map((run) => <option key={run.id} value={run.id}>
-                {sourceNames.get(run.source_id) ?? "Source file"} · {run.origin === "ai" ? "AI" : "Manual"} · {formatTimestamp(run.created_at)}
-              </option>)}
-            </select>
-          </label>
-          <ReviewRun key={selectedRun.id} agentId={agent.id} run={selectedRun}
-            sourceName={reviewSource?.filename || "source file"} canManage={agent.canManage} onDecision={(message) => { setQuote(""); setDecisionMessage(message); }}
-            onFindQuote={(next) => { setQuote(next); document.getElementById("agent-source")?.focus({ preventScroll: true }); }} />
-        </> : <p className="muted">No proposals are awaiting review.</p>}
+        {decisionNotice && <div className="notice"><p role="status">{decisionNotice.message}</p>
+          {decisionNotice.showRecords && saved.length > 0 && <button type="button" className="text-link agent-inline-action" onClick={() => openView("records")}>View records</button>}</div>}
+        {revising && returnedDraft ? <>
+          <h3 ref={revisionHeading} tabIndex={-1}>Revise returned proposal</h3>
+          <div className="agent-feedback"><strong>Review feedback</strong><p>{revising.reviewReason}</p></div>
+          <form className="agent-form agent-revision-form" onSubmit={submitRevision}>
+            {returnedDraft.items.map(({ item, index }, position) => <fieldset className="agent-revision-item" key={index} disabled={revisionPending}>
+              <legend>Obligation {position + 1}</legend>
+              <ObligationFields item={item} onChange={(change) => changeRevisionItems((items) => items.map((entry) => entry.index === index ?
+                { ...entry, item: { ...entry.item, ...change } } : entry))} />
+              <div className="button-group">
+                <button type="button" className="text-link agent-inline-action" disabled={!item.evidence.trim()}
+                  onClick={(event) => setEvidence({ quote: item.evidence.trim(), trigger: event.currentTarget })}>Find quote in source</button>
+                {returnedDraft.items.length > 1 && <button type="button" className="text-link agent-inline-action" onClick={() => {
+                  setEvidence(null);
+                  changeRevisionItems((items) => items.filter((entry) => entry.index !== index));
+                }}>Remove this obligation</button>}
+              </div>
+            </fieldset>)}
+            {returnedDraft.items.length < 25 && <button type="button" className="button button-secondary" disabled={revisionPending}
+              onClick={() => changeRevisionItems((items) => [...items, { index: Math.max(...items.map(({ index }) => index)) + 1, item: emptyProposal }])}>
+              Add an obligation
+            </button>}
+            {revisionError && <p className="form-error" role="alert">{revisionError}</p>}
+            <div className="button-group">
+              <button className="button button-primary" disabled={revisionPending}>{revisionPending ? "Submitting…" : "Submit revised proposal"}</button>
+              <button type="button" className="button button-text" disabled={revisionPending}
+                onClick={() => { setReturnedDraft(null); setEvidence(null); }}>Cancel revision</button>
+            </div>
+          </form>
+        </> : <>
+          {returnedRuns.length > 0 && <div className="agent-feedback">
+            <h3>Returned to you</h3>
+            {returnedRuns.map((run) => <div key={run.id}>
+              <strong>{sourceNames.get(run.source_id)}</strong><p>{run.reviewReason}</p>
+              <button className="button button-secondary" type="button" onClick={() => startEditingReturned(run)}>Revise proposal</button>
+            </div>)}
+          </div>}
+          {selectedRun ? <>
+            <label className="agent-source-select">Proposal awaiting review
+              <select value={selectedRun.id} onChange={(event) => { setEvidence(null); setReviewId(event.target.value); setDecisionNotice(null); }}>
+                {pendingRuns.map((run) => <option key={run.id} value={run.id}>
+                  {sourceNames.get(run.source_id) ?? "Source file"} · {run.origin === "ai" ? "AI" : "Manual"} · {formatTimestamp(run.created_at)}
+                </option>)}
+              </select>
+            </label>
+            <ReviewRun key={selectedRun.id} agentId={agent.id} run={selectedRun}
+              sourceName={reviewSource?.filename || "source file"} canManage={agent.canManage}
+              onDecision={(notice) => { setEvidence(null); setDecisionNotice(notice); }} onFindQuote={setEvidence} />
+          </> : <p className="muted">No proposals are awaiting review.</p>}
+        </>}
         {historyRuns.length > 0 && <details className="agent-reviewed-history"><summary>Returned and rejected proposals ({historyRuns.length})</summary>
           <ul className="module-resource-list">{historyRuns.map((run) => <li key={run.id}>
             <strong>{run.status === "returned" ? "Returned for changes" : "Rejected"}</strong>
@@ -380,17 +468,27 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
             <p>{run.reviewReason}</p>
           </li>)}</ul></details>}
       </section>
-      {selectedRun && reviewSource && <AgentSourcePreview key={selectedRun.id} agentId={agent.id} source={reviewSource} quote={quote} />}
+      {reviewSource && <AgentSourcePreview key={reviewSource.id} agentId={agent.id} source={reviewSource}
+        evidence={evidence ?? undefined} back={evidence ? { label: "Back to proposal", onClick: backFromEvidence } : undefined} />}
     </div>}
 
-    {view === "records" && <section id="agent-output" className="panel content-panel agent-output">
-      <h2>Saved obligations <span>{saved.length}</span></h2>
-      {saved.length ? <ul className="module-resource-list">{saved.map((item) => <li key={item.id}>
-        <strong>{item.title}</strong><p>{item.details}</p>
-        <small>{item.dueDate || "No stated due date"} · {item.owner || "No stated owner"}</small>
-        <blockquote>{item.evidence}</blockquote>
-        <small><a className="text-link" href={`/api/agents/${agent.id}/sources/${item.sourceId}`}>{sourceNames.get(item.sourceId) ?? "Source file"}</a> · Approved by {item.approvedBy} on {formatTimestamp(item.approvedAt)}</small>
-      </li>)}</ul> : <p className="muted">Records appear here after a department admin approves a proposal.</p>}
-    </section>}
+    {view === "records" && <div id="agent-output" className="agent-workspace-grid">
+      <section className="panel content-panel agent-output">
+        <h2>Saved obligations <span>{saved.length}</span></h2>
+        {saved.length ? <ul className="module-resource-list">{saved.map((item) => <li key={item.id}>
+          <strong>{item.title}</strong><p>{item.details}</p>
+          <small>{item.dueDate || "No stated due date"} · {item.owner || "No stated owner"}</small>
+          <blockquote>{item.evidence}</blockquote>
+          <small>Approved by {item.approvedBy} on {formatTimestamp(item.approvedAt)}</small>
+          <div className="button-group">
+            <button type="button" className="text-link agent-inline-action" aria-label={`View source evidence for ${item.title}`}
+              onClick={(event) => { setRecordId(item.id); setEvidence({ quote: item.evidence, trigger: event.currentTarget }); }}>View source evidence</button>
+            <a className="text-link" href={`/api/agents/${agent.id}/sources/${item.sourceId}`}>Download original<span className="sr-only"> for {item.title}</span></a>
+          </div>
+        </li>)}</ul> : <p className="muted">Records appear here after a department admin approves a proposal.</p>}
+      </section>
+      {recordSource && evidence && <AgentSourcePreview key={recordSource.id} agentId={agent.id} source={recordSource}
+        evidence={evidence} back={{ label: "Back to record", onClick: backFromEvidence }} />}
+    </div>}
   </div>;
 }

@@ -1,0 +1,8 @@
+workshape:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: './data/workshape.duckdb'
+      schema: main
+      threads: 1

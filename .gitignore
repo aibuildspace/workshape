@@ -5,4 +5,9 @@ node_modules/
 .next/
 data/
 next-env.d.ts
+dbt/target/
+dbt/logs/
+dbt/.user.yml
+dbt/*.duckdb
+dbt/data/*.duckdb
 *.tsbuildinfo

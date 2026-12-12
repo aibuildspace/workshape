@@ -52,7 +52,7 @@ export default async function ManagedProcessPage({ params }: PageProps<"/manage/
       <section className="panel manage-detail-panel" aria-labelledby="management-monthly-title">
         <h2 id="management-monthly-title">Activity by month</h2>
         <p className="muted">Submissions and decisions in the last six UTC calendar months.</p>
-        <div className="case-table-scroll"><table className="case-table manage-trend-table">
+        <div className="case-table-scroll" role="region" aria-label="Monthly process activity" tabIndex={0}><table className="case-table manage-trend-table">
           <thead><tr><th scope="col">Month</th><th scope="col">Submitted</th><th scope="col">Decided</th></tr></thead>
           <tbody>{trends.monthly.map((month) => <tr key={month.key}><th scope="row">{month.label}</th>
             <td>{displayCount(month.submitted)}</td><td>{displayCount(month.decided)}</td></tr>)}</tbody>

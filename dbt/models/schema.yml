@@ -1,0 +1,39 @@
+version: 2
+models:
+  - name: policy_fixture
+    description: Synthetic rows for local dbt and access-policy checks.
+    columns:
+      - name: requester_id
+        data_tests:
+          - not_null
+          - unique
+      - name: answer
+        data_tests:
+          - not_null
+      - name: notes
+        description: Editable note on the synthetic source row.
+    meta:
+      workshape_security:
+        read_roles:
+          - employee
+          - function_owner
+        write_roles:
+          - employee
+          - function_owner
+        row_filter:
+          column: requester_id
+          match: actor_id
+          roles:
+            - employee
+        masks:
+          - column: answer
+            clear_roles:
+              - function_owner
+        edit_columns:
+          - column: answer
+            roles:
+              - function_owner
+          - column: notes
+            roles:
+              - employee
+              - function_owner

@@ -30,6 +30,43 @@ export const aiDraftSchema = z.object({
 
 export type Draft = z.infer<typeof draftSchema>;
 
+export function normalizeDraft(draft: Draft): Draft {
+  return {
+    name: draft.name.trim(),
+    purpose: draft.purpose.trim(),
+    fields: draft.fields.map((field) => ({ ...field, label: field.label.trim(),
+      options: field.type === "select" ? field.options.map((choice) => choice.trim()) : [] })),
+    escalation: draft.escalation && { ...draft.escalation, value: draft.escalation.value.trim() },
+  };
+}
+
+export function retainRequestAnswers(previous: Draft["fields"], current: Draft["fields"], values: Record<string, string>) {
+  const prior = new Map(previous.map((field) => [field.key, field]));
+  return Object.fromEntries(current.flatMap((field) => {
+    const old = prior.get(field.key);
+    const value = Object.hasOwn(values, field.key) ? values[field.key] : "";
+    return old?.type === field.type && old.label === field.label && value &&
+      (field.type !== "select" || field.options.includes(value)) ? [[field.key, value]] : [];
+  }));
+}
+
+export function draftChanges(previous: Draft, next: Draft) {
+  const priorFields = new Map(previous.fields.map((field) => [field.key, field]));
+  const nextFields = new Map(next.fields.map((field) => [field.key, field]));
+  const beforeOrder = previous.fields.filter(({ key }) => nextFields.has(key)).map(({ key }) => key);
+  const afterOrder = next.fields.filter(({ key }) => priorFields.has(key)).map(({ key }) => key);
+  return [
+    ...(next.name !== previous.name ? ["Changed app name"] : []),
+    ...(next.purpose !== previous.purpose ? ["Changed purpose"] : []),
+    ...next.fields.filter(({ key }) => !priorFields.has(key)).map(({ label, key }) => `Added field: ${label || key}`),
+    ...previous.fields.filter(({ key }) => !nextFields.has(key)).map(({ label }) => `Removed field: ${label}`),
+    ...next.fields.filter((field) => priorFields.has(field.key) && JSON.stringify(field) !== JSON.stringify(priorFields.get(field.key)))
+      .map(({ label, key }) => `Changed field: ${label || key}`),
+    ...(beforeOrder.some((key, index) => key !== afterOrder[index]) ? ["Reordered intake fields"] : []),
+    ...(JSON.stringify(previous.escalation) !== JSON.stringify(next.escalation) ? [`Changed routing: ${ruleLabel(next)}`] : []),
+  ];
+}
+
 export const definitionSchema = draftSchema.superRefine((draft, ctx) => {
   if (draft.name.trim().length === 0 || draft.name.length > 100) {
     ctx.addIssue({ code: "custom", path: ["name"], message: "Enter a process name of up to 100 characters." });

@@ -1,9 +1,10 @@
 "use client";
 
-import { useActionState, useId, useState } from "react";
+import { useActionState, useId, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { login, reviewRequest, sendRequest } from "../../app/actions";
 import { clarificationReasons } from "@/lib/clarification";
-import type { Draft } from "@/lib/process";
+import { retainRequestAnswers, type Draft } from "@/lib/process";
 import { RequestFields } from "./request-fields";
 import { RequestOutcome } from "./request-outcome";
 
@@ -22,14 +23,33 @@ export function RequestForm({ processId, version, definition, hrReviewerName, ma
   processId: string; version: number; definition: Draft; hrReviewerName: string | null; managerName: string;
   requestKey: string; requesterId: string; fromHome: boolean;
 }) {
+  const router = useRouter();
+  const [refreshing, refresh] = useTransition();
   const [state, formAction, pending] = useActionState(sendRequest.bind(null, processId, version, requestKey, requesterId, fromHome), {});
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [entry, setEntry] = useState({
+    version, fields: definition.fields, values: {} as Record<string, string>, updated: false, discarded: false,
+  });
+  if (entry.version !== version) {
+    const values = retainRequestAnswers(entry.fields, definition.fields, entry.values);
+    setEntry({ version, fields: definition.fields, values, updated: true,
+      discarded: Object.values(entry.values).filter(Boolean).length > Object.keys(values).length });
+  }
+  const stale = Boolean(state.latestFormVersion && state.latestFormVersion > version);
+  const error = stale || !state.latestFormVersion ? state.error : undefined;
   return <form className="stack" action={formAction}>
-    <RequestFields fields={definition.fields} values={values}
-      onValueChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))} />
-    <RequestOutcome definition={definition} values={values} hrReviewerName={hrReviewerName} managerName={managerName} />
-    {state.error && <p className="notice error" role="alert">{state.error}</p>}
-    <div><button className="button button-primary" disabled={pending}>{pending ? "Submitting…" : "Submit request"}</button></div>
+    {entry.updated && !stale && <p className="notice" role="status">
+      Form updated to version {version}. {entry.discarded && "Some answers could not carry over. "}
+      Review your answers and the approval path before submitting.
+    </p>}
+    <RequestFields fields={definition.fields} values={entry.values}
+      onValueChange={(key, value) => setEntry((current) => ({ ...current, values: { ...current.values, [key]: value } }))} />
+    <RequestOutcome definition={definition} values={entry.values} hrReviewerName={hrReviewerName} managerName={managerName} />
+    {error && <p className="notice error" role="alert">{error}</p>}
+    <div className="button-group">{stale
+      ? <button type="button" className="button button-primary" disabled={refreshing}
+          onClick={() => refresh(() => router.refresh())}>{refreshing ? "Loading…" : "Load latest form"}</button>
+      : <button className="button button-primary" disabled={pending || refreshing}>{pending ? "Submitting…" : "Submit request"}</button>}
+    </div>
   </form>;
 }
 
@@ -39,29 +59,27 @@ export function ReviewForm({ id, eventId, respond, returnView, returnQuery, send
   fields?: Draft["fields"]; answers?: Record<string, string>;
 }) {
   const [state, formAction, pending] = useActionState(reviewRequest.bind(null, id, eventId, returnView, returnQuery), {});
-  const [note, setNote] = useState("");
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [corrected, setCorrected] = useState(answers ?? {});
   const noteVisibilityId = useId();
   const [decision, setDecision] = useState(respond ? "respond" : "");
   const [clarificationReason, setClarificationReason] = useState("");
   const actions: Record<string, string> = {
     respond: "Send information", approve: sendsToHr ? `Approve and send to ${hrReviewerName ?? "HR"}` : "Approve request",
-    decline: "Decline request", request_information: "Request information",
+    decline: "Decline request", request_information: "Send question",
   };
   const noteLabel = respond ? "Additional information" : decision === "decline" ? "Reason for declining" :
     decision === "request_information" ? "What information do you need?" : "Decision note";
   return <form className="stack case-action-form" action={formAction}>
-    {respond && fields && <fieldset className="correction-fields">
-      <legend>Review and correct submitted information</legend>
-      <p className="field-hint">Update any answers that need correction. Previous and corrected answers stay in the case history, visible to the requester and reviewers.</p>
-      <div className="stack"><RequestFields fields={fields} values={corrected}
-        onValueChange={(key, value) => setCorrected((current) => ({ ...current, [key]: value }))} /></div>
+    <input type="hidden" name="decision" value={decision} />
+    {!respond && <fieldset className="case-decision-options" disabled={pending}><legend>Choose an action</legend>
+      <div role="group" aria-label="Review actions">
+        <button type="button" aria-pressed={decision === "approve"} onClick={() => setDecision("approve")}>Approve</button>
+        <button type="button" aria-pressed={decision === "request_information"}
+          onClick={() => setDecision("request_information")}>Request information</button>
+        <button type="button" aria-pressed={decision === "decline"} onClick={() => setDecision("decline")}>Decline</button>
+      </div>
     </fieldset>}
-    {respond ? <input type="hidden" name="decision" value="respond" /> :
-      <label>Decision<select name="decision" required value={decision} onChange={(event) => setDecision(event.target.value)}>
-        <option value="">Select a decision</option><option value="approve">{sendsToHr ? `Approve and send to ${hrReviewerName ?? "HR"}` : "Approve"}</option>
-        <option value="decline">Decline</option><option value="request_information">Request information</option>
-      </select></label>}
     {decision === "approve" && sendsToHr && <p className="notice" role="status">
       This approval sends the request to {hrReviewerName ?? "the assigned HR reviewer"} for a final decision.
     </p>}
@@ -75,12 +93,23 @@ export function ReviewForm({ id, eventId, respond, returnView, returnQuery, send
     </label>}
     {decision && <label>
       <span>{noteLabel}{decision === "approve" && <small className="optional">Optional</small>}</span>
-      <textarea rows={3} name="note" value={note} onChange={(event) => setNote(event.target.value)}
+      <textarea rows={3} name="note" value={notes[decision] ?? ""} onChange={(event) => {
+        const value = event.target.value;
+        setNotes((current) => ({ ...current, [decision]: value }));
+      }}
         maxLength={4000} required={decision !== "approve"} aria-describedby={noteVisibilityId} />
       <small className="muted" id={noteVisibilityId}>Visible to the requester and reviewers on this case.</small>
     </label>}
+    {respond && fields && fields.length > 0 && <details className="correction-fields" onInvalidCapture={(event) => {
+      event.currentTarget.open = true;
+    }}>
+      <summary>Correct submitted answers</summary>
+      <p className="field-hint">Previous and corrected answers stay in the shared case history.</p>
+      <div className="stack"><RequestFields fields={fields} values={corrected}
+        onValueChange={(key, value) => setCorrected((current) => ({ ...current, [key]: value }))} /></div>
+    </details>}
     {state.error && <p className="notice error" role="alert">{state.error}</p>}
-    <div><button className={`button ${decision === "decline" ? "button-danger" : "button-primary"}`}
-      disabled={pending || !decision}>{pending ? "Saving…" : actions[decision] ?? "Record decision"}</button></div>
+    {decision && <div><button className={`button ${decision === "decline" ? "button-danger" : "button-primary"}`}
+      disabled={pending}>{pending ? "Saving…" : actions[decision]}</button></div>}
   </form>;
 }

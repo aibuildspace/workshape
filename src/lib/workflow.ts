@@ -5,11 +5,25 @@ import { clarificationReasonLabel, clarificationReasons, validClarificationReaso
 import { db, transaction } from "./db";
 import { processTemplates, draftFromTemplate } from "./process-templates";
 import { calculateManagementTrends, managementPrivacyFloor, type ManagementCase, type ManagementEvent } from "./management-metrics";
-import { definitionSchema, draftSchema, needsHr, type Draft, type EditorInput } from "./process";
+import { definitionSchema, draftSchema, needsHr, normalizeDraft, type Draft, type EditorInput } from "./process";
 
 export class WorkflowError extends Error {
   constructor(message: string, public readonly status = 400) {
     super(message);
+  }
+}
+
+export class RequestFormVersionError extends WorkflowError {
+  constructor(public readonly currentVersion: number) {
+    super("This form version is unavailable. Load the latest form to continue.", 409);
+  }
+}
+
+type DepartmentSettingsVersion = { name: string; description: string; revision: number };
+
+export class DepartmentSettingsConflictError extends WorkflowError {
+  constructor(public readonly latest: DepartmentSettingsVersion) {
+    super("Someone updated these settings. Review the saved values before saving again.", 409);
   }
 }
 
@@ -104,10 +118,13 @@ export function publishedProcess(id: string) {
 export function listEditableProcesses(actor: Actor) {
   const rows = db().prepare(processSelect + " WHERE p.uninstalled_at IS NULL AND (u.id = ? OR ? = 'function_owner') ORDER BY p.updated_at DESC")
     .all(actor.id, actor.role) as ProcessRow[];
-  return rows.map((row) => ({
-    id: row.id, name: parseDraft(row.draft).name || "Untitled process", ownerName: row.owner_name,
-    version: row.published_version, dirty: row.revision !== row.published_revision, updatedAt: row.updated_at,
-  }));
+  return rows.map((row) => {
+    const draft = parseDraft(row.draft);
+    return {
+      id: row.id, name: draft.name || "Untitled process", purpose: draft.purpose, ownerName: row.owner_name,
+      version: row.published_version, dirty: row.revision !== row.published_revision, updatedAt: row.updated_at,
+    };
+  });
 }
 
 type ManagedProcessRow = ProcessRow & {
@@ -299,11 +316,11 @@ export function revokeProcessQuestionAssignment(actor: Actor, assignmentId: numb
 
 export function listAssignedProcessQuestions(actor: Actor) {
   const rows = db().prepare(`SELECT assignments.id, assignments.question, assignments.expires_at AS expiresAt,
-    processes.draft, processes.id AS processId
+    processes.draft, processes.id AS processId, processes.domain_id AS domainId
     FROM process_question_assignments assignments JOIN processes ON processes.id = assignments.process_id
     WHERE assignments.assignee_id = ? AND assignments.revoked_at IS NULL AND assignments.completed_at IS NULL
       AND assignments.expires_at > ? ORDER BY assignments.expires_at, assignments.id`)
-    .all(actor.id, now()) as { id: number; question: string; expiresAt: string; draft: string; processId: string }[];
+    .all(actor.id, now()) as { id: number; question: string; expiresAt: string; draft: string; processId: string; domainId: string | null }[];
   return rows.map(({ draft, ...row }) => ({ ...row, processName: parseDraft(draft).name || "Untitled process" }));
 }
 
@@ -389,11 +406,15 @@ export function listDomains() {
 
 export type DomainMemberRole = "admin" | "user";
 
-function domainGrant(actor: Actor, domainId: string) {
+export function domainGrant(actor: Actor, domainId: string) {
   if (actor.role === "function_owner") return { role: "admin" as const, canOrganizeApps: true };
   const row = db().prepare("SELECT role, can_organize_apps FROM domain_memberships WHERE domain_id = ? AND user_id = ?")
     .get(domainId, actor.id) as { role: DomainMemberRole; can_organize_apps: number } | undefined;
   return row && { role: row.role, canOrganizeApps: row.role === "admin" || row.can_organize_apps === 1 };
+}
+
+export function canReadDomain(actor: Actor, domainId: string) {
+  return Boolean(domainGrant(actor, domainId));
 }
 
 export function canOrganizeDomain(actor: Actor, domainId: string) {
@@ -404,11 +425,17 @@ export function canManageDomain(actor: Actor, domainId: string) {
   return domainGrant(actor, domainId)?.role === "admin";
 }
 
-export function domainSettings(actor: Actor, domainId: string) {
+export function listManagedDomains(actor: Actor) {
+  if (actor.role === "function_owner") return listDomains();
+  return db().prepare(`SELECT d.id, d.name FROM domains d JOIN domain_memberships m ON m.domain_id = d.id
+    WHERE m.user_id = ? AND m.role = 'admin' ORDER BY d.name COLLATE NOCASE`).all(actor.id) as { id: string; name: string }[];
+}
+
+export function domainSettings(actor: Actor, domainId: string, requiredRole: "member" | "admin" = "member") {
   const domain = db().prepare("SELECT id, name, description, settings_revision AS revision FROM domains WHERE id = ?")
     .get(domainId) as { id: string; name: string; description: string; revision: number } | undefined;
   const grant = domain && domainGrant(actor, domainId);
-  if (!domain || !grant) throw missing();
+  if (!domain || !grant || (requiredRole === "admin" && grant.role !== "admin")) throw missing();
   const members = db().prepare(`SELECT m.user_id AS userId, u.name, u.email, m.role,
     m.can_organize_apps AS canOrganizeApps FROM domain_memberships m
     JOIN users u ON u.id = m.user_id WHERE m.domain_id = ? ORDER BY u.name COLLATE NOCASE`)
@@ -427,10 +454,9 @@ export function updateDomainSettings(actor: Actor, raw: unknown) {
   const { domainId, revision, name, description } = parsed.data;
   return transaction(() => {
     const current = db().prepare("SELECT name, description, settings_revision AS revision FROM domains WHERE id = ?")
-      .get(domainId) as { name: string; description: string; revision: number } | undefined;
+      .get(domainId) as DepartmentSettingsVersion | undefined;
     if (!current || !canManageDomain(actor, domainId)) throw missing();
-    if (current.revision !== revision)
-      throw new WorkflowError("Someone updated these settings. Refresh the department before saving again.", 409);
+    if (current.revision !== revision) throw new DepartmentSettingsConflictError({ ...current });
     if (current.name === name && current.description === description) return { name, description, revision };
     if (db().prepare("SELECT 1 FROM domains WHERE name = ? COLLATE NOCASE AND id <> ?").get(name, domainId))
       throw new WorkflowError("That department name is already in use.", 409);
@@ -664,13 +690,7 @@ export function saveDefinition(actor: Actor, raw: EditorInput, publish: boolean,
     throw new WorkflowError("The process draft is invalid or too large.");
   }
   const input = parsed.data;
-  const cleanDraft: Draft = {
-    name: input.draft.name.trim(), purpose: input.draft.purpose.trim(),
-    fields: input.draft.fields.map((field) => ({
-      ...field, label: field.label.trim(), options: field.type === "select" ? field.options.map((item) => item.trim()) : [],
-    })),
-    escalation: input.draft.escalation,
-  };
+  const cleanDraft = normalizeDraft(input.draft);
   if (publish) {
     if (actor.role !== "function_owner") throw new WorkflowError("Only an HR function owner can publish.", 403);
     const valid = definitionSchema.safeParse(cleanDraft);
@@ -731,7 +751,7 @@ export function saveDefinition(actor: Actor, raw: EditorInput, publish: boolean,
       db().prepare(`INSERT INTO process_ownership_events(process_id, from_owner_id, to_owner_id, changed_by, changed_at)
         VALUES (?, ?, ?, ?, ?)`).run(id, previous?.owner_id ?? null, input.ownerId, actor.id, now());
     }
-    return { id, version: nextVersion, revision };
+    return { id, version: nextVersion, revision, hasChanges: !publish && revision !== previous?.published_revision };
   });
 }
 
@@ -778,7 +798,14 @@ export function submitRequest(actor: Actor, input: { processId: string; version:
       WHERE v.process_id = ? AND v.version = ? AND
         ((p.published_version = v.version AND p.uninstalled_at IS NULL) OR ? = 1)`)
       .get(input.processId, input.version, Number(Boolean(existing))) as VersionRow | undefined;
-    if (!row) throw new WorkflowError("This form version is unavailable. Reopen the current form and try again.", 409);
+    if (!row) {
+      const latest = db().prepare("SELECT published_version FROM processes WHERE id = ? AND uninstalled_at IS NULL")
+        .get(input.processId) as { published_version: number | null } | undefined;
+      if (latest?.published_version && latest.published_version !== input.version) {
+        throw new RequestFormVersionError(latest.published_version);
+      }
+      throw new WorkflowError("This form version is unavailable. Reopen the current form and try again.", 409);
+    }
     const answers = JSON.stringify(normalizeAnswers(parseDraft(row.definition), input.answers));
     if (existing) {
       if (existing.process_id !== input.processId || existing.version !== input.version || existing.answers !== answers) {
@@ -859,6 +886,16 @@ export function listCases(actor: Actor) {
     ...summarizeCase(row), isRequester: row.requester_id === actor.id, needsAction: row.assigned_id === actor.id,
     delegatedByName: row.assigned_id === actor.id ? row.delegated_by_name : null,
   }));
+}
+
+export function assignedCaseDepartments(actor: Actor) {
+  expireCaseDelegations();
+  const rows = db().prepare(`SELECT c.id AS caseId, p.domain_id AS departmentId
+    FROM cases c JOIN processes p ON p.id = c.process_id
+    WHERE c.assigned_id = ? AND ${caseVisibility}
+      AND p.published_version IS NOT NULL AND p.uninstalled_at IS NULL AND p.domain_id IS NOT NULL`)
+    .all(actor.id, actor.id, actor.id, actor.id, now()) as { caseId: string; departmentId: string }[];
+  return new Map(rows.map(({ caseId, departmentId }) => [caseId, departmentId]));
 }
 
 export function listNotifications(actor: Actor) {

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Form from "next/form";
 import { withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -8,7 +9,15 @@ import { financeMutation, type FinanceOperation } from "../../app/finance/action
 import type { financeDetail } from "@/lib/finance";
 
 type Detail = ReturnType<typeof financeDetail>;
-type View = "actuals" | "budgets" | "forecasts" | "spend" | "close";
+
+const financeViews = {
+  actuals: { label: "Budget vs actuals", description: "Net debit less credit by account and cost centre. A positive variance means actuals exceed the budget amount." },
+  budgets: { label: "Budget planner", description: "Create and approve budget versions for comparison." },
+  forecasts: { label: "Reforecast", description: "Create and approve forecasts against the approved budget." },
+  spend: { label: "Spend requests", description: "Review planned spend against the remaining budget and match approved requests to ledger journals." },
+  close: { label: "Month-end review", description: "Capture explanations, resolve exceptions, and sign off the month." },
+};
+type View = keyof typeof financeViews;
 
 function amount(cents: number) { return (cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function day(value: string) { return new Date(value).toLocaleDateString(); }
@@ -60,28 +69,44 @@ export function FinanceWorkspace({ detail, view, departmentContext }: {
 }) {
   const domainId = detail.domain.id;
   const base = `/finance/${domainId}`;
-  const tabs: { key: View; label: string }[] = [
-    { key: "actuals", label: "Budget vs actuals" }, { key: "budgets", label: "Budget planner" },
-    { key: "forecasts", label: "Reforecast" }, { key: "spend", label: "Spend requests" },
-    { key: "close", label: "Month-end review" },
-  ];
+  const { period } = detail;
+  const planKind = view === "budgets" ? "budget" : view === "forecasts" ? "forecast" : undefined;
+  const selectedVersion = planKind && detail.selectedVersion?.kind === planKind ? detail.selectedVersion : undefined;
+  const approvedPlanId = planKind === "budget" ? detail.budgetId : detail.forecastId;
+  const approvedPlan = detail.versions.find(({ id }) => id === approvedPlanId);
+  const hasApprovedPlanLines = planKind === "budget" ? detail.hasBudgetLines : detail.hasForecastLines;
+  const signed = detail.closes.find((item) => item.period === period);
+  const financeHref = (tab: string, month = period, versionId?: string) => {
+    const query = new URLSearchParams({ view: tab, period: month });
+    if (versionId) query.set("version", versionId);
+    return withDepartmentContext(`${base}?${query}${versionId ? "#finance-plan-comparison" : ""}`, departmentContext);
+  };
   return <div className="finance-workspace">
-    <nav className="finance-tabs" aria-label="Finance tools">{tabs.map((tab) => <Link key={tab.key}
-      href={withDepartmentContext(`${base}?view=${tab.key}`, departmentContext)} aria-current={view === tab.key ? "page" : undefined}>{tab.label}</Link>)}</nav>
+    <nav className="finance-tabs" aria-label="Finance tools">{Object.entries(financeViews).map(([tab, { label }]) => <Link key={tab}
+      href={financeHref(tab, period, tab === view ? selectedVersion?.id : undefined)} aria-current={view === tab ? "page" : undefined}>{label}</Link>)}</nav>
+    <div className="finance-title-row">
+      <div><h2>{financeViews[view].label}</h2><p className="muted">{financeViews[view].description}</p></div>
+      <Form action={base} className="finance-period" aria-label="Reporting period">
+        <input type="hidden" name="view" value={view} />
+        {selectedVersion && <input type="hidden" name="version" value={selectedVersion.id} />}
+        {Object.entries(departmentContext).map(([name, value]) =>
+          typeof value === "string" && value && <input key={name} type="hidden" name={name} value={value} />)}
+        <label>Period<input key={period} type="month" name="period" defaultValue={period} required
+          min="0001-01" max="9999-12" placeholder="YYYY-MM" pattern="[0-9]{4}-(0[1-9]|1[0-2])" /></label>
+        <button className="button button-secondary">Show period</button>
+      </Form>
+    </div>
+    {signed && <p className="notice">{period} signed off by {signed.signedBy} on {day(signed.signedAt)}.</p>}
     {view === "actuals" && <>
-      <div className="finance-title-row"><div><h2>Budget vs actuals</h2><p className="muted">Net debit less credit by account and cost centre. A positive variance means actuals exceed the budget amount.</p></div>
-        <form method="get" action={base} className="finance-period"><input type="hidden" name="view" value="actuals" />
-          {Object.entries(departmentContext).map(([name, value]) =>
-            typeof value === "string" && value && <input key={name} type="hidden" name={name} value={value} />)}
-          <label>Period<input type="month" name="period" defaultValue={detail.period} /></label><button className="button button-secondary">Show</button></form></div>
-      <section className="panel content-panel"><h3>{detail.period} comparison</h3>
-        {!detail.budgetId && <p className="notice">Approve a budget version to compare actuals.</p>}
-        {detail.comparison.length ? <div className="case-table-scroll"><table className="case-table finance-table"><thead><tr>
+      <section className="panel content-panel"><h3>{period} comparison</h3>
+        {!detail.hasBudgetLines && <p className="notice">{signed ? "This signed period has no recorded budget lines." :
+          detail.budgetId ? "The approved budget has no lines for this period." : "Approve a budget version to compare actuals."}</p>}
+        {detail.comparison.length ? <div className="case-table-scroll" role="region" aria-label="Budget and actuals comparison" tabIndex={0}><table className="case-table finance-table"><thead><tr>
           <th>Account</th><th>Cost centre</th><th>Actual</th><th>Budget</th><th>Variance</th><th>Forecast</th>
         </tr></thead><tbody>{detail.comparison.map((line) => <tr key={`${line.account}:${line.costCenter}`}>
           <th scope="row">{line.account}</th><td>{line.costCenter}</td><td>{amount(line.actual)}</td>
-          <td>{detail.budgetId ? amount(line.budget) : "—"}</td><td>{detail.budgetId ? amount(line.variance) : "—"}</td>
-          <td>{detail.forecastId ? amount(line.forecast) : "—"}</td></tr>)}</tbody></table></div>
+          <td>{detail.hasBudgetLines ? amount(line.budget) : "—"}</td><td>{detail.hasBudgetLines ? amount(line.variance) : "—"}</td>
+          <td>{detail.hasForecastLines ? amount(line.forecast) : "—"}</td></tr>)}</tbody></table></div>
           : <p className="muted">No ledger or plan lines for this period. Import a ledger file and approve a budget to begin.</p>}
       </section>
       {detail.canManage && <section className="panel content-panel"><h3>Import general ledger</h3>
@@ -94,53 +119,52 @@ export function FinanceWorkspace({ detail, view, departmentContext }: {
         {detail.imports.map((item) => <li key={item.id}><strong>{item.filename}</strong><small>{item.rowCount} lines · {item.importedBy} · {day(item.importedAt)}</small></li>)}</ul>
         : <p className="muted">No ledger imports yet.</p>}</section>
     </>}
-    {(view === "budgets" || view === "forecasts") && <>
-      <div className="finance-title-row"><div><h2>{view === "budgets" ? "Budget planner" : "Reforecast"}</h2>
-        <p className="muted">Each CSV creates a draft version. Approval preserves it as a separate plan for later comparison.</p></div></div>
-      <section className="panel content-panel"><h3>Create {view === "budgets" ? "budget" : "forecast"} draft</h3>
-        {view === "forecasts" && !detail.budgetId && <p className="notice">Approve a budget before creating a forecast.</p>}
+    {planKind && <>
+      <section className="panel content-panel"><h3>Create {planKind} draft</h3>
+        {planKind === "forecast" && !detail.versions.some(({ kind, status }) => kind === "budget" && status === "approved") &&
+          <p className="notice">Approve a budget before creating a forecast.</p>}
         <FinanceForm domainId={domainId} operation="version" label="Create draft" file>
-          <input type="hidden" name="kind" value={view === "budgets" ? "budget" : "forecast"} />
+          <input type="hidden" name="kind" value={planKind} />
           <label>Version name<input name="label" required minLength={2} maxLength={100} placeholder="e.g. FY27 plan v1" /></label>
           <label>Plan CSV<input type="file" name="file" accept=".csv,text/csv" required /></label>
           <CsvHelp columns="period,account,cost_center,amount" />
         </FinanceForm></section>
       <section className="panel content-panel"><h3>{view === "budgets" ? "Budget" : "Forecast"} versions</h3>
-        {detail.versions.filter((item) => item.kind === (view === "budgets" ? "budget" : "forecast")).length ?
-          <ul className="finance-records">{detail.versions.filter((item) => item.kind === (view === "budgets" ? "budget" : "forecast"))
+        {detail.versions.some((item) => item.kind === planKind) ?
+          <ul className="finance-records">{detail.versions.filter((item) => item.kind === planKind)
             .map((item) => <li key={item.id}><div><strong>{item.label}</strong><small>{item.lineCount} lines · {item.createdBy} · {day(item.createdAt)}</small>
               {item.basedOn && <small>Based on approved budget {detail.versions.find((version) => version.id === item.basedOn)?.label || item.basedOn}</small>}</div>
               <span className="status">{item.status === "draft" && item.submittedAt ? "Submitted" : item.status}</span>
-              <Link className="text-link" href={withDepartmentContext(`${base}?view=${view}&version=${item.id}&period=${detail.period}`, departmentContext)}>Compare</Link>
+              <Link className="text-link" href={financeHref(view, period, item.id)} aria-label={`Compare ${item.label}`}
+                aria-current={selectedVersion?.id === item.id ? "location" : undefined}>Compare</Link>
               {item.status === "draft" && !item.submittedAt && (item.createdById === detail.actorId || detail.canManage) &&
                 <FinanceForm domainId={domainId} operation="submit-version" label="Submit for approval"><input type="hidden" name="id" value={item.id} /></FinanceForm>}
               {detail.canManage && item.status === "draft" && item.submittedAt &&
                 <FinanceForm domainId={domainId} operation="approve-version" label="Approve version"><input type="hidden" name="id" value={item.id} /></FinanceForm>}
             </li>)}</ul> : <p className="muted">No versions yet.</p>}</section>
-      {detail.selectedVersion?.kind === (view === "budgets" ? "budget" : "forecast") && <section className="panel content-panel">
-        <div className="finance-title-row"><div><h3>{detail.selectedVersion.label} compared with approved plan</h3>
-          <p className="muted">Difference is selected version less the current approved version for this period.</p></div>
-          <form method="get" action={base} className="finance-period"><input type="hidden" name="view" value={view} />
-            <input type="hidden" name="version" value={detail.selectedVersion.id} />
-            <label>Period<input type="month" name="period" defaultValue={detail.period} /></label><button className="button button-secondary">Show</button></form></div>
-        {detail.planComparison.length ? <div className="case-table-scroll"><table className="case-table finance-table"><thead><tr>
+      {selectedVersion && <section id="finance-plan-comparison" tabIndex={-1} className="panel content-panel">
+        <h3>{selectedVersion.label} comparison · {period}</h3>
+        {hasApprovedPlanLines && approvedPlan ? <p className="muted">{signed ? "Signed plan" : "Approved plan"} · {approvedPlan.label}</p> :
+          <p className="muted">{signed ? "This signed period has no recorded" : "This period has no approved"} {planKind} lines.</p>}
+        {detail.hasSelectedLines ? <div className="case-table-scroll" role="region" aria-label="Plan version comparison" tabIndex={0}><table className="case-table finance-table"><thead><tr>
           <th>Account</th><th>Cost centre</th><th>Selected</th><th>Approved</th><th>Difference</th>
         </tr></thead><tbody>{detail.planComparison.map((line) => <tr key={`${line.account}:${line.costCenter}`}>
           <th scope="row">{line.account}</th><td>{line.costCenter}</td><td>{amount(line.proposed)}</td>
-          <td>{amount(line.approved)}</td><td>{amount(line.difference)}</td></tr>)}</tbody></table></div>
-          : <p className="muted">No plan lines in this period.</p>}
+          <td>{hasApprovedPlanLines ? amount(line.approved) : "—"}</td><td>{hasApprovedPlanLines ? amount(line.difference) : "—"}</td></tr>)}</tbody></table></div>
+          : <p className="muted">No lines in the selected version for this period.</p>}
       </section>}
     </>}
     {view === "spend" && <>
-      <div className="finance-title-row"><div><h2>Spend requests</h2><p className="muted">Check remaining budget, approve planned spend, then match the approved request to its ledger journal. Approval itself does not post to the ledger.</p></div></div>
-      <section className="panel content-panel"><h3>New request</h3><FinanceForm domainId={domainId} operation="spend" label="Submit for review">
-        <label>Title<input name="title" required minLength={2} maxLength={120} /></label>
-        <div className="finance-fields"><label>Period<input type="month" name="period" defaultValue={detail.period} required /></label>
-          <label>Account<input name="account" required maxLength={80} /></label><label>Cost centre<input name="costCenter" required maxLength={80} /></label>
-          <label>Amount<input name="amount" inputMode="decimal" required placeholder="0.00" /></label></div>
-        <label>Reason<textarea name="reason" required minLength={4} maxLength={2000} /></label>
-      </FinanceForm></section>
-      <section className="panel content-panel"><h3>Requests</h3>{detail.spends.length ? <ul className="finance-records">
+      {!signed && <section className="panel content-panel"><h3>New request · {period}</h3>
+        <FinanceForm key={period} domainId={domainId} operation="spend" label="Submit for review">
+          <input type="hidden" name="period" value={period} />
+          <label>Title<input name="title" required minLength={2} maxLength={120} /></label>
+          <div className="finance-fields"><label>Account<input name="account" required maxLength={80} /></label>
+            <label>Cost centre<input name="costCenter" required maxLength={80} /></label>
+            <label>Amount<input name="amount" inputMode="decimal" required placeholder="0.00" /></label></div>
+          <label>Reason<textarea name="reason" required minLength={4} maxLength={2000} /></label>
+        </FinanceForm></section>}
+      <section className="panel content-panel"><h3>Requests · {period}</h3>{detail.spends.length ? <ul className="finance-records">
         {detail.spends.map((item) => <li key={item.id}><div><strong>{item.title}</strong>
           <small>{item.period} · {item.account} / {item.costCenter} · {amount(item.amount)} · {item.requestedBy}</small>
           {item.status === "pending" && <small>Remaining approved budget: {item.available === null ? "No matching budget line" : amount(item.available)}</small>}
@@ -148,23 +172,26 @@ export function FinanceWorkspace({ detail, view, departmentContext }: {
           <p>{item.reason}</p>{item.decisionNote && <p><strong>Decision:</strong> {item.decisionNote}</p>}</div>
           <span className="status">{item.status}</span>
           {detail.canManage && item.status === "pending" && <FinanceForm domainId={domainId} operation="decide-spend" label="Record decision">
-            <input type="hidden" name="id" value={item.id} /><label>Decision<select name="decision"><option value="approved">Approve</option><option value="declined">Decline</option></select></label>
+            <input type="hidden" name="id" value={item.id} /><label>Decision<select name="decision" defaultValue="" required>
+              <option value="" disabled>Choose a decision</option><option value="approved">Approve</option><option value="declined">Decline</option>
+            </select></label>
             <label>Reason<textarea name="note" required minLength={4} maxLength={2000} /></label>
           </FinanceForm>}
           {detail.canManage && item.status === "approved" && !item.postedJournal &&
             <FinanceForm domainId={domainId} operation="reconcile-spend" label="Match ledger journal">
               <input type="hidden" name="id" value={item.id} />
               <label>Journal reference<input name="journal" required maxLength={80} /></label>
-            </FinanceForm>}</li>)}</ul> : <p className="muted">No spend requests yet.</p>}</section>
+            </FinanceForm>}</li>)}</ul> : <p className="muted">No spend requests for this period.</p>}</section>
     </>}
     {view === "close" && <>
-      <div className="finance-title-row"><div><h2>Month-end review</h2><p className="muted">Capture explanations, resolve exceptions, then sign off the period with a recorded note.</p></div></div>
-      <section className="panel content-panel"><h3>Explain a variance</h3><FinanceForm domainId={domainId} operation="variance" label="Save explanation">
-        <div className="finance-fields"><label>Period<input type="month" name="period" defaultValue={detail.period} required /></label>
-          <label>Account<input name="account" required maxLength={80} /></label><label>Cost centre<input name="costCenter" required maxLength={80} /></label></div>
-        <label>Explanation<textarea name="note" required minLength={4} maxLength={2000} /></label>
-      </FinanceForm></section>
-      <section className="panel content-panel"><h3>Variance review</h3>{detail.variances.length ? <ul className="finance-records">
+      {!signed && <section className="panel content-panel"><h3>Explain a variance · {period}</h3>
+        <FinanceForm key={period} domainId={domainId} operation="variance" label="Save explanation">
+          <input type="hidden" name="period" value={period} />
+          <div className="finance-fields"><label>Account<input name="account" required maxLength={80} /></label>
+            <label>Cost centre<input name="costCenter" required maxLength={80} /></label></div>
+          <label>Explanation<textarea name="note" required minLength={4} maxLength={2000} /></label>
+        </FinanceForm></section>}
+      <section className="panel content-panel"><h3>Variance review · {period}</h3>{detail.variances.length ? <ul className="finance-records">
         {detail.variances.map((item) => <li key={item.id}><div><strong>{item.period} · {item.account} / {item.costCenter}</strong>
           <small>{item.createdBy} · {day(item.createdAt)} · Assigned to {item.assigneeName || "nobody"}</small>
           <p>{item.note}</p>{item.resolutionNote && <p><strong>Resolution evidence:</strong> {item.resolutionNote}</p>}</div>
@@ -179,15 +206,17 @@ export function FinanceWorkspace({ detail, view, departmentContext }: {
             <FinanceForm domainId={domainId} operation="resolve-variance" label="Resolve with evidence">
               <input type="hidden" name="id" value={item.id} />
               <label>Resolution evidence<textarea name="evidence" required minLength={4} maxLength={2000} /></label>
-            </FinanceForm>}</li>)}</ul> : <p className="muted">No variance explanations yet.</p>}</section>
-      {detail.canManage && <section className="panel content-panel"><h3>Sign off a period</h3>
+            </FinanceForm>}</li>)}</ul> : <p className="muted">No variance explanations for this period.</p>}</section>
+      {detail.canManage && !signed && <section className="panel content-panel"><h3>Sign off {period}</h3>
         <p className="muted">Requires ledger entries, an approved budget for this period, resolved variances, decided requests, and matched approved spend.</p>
-        <FinanceForm domainId={domainId} operation="close" label="Sign off month">
-          <label>Period<input type="month" name="period" defaultValue={detail.period} required /></label>
+        <FinanceForm key={period} domainId={domainId} operation="close" label="Sign off month">
+          <input type="hidden" name="period" value={period} />
           <label>Sign-off note<textarea name="note" required minLength={4} maxLength={2000} /></label>
         </FinanceForm></section>}
       <section className="panel content-panel"><h3>Signed periods</h3>{detail.closes.length ? <ul className="module-resource-list">
-        {detail.closes.map((item) => <li key={item.id}><strong>{item.period}</strong><small>{item.signedBy} · {day(item.signedAt)}</small><p>{item.note}</p></li>)}</ul>
+        {detail.closes.map((item) => <li key={item.id}><Link href={financeHref("close", item.period)} className="text-link"
+          aria-current={item.period === period ? "location" : undefined}>{item.period}</Link>
+          <small>{item.signedBy} · {day(item.signedAt)}</small><p>{item.note}</p></li>)}</ul>
         : <p className="muted">No periods signed off yet.</p>}</section>
     </>}
     {detail.events.length > 0 && <details className="panel content-panel finance-history"><summary>Activity history</summary>

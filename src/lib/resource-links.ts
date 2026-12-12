@@ -1,14 +1,13 @@
 import { z } from "zod";
 import type { Actor } from "./accounts";
 import { db, transaction } from "./db";
-import { canManageDomain, WorkflowError } from "./workflow";
+import { canManageDomain, canReadDomain, WorkflowError } from "./workflow";
 
 const idSchema = z.string().trim().min(1).max(100);
 function unavailable() { return new WorkflowError("This resource is unavailable or you do not have access.", 404); }
 function department(actor: Actor, domainId: string, manage = false) {
   if (!z.uuid().safeParse(domainId).success || !db().prepare("SELECT 1 FROM domains WHERE id = ?").get(domainId)) throw unavailable();
-  if (manage ? !canManageDomain(actor, domainId) : actor.role !== "function_owner" &&
-    !db().prepare("SELECT 1 FROM domain_memberships WHERE domain_id = ? AND user_id = ?").get(domainId, actor.id)) throw unavailable();
+  if (!(manage ? canManageDomain(actor, domainId) : canReadDomain(actor, domainId))) throw unavailable();
 }
 function agent(actor: Actor, agentId: string, manage = false) {
   const row = db().prepare("SELECT id, domain_id AS domainId FROM agent_definitions WHERE id = ?")

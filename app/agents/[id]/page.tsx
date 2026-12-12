@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { aiProviderAvailable } from "@/lib/ai-provider";
 import { departmentBackHref, departmentBackLabel } from "@/lib/department-navigation";
 import { notFound } from "next/navigation";
 import { Shell } from "@/components/shell";
@@ -19,6 +20,6 @@ export default async function AgentPage({ params, searchParams }: PageProps<"/ag
   return <Shell actor={actor} section="agents">
     <header className="workspace-heading"><div><Link href={departmentBackHref(agent.domainId, "agents", context)} className="text-link">← {departmentBackLabel(context, `${agent.moduleName} agents`)}</Link>
       <h1>{agent.name}</h1><p>{agent.status === "active" ? "Active" : "Draft"}</p></div></header>
-    <AgentWorkspace agent={agent} resources={resources} aiAvailable={Boolean(process.env.OPENAI_API_KEY)} />
+    <AgentWorkspace agent={agent} resources={resources} aiAvailable={aiProviderAvailable()} />
   </Shell>;
 }

@@ -2,15 +2,19 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AgentBuilderDialog } from "@/components/agent-builder";
 import { DepartmentResourceRow } from "@/components/department-resource-row";
+import { formatDate } from "@/components/case-display";
 import { DepartmentSearchForm } from "@/components/department-search-form";
 import { DepartmentSettingsDialog } from "@/components/department-settings-dialog";
 import { Shell } from "@/components/shell";
 import { TemplateDialog } from "@/components/template-dialog";
 import { displayAccountEmail } from "@/lib/account-display";
 import { requestManagerId } from "@/lib/accounts";
+import { aiProviderAvailable } from "@/lib/ai-provider";
 import { agentTemplate } from "@/lib/agent-templates";
 import { listAgents } from "@/lib/agents";
-import { departmentBackHref, departmentQuery, departmentView, withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
+import { listDepartmentMaps } from "@/lib/department-process-maps";
+import { catalogSearch, departmentBackHref, departmentDirectoryHref, departmentQuery, departmentView,
+  withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
 import { financeObjectCatalog, financeToolCatalog } from "@/lib/finance";
 import { moduleDetail } from "@/lib/module-setup";
 import { processTitle } from "@/lib/process";
@@ -21,6 +25,7 @@ import { appTemplateInstallations, domainSettings, WorkflowError } from "@/lib/w
 
 const sections = [
   { id: "apps", label: "Apps" },
+  { id: "processes", label: "Process maps" },
   { id: "library", label: "Library" },
   { id: "agents", label: "Agents" },
 ] as const;
@@ -28,10 +33,10 @@ const sections = [
 export default async function ModulePage({ params, searchParams }: PageProps<"/modules/[id]">) {
   const actor = await requireActor();
   const { id } = await params;
-  const { view, templates, settings, build, from, q, filter: requestedFilter } = await searchParams;
-  const section = departmentView(view) ?? "apps";
+  const { view, templates, settings, build, from, q, filter: requestedFilter, directoryQuery: directorySearch } = await searchParams;
   const settingsSection = settings === "members" ? "members" : "general";
-  const openSettings = settings === "general" || settings === "members";
+  const renameRequested = settings === "rename";
+  const openSettings = settings === "general" || settings === "members" || renameRequested;
   let department;
   let settingsData;
   try {
@@ -40,43 +45,48 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
   } catch (error) { if (error instanceof WorkflowError && error.status === 404) notFound(); throw error; }
 
   const href = `/modules/${id}`;
-  const viewHref = section === "apps" ? href : `${href}?view=${section}`;
+  const views = sections.filter(({ id }) => id !== "processes" || department.canReadMap);
+  const section = views.find(({ id }) => id === departmentView(view))?.id ?? "apps";
+  const directoryQuery = departmentQuery(directorySearch);
+  const viewHref = departmentBackHref(id, section, { directoryQuery });
   const query = departmentQuery(q);
-  const filter = query ? departmentView(requestedFilter) : undefined;
-  const context = { departmentQuery: query, departmentView: section, departmentFilter: filter };
-  const search = query.toLocaleLowerCase();
-  function matches(...values: string[]) {
-    return values.some((value) => value.toLocaleLowerCase().includes(search));
-  }
+  const filter = query ? views.find(({ id }) => id === departmentView(requestedFilter))?.id : undefined;
+  const context = { departmentQuery: query, departmentView: section, departmentFilter: filter, directoryQuery };
+  const matches = catalogSearch(query);
   const canCreateApp = actor.role === "function_owner";
   const canSubmit = Boolean(requestManagerId(actor));
   const apps = department.apps.filter((app) => matches(processTitle(app.name), app.purpose));
+  const maps = department.canReadMap && (query || section === "processes")
+    ? listDepartmentMaps(actor, id).filter((map) => matches(map.name, map.purpose)) : [];
   const tools = department.tools.filter((tool) => matches(tool.name, tool.description));
   const objects = department.objects.filter((object) => matches(object.name, object.description));
   const agents = section === "agents" || query ? listAgents(actor)
-    .filter((agent) => agent.domainId === id && matches(agent.name)) : [];
-  const counts = { apps: apps.length, library: tools.length + objects.length, agents: agents.length };
-  const total = counts.apps + counts.library + counts.agents;
+    .filter((agent) => agent.domainId === id && matches(agent.name, agentTemplate(agent.templateId)?.description ?? "")) : [];
+  const counts = { apps: apps.length, processes: maps.length, library: tools.length + objects.length, agents: agents.length };
+  const total = counts.apps + counts.processes + counts.library + counts.agents;
   const resultCount = filter ? counts[filter] : total;
-  const templateCategory = filter ?? section;
+  const templateCategory = filter === "processes" || section === "processes" ? "apps" : filter ?? section;
 
   const emptyLibrary = !query && section === "library" && !tools.length && !objects.length;
   const openBuilder = !query && section === "agents" && department.canManage && !openSettings && build === "open";
   const templatesDialog = department.canManage && <TemplateDialog key={`${id}:${templateCategory}`}
     department={{ id, name: department.name }} departments={[]}
     installations={appTemplateInstallations(actor).filter((item) => item.domainId === id)}
-    canInstall={canCreateApp} aiAvailable={Boolean(process.env.OPENAI_API_KEY)}
+    canInstall={canCreateApp} aiAvailable={aiProviderAvailable()}
     initialCategory={templateCategory} initiallyOpen={!openSettings && !openBuilder && templates === "open"}
     triggerLabel={emptyLibrary ? "Browse templates" : undefined} returnToAgent={from === "agent"} />;
 
   return <Shell actor={actor} section="modules">
     <header className="workspace-heading department-heading">
       <div className="department-heading-title">
-        <Link className="department-breadcrumb" href="/modules"><span aria-hidden="true">←</span> Departments</Link>
+        <Link className="department-breadcrumb" href={departmentDirectoryHref(directoryQuery)}><span aria-hidden="true">←</span> Departments</Link>
         <h1>{department.name}</h1>
       </div>
       {settingsData && <div className="button-group department-heading-actions">
-        <DepartmentSettingsDialog key={`${id}:${settingsSection}`} department={{ ...settingsData,
+        {department.canManage && <Link className="button button-secondary" href={`/admin/permissions?view=resources&department=${id}`}>
+          Review access
+        </Link>}
+        <DepartmentSettingsDialog key={`${id}:${settingsSection}:${renameRequested}`} actorId={actor.id} renameRequested={renameRequested} department={{ ...settingsData,
             members: settingsData.members.map((member) => ({ ...member, email: displayAccountEmail(member.email) })),
           }}
           library={department.canManage ? {
@@ -89,16 +99,16 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
         {!emptyLibrary && templatesDialog}
       </div>}
     </header>
-    <div className="department-workspace">
+    <div className={`department-workspace${section === "processes" && !query ? " is-processes" : ""}`}>
       <div className="department-resources">
         <DepartmentSearchForm action={href} label="Search this department"
           placeholder="Search this department" query={query} clearHref={viewHref} compact
-          filters={{ view: section === "apps" ? undefined : section, filter }} />
+          filters={{ view: section === "apps" ? undefined : section, filter, directoryQuery }} />
         {query ? <>
           <nav className="department-view-nav department-result-filters" aria-label="Filter search results">
             <Link href={departmentBackHref(id, section, { ...context, departmentFilter: undefined })} scroll={false}
               aria-current={!filter ? "page" : undefined}>All <span>{total}</span></Link>
-            {sections.map((item) => <Link key={item.id}
+            {views.map((item) => <Link key={item.id}
               href={departmentBackHref(id, section, { ...context, departmentFilter: item.id })} scroll={false}
               aria-current={filter === item.id ? "page" : undefined}>{item.label} <span>{counts[item.id]}</span></Link>)}
           </nav>
@@ -109,14 +119,33 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
           </div>
         </> : <div className="department-toolbar">
           <nav className="department-view-nav" aria-label="Department resources">
-            {sections.map((item) => <Link key={item.id} href={item.id === "apps" ? href : `${href}?view=${item.id}`}
+            {views.map((item) => <Link key={item.id} href={departmentBackHref(id, item.id, { directoryQuery })}
               aria-current={section === item.id ? "page" : undefined}>{item.label}</Link>)}
           </nav>
-          {section === "apps" && canCreateApp && <Link className="button button-primary" href={`/processes/new?module=${id}`}>New app</Link>}
+          {section === "apps" && canCreateApp && <Link className="button button-primary"
+            href={withDepartmentContext(`/processes/new?module=${id}`, context)}>New app</Link>}
+          {section === "processes" && department.canReadMap && <Link className="button button-primary"
+            href={withDepartmentContext(`/modules/${id}/maps/new`, context)}>New process map</Link>}
           {section === "agents" && department.canManage && <AgentBuilderDialog key={id}
-            department={{ id, name: department.name }} resources={toolObjectCatalog(actor, id)} initiallyOpen={openBuilder} />}
+            department={{ id, name: department.name }} resources={toolObjectCatalog(actor, id)} initiallyOpen={openBuilder}
+            aiAvailable={aiProviderAvailable()} />}
         </div>}
         <div className="department-resource-groups">
+          {(query ? (!filter || filter === "processes") && counts.processes > 0 : section === "processes" && department.canReadMap) &&
+            <section aria-labelledby="department-processes-title">
+              <h2 id="department-processes-title" className={query ? "department-group-title" : "sr-only"}>Process maps</h2>
+              {!query && <div className="department-process-intro"><p>Map the work your department owns and keep handoffs clear.</p>
+                <Link href="/process-landscape">View organisation process landscape <span aria-hidden="true">→</span></Link></div>}
+              {maps.length ? <div className="department-process-table" role="region" aria-label="Department processes" tabIndex={0}>
+                <table><thead><tr><th scope="col">Process</th><th scope="col">Last edited</th><th scope="col">Status</th></tr></thead>
+                  <tbody>{maps.map((map) => <tr key={map.id}><td><Link href={withDepartmentContext(`/modules/${id}/maps/${map.id}`, context)}>{map.name}</Link>
+                    {map.purpose && <small>{map.purpose}</small>}</td>
+                    <td><time dateTime={map.updatedAt}>{formatDate(map.updatedAt)}</time></td>
+                    <td><span className="department-process-status" data-approved={Boolean(map.approvedVersion)}>
+                      {map.approvedVersion ? `Approved v${map.approvedVersion}` : "Draft"}</span>
+                      {map.hasDraftChanges && map.approvedVersion && <small>Draft changes</small>}</td></tr>)}</tbody></table></div>
+                : <p className="department-empty muted">No processes yet. Create a map of the steps and handoffs your department manages.</p>}
+            </section>}
           {(query ? (!filter || filter === "apps") && counts.apps > 0 : section === "apps") && <section aria-labelledby="department-apps-title">
             <h2 id="department-apps-title" className={query ? "department-group-title" : "sr-only"}>Apps</h2>
             {apps.length ? <ul className="module-resource-list department-resource-list">{apps.map((app) => {
@@ -129,7 +158,7 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
                 status={app.version === null ? { label: "Draft", tone: "draft" } : {
                   label: "Published", tone: "ready", note: `v${app.version}${app.dirty ? " · Draft changes" : ""}`,
                 }}
-                secondary={app.version !== null && app.canEdit ? { label: "Edit app", href: editHref } : undefined} />;
+                secondary={app.version !== null && app.canEdit ? { label: app.dirty ? "Review draft" : "Edit app", href: editHref } : undefined} />;
             })}</ul> : <p className="department-empty muted">{canCreateApp ? "No apps yet. Create one to collect and route requests." :
               "Published request forms will appear here when they’re ready."}</p>}
           </section>}

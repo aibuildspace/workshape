@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { departmentBackHref, departmentBackLabel } from "@/lib/department-navigation";
+import { aiProviderAvailable } from "@/lib/ai-provider";
+import { appRegisterReturn } from "@/lib/app-register";
+import { departmentBackHref, departmentBackLabel, departmentContext } from "@/lib/department-navigation";
 import { notFound } from "next/navigation";
 import { formatTimestamp } from "@/components/case-display";
 import { ProcessEditor } from "@/components/editor";
@@ -11,18 +13,25 @@ export default async function EditProcessPage({ params, searchParams }: PageProp
   const actor = await requireActor();
   const { id } = await params;
   const context = await searchParams;
-  const { from } = context;
+  const { from, saved } = context;
   let record;
   try { record = editableProcess(actor, id); }
   catch (error) { if (error instanceof WorkflowError && error.status === 404) notFound(); throw error; }
-  const { publishedVersion, hasChanges: _hasChanges, ...initial } = record;
+  const { publishedVersion, hasChanges, ...initial } = record;
+  const published = publishedVersion ? publishedProcess(id) : undefined;
   const departmentId = processDomainAssignments([id]).get(id);
+  const register = appRegisterReturn(context, id);
+  const backHref = from === "manage" ? `/manage/${id}` : register?.href ??
+    (departmentId ? departmentBackHref(departmentId, "apps", context) : "/processes");
+  const backLabel = from === "manage" ? "Process health" : register?.label ?? departmentBackLabel(context, "Apps");
   return <Shell actor={actor} section={from === "manage" ? "manage" : "processes"}>
-    <Link className="text-link back-link" href={from === "manage" ? `/manage/${id}` : departmentId ? departmentBackHref(departmentId, "apps", context) : "/processes"}>
-      {from === "manage" ? "← Process health" : `← ${departmentBackLabel(context, "Apps")}`}</Link>
+    <Link className="text-link back-link" href={backHref}>← {backLabel}</Link>
     <ProcessEditor initial={initial} accounts={hrAccounts()} canPublish={actor.role === "function_owner"}
-      aiAvailable={Boolean(process.env.OPENAI_API_KEY)}
-      publishedVersion={publishedVersion} publishedDefinition={publishedVersion ? publishedProcess(id).definition : undefined}
+      aiAvailable={aiProviderAvailable()}
+      returnTo={register ?? (departmentId ? { from: "department", context: departmentContext(context) } : undefined)}
+      publishedVersion={publishedVersion} published={published} hasSavedChanges={hasChanges}
+      initialNotice={saved === "published" && publishedVersion ? `Version ${publishedVersion} is published.` :
+        saved === "draft" ? "Draft saved." : ""}
       ownershipEvents={ownershipHistory(actor, id).map((event) => ({ ...event, when: formatTimestamp(event.changedAt) }))}
       questionHistory={processQuestionHistory(actor, id).map((event) => ({ ...event, when: formatTimestamp(event.resolvedAt) }))}
       questionAssignments={processQuestionAssignments(actor, id).map((assignment) => ({ ...assignment,

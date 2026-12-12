@@ -1,5 +1,6 @@
 import { currentActor } from "@/lib/web-auth";
-import { caseCsv, caseFilters, caseRowsForView } from "@/lib/case-table";
+import { caseCsv } from "@/lib/case-table";
+import { caseRowsForWork, workFilters } from "@/lib/work-queue";
 import { listCases } from "@/lib/workflow";
 
 export async function GET(request: Request) {
@@ -8,9 +9,8 @@ export async function GET(request: Request) {
   const cases = listCases(actor);
   const canReview = actor.role !== "employee" || cases.some((item) => !item.needsAction && !item.isRequester);
   const url = new URL(request.url);
-  const filters = caseFilters({ view: url.searchParams.get("view") ?? undefined,
-    q: url.searchParams.get("q") ?? undefined, status: url.searchParams.get("status") ?? undefined }, canReview);
-  const rows = caseRowsForView(cases, filters);
+  const filters = workFilters(Object.fromEntries(url.searchParams), canReview);
+  const rows = caseRowsForWork(actor, cases, filters);
   return new Response(caseCsv(rows), { headers: {
     "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": `attachment; filename="workshape-${filters.view}-cases.csv"`,

@@ -22,9 +22,7 @@ export function DepartmentResourceRow({ name, href, action = "Open", description
       </div>}
       {children}
     </div>
-    {secondary && <details className="department-resource-menu">
-      <summary>More<span className="sr-only"> actions for {name}</span></summary>
-      <Link className="text-link" href={secondary.href}>{secondary.label}</Link>
-    </details>}
+    {secondary && <Link className="button button-secondary department-resource-action" href={secondary.href}
+      aria-label={`${secondary.label} for ${name}`}>{secondary.label}</Link>}
   </li>;
 }

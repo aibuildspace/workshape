@@ -1,8 +1,106 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { aiActivityKinds } from "./ai-activity-types";
 
 let connection: DatabaseSync | undefined;
+
+const aiTraceColumns = {
+  started_at: "TEXT",
+  model_calls: "TEXT CHECK (model_calls IS NULL OR json_valid(model_calls))",
+  trace_spans: "TEXT CHECK (trace_spans IS NULL OR json_valid(trace_spans))",
+  chat_turn: "INTEGER CHECK (chat_turn IS NULL OR chat_turn > 0)",
+  chat_turn_id: "TEXT",
+  chat_checks: "TEXT CHECK (chat_checks IS NULL OR json_valid(chat_checks))",
+  review_criteria: "TEXT CHECK (review_criteria IS NULL OR json_valid(review_criteria))",
+} as const;
+
+const createAiActivities = `CREATE TABLE IF NOT EXISTS ai_activities (
+  id TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL REFERENCES users(id),
+  kind TEXT NOT NULL CHECK (kind IN (${Object.keys(aiActivityKinds).map((kind) => `'${kind}'`).join(", ")})),
+  resource_id TEXT,
+  model TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('succeeded', 'failed')),
+  duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+  error_category TEXT CHECK (error_category IN ('provider', 'validation', 'other')),
+  review_score INTEGER CHECK (review_score BETWEEN 1 AND 5),
+  review_outcome TEXT CHECK (review_outcome IN ('used', 'not_used')),
+  review_reason TEXT CHECK (review_reason IN ('accuracy', 'completeness', 'relevance', 'clarity', 'other')),
+  created_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  prompt_version TEXT,
+  guidance_reason TEXT CHECK (guidance_reason IN ('accuracy', 'completeness', 'relevance', 'clarity')),
+  draft_check TEXT CHECK (draft_check IN ('passed', 'questions', 'invalid')),
+  ${Object.entries(aiTraceColumns).map(([name, definition]) => `${name} ${definition}`).join(",\n  ")}
+)`;
+
+function migrateAiActivities(database: DatabaseSync) {
+  const columns = () => new Set((database.prepare("PRAGMA table_info(ai_activities)").all() as { name: string }[])
+    .map(({ name }) => name));
+  const existing = columns();
+  if (existing.has("prompt_version") && Object.keys(aiTraceColumns).every((name) => existing.has(name))) return;
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const current = columns();
+    if (!current.has("prompt_version")) {
+      database.exec(`ALTER TABLE ai_activities RENAME TO legacy_ai_activities;
+        ${createAiActivities};
+        INSERT INTO ai_activities (id, actor_id, kind, resource_id, model, status, duration_ms, error_category,
+          review_score, review_outcome, review_reason, created_at, reviewed_at)
+        SELECT id, actor_id, kind, resource_id, model, status, duration_ms, error_category,
+          review_score, review_outcome, review_reason, created_at, reviewed_at
+        FROM legacy_ai_activities ORDER BY rowid;
+        DROP TABLE legacy_ai_activities;
+        CREATE INDEX ai_activities_actor ON ai_activities(actor_id, created_at DESC);`);
+    } else {
+      for (const [name, definition] of Object.entries(aiTraceColumns)) {
+        if (!current.has(name)) database.exec(`ALTER TABLE ai_activities ADD COLUMN ${name} ${definition}`);
+      }
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+const aiProviderTables = {
+  ai_provider_settings: `CREATE TABLE IF NOT EXISTS ai_provider_settings (
+    provider TEXT PRIMARY KEY CHECK (provider IN ('openai', 'jev')),
+    encrypted_key TEXT NOT NULL,
+    key_hint TEXT NOT NULL,
+    updated_by TEXT NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  )`,
+  ai_provider_events: `CREATE TABLE IF NOT EXISTS ai_provider_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL CHECK (provider IN ('openai', 'jev')),
+    actor_id TEXT NOT NULL REFERENCES users(id),
+    action TEXT NOT NULL CHECK (action IN ('saved', 'replaced')),
+    created_at TEXT NOT NULL
+  )`,
+} as const;
+
+function migrateAiProviders(database: DatabaseSync) {
+  const definition = database.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?");
+  const outdated = (table: string) => !(definition.get(table) as { sql: string }).sql.includes("'jev'");
+  if (!Object.keys(aiProviderTables).some(outdated)) return;
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    for (const [table, create] of Object.entries(aiProviderTables)) {
+      if (!outdated(table)) continue;
+      database.exec(`ALTER TABLE ${table} RENAME TO legacy_${table};
+        ${create};
+        INSERT INTO ${table} SELECT * FROM legacy_${table};
+        DROP TABLE legacy_${table};`);
+    }
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
 
 export function db() {
   if (connection) return connection;
@@ -32,6 +130,31 @@ export function db() {
       settings_revision INTEGER NOT NULL DEFAULT 1,
       created_by TEXT NOT NULL REFERENCES users(id),
       created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS dbt_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      yaml TEXT NOT NULL, revision INTEGER NOT NULL,
+      updated_by TEXT NOT NULL REFERENCES users(id), updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS dbt_config_versions (
+      revision INTEGER PRIMARY KEY, yaml TEXT NOT NULL,
+      saved_by TEXT NOT NULL REFERENCES users(id), saved_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS dbt_config_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES users(id), passed INTEGER NOT NULL,
+      report TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS dbt_build_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES users(id),
+      status TEXT NOT NULL CHECK (status IN ('passed', 'failed', 'unavailable', 'blocked')),
+      results TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS dbt_table_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, model_name TEXT NOT NULL, row_id TEXT NOT NULL,
+      column_name TEXT, action TEXT NOT NULL CHECK (action IN ('created', 'updated')),
+      actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS domain_memberships (
       domain_id TEXT NOT NULL REFERENCES domains(id),
@@ -323,6 +446,53 @@ export function db() {
       PRIMARY KEY (source_id, target_id),
       CHECK (source_id <> target_id)
     );
+    CREATE TABLE IF NOT EXISTS department_process_maps (
+      domain_id TEXT PRIMARY KEY REFERENCES domains(id),
+      draft TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      approved_version INTEGER,
+      approved_revision INTEGER,
+      updated_by TEXT NOT NULL REFERENCES users(id),
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS department_process_map_versions (
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      version INTEGER NOT NULL,
+      definition TEXT NOT NULL,
+      approved_by TEXT NOT NULL REFERENCES users(id),
+      approved_at TEXT NOT NULL,
+      PRIMARY KEY (domain_id, version)
+    );
+    CREATE TABLE IF NOT EXISTS department_flow_maps (
+      id TEXT PRIMARY KEY,
+      domain_id TEXT NOT NULL REFERENCES domains(id),
+      draft TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      approved_version INTEGER,
+      approved_revision INTEGER,
+      updated_by TEXT NOT NULL REFERENCES users(id),
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS department_flow_maps_domain ON department_flow_maps(domain_id, updated_at);
+    CREATE TABLE IF NOT EXISTS department_flow_map_versions (
+      map_id TEXT NOT NULL REFERENCES department_flow_maps(id),
+      version INTEGER NOT NULL,
+      definition TEXT NOT NULL,
+      approved_by TEXT NOT NULL REFERENCES users(id),
+      approved_at TEXT NOT NULL,
+      PRIMARY KEY (map_id, version)
+    );
+    CREATE TABLE IF NOT EXISTS department_map_links (
+      id TEXT PRIMARY KEY,
+      source_map_id TEXT NOT NULL REFERENCES department_flow_maps(id) ON DELETE CASCADE,
+      target_map_id TEXT NOT NULL REFERENCES department_flow_maps(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      updated_by TEXT NOT NULL REFERENCES users(id),
+      updated_at TEXT NOT NULL,
+      UNIQUE (source_map_id, target_map_id),
+      CHECK (source_map_id <> target_map_id)
+    );
+    CREATE INDEX IF NOT EXISTS department_map_links_target ON department_map_links(target_map_id);
     CREATE TABLE IF NOT EXISTS process_ownership_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       process_id TEXT NOT NULL REFERENCES processes(id),
@@ -471,7 +641,130 @@ export function db() {
       actor_id TEXT NOT NULL REFERENCES users(id), note TEXT NOT NULL, created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS finance_events_scope ON finance_events(domain_id, id);
+    ${createAiActivities};
+    CREATE INDEX IF NOT EXISTS ai_activities_actor ON ai_activities(actor_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS ai_draft_learning (
+      actor_id TEXT PRIMARY KEY REFERENCES users(id),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    );
+    CREATE TABLE IF NOT EXISTS ai_chat_learning (
+      actor_id TEXT PRIMARY KEY REFERENCES users(id),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    );
+    CREATE TABLE IF NOT EXISTS ai_chat_benchmarks (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT NOT NULL REFERENCES users(id),
+      model TEXT NOT NULL,
+      prompt_version TEXT NOT NULL,
+      suite_version TEXT NOT NULL,
+      guidance TEXT NOT NULL CHECK (guidance IN ('accuracy', 'completeness', 'relevance', 'clarity')),
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      results_json TEXT CHECK (results_json IS NULL OR json_valid(results_json))
+    );
+    CREATE INDEX IF NOT EXISTS ai_chat_benchmarks_actor ON ai_chat_benchmarks(actor_id, started_at DESC);
+    CREATE TABLE IF NOT EXISTS ai_chat_regression_reviews (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES ai_chat_benchmarks(id),
+      reviewer_id TEXT NOT NULL REFERENCES users(id),
+      decision TEXT NOT NULL CHECK (decision IN ('accepted', 'follow_up')),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ai_chat_regression_reviews_run
+      ON ai_chat_regression_reviews(run_id, reviewer_id);
+    ${aiProviderTables.ai_provider_settings};
+    ${aiProviderTables.ai_provider_events};
+    CREATE TABLE IF NOT EXISTS ai_model_routing (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      default_model TEXT,
+      fast_model TEXT,
+      reasoning_model TEXT,
+      revision INTEGER NOT NULL CHECK (revision >= 1),
+      updated_by TEXT NOT NULL REFERENCES users(id),
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_jev_pilot (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      model TEXT,
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+      report TEXT CHECK (report IS NULL OR json_valid(report)),
+      revision INTEGER NOT NULL CHECK (revision >= 1),
+      updated_by TEXT NOT NULL REFERENCES users(id),
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_jev_calibration_runs (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT NOT NULL REFERENCES users(id),
+      model TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'stopped')),
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      report TEXT CHECK (report IS NULL OR json_valid(report))
+    );
+    CREATE INDEX IF NOT EXISTS ai_jev_calibration_actor ON ai_jev_calibration_runs(actor_id, started_at DESC);
+    CREATE TABLE IF NOT EXISTS ai_jev_tuning_runs (
+      id TEXT PRIMARY KEY,
+      actor_id TEXT NOT NULL REFERENCES users(id),
+      status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'stopped')),
+      started_at TEXT NOT NULL,
+      report TEXT CHECK (report IS NULL OR json_valid(report))
+    );
+    CREATE INDEX IF NOT EXISTS ai_jev_tuning_actor ON ai_jev_tuning_runs(actor_id, started_at DESC);
+    CREATE TABLE IF NOT EXISTS ai_jev_tuning_selection (
+      actor_id TEXT PRIMARY KEY REFERENCES users(id),
+      run_id TEXT REFERENCES ai_jev_tuning_runs(id),
+      revision INTEGER NOT NULL CHECK (revision >= 1)
+    );
   `);
+  migrateAiActivities(database);
+  migrateAiProviders(database);
+  database.exec(`CREATE TABLE IF NOT EXISTS ai_chat_evaluation_cases (
+    id TEXT PRIMARY KEY,
+    actor_id TEXT NOT NULL REFERENCES users(id),
+    trace_id TEXT NOT NULL UNIQUE REFERENCES ai_activities(id),
+    name TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    history TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(history)),
+    expected_question TEXT CHECK (expected_question IN ('department', 'managed_department', 'app', 'scope')),
+    fixture TEXT NOT NULL CHECK (fixture IN ('empty', 'sample')),
+    answer_match TEXT NOT NULL CHECK (answer_match IN ('contains', 'exact')),
+    expected_text TEXT NOT NULL,
+    navigation TEXT NOT NULL CHECK (navigation IN ('any', 'none', 'work_queue', 'equipment_app')),
+    created_at TEXT NOT NULL,
+    CHECK (expected_text <> '' OR navigation <> 'any')
+  );
+  CREATE INDEX IF NOT EXISTS ai_chat_evaluation_cases_actor ON ai_chat_evaluation_cases(actor_id, created_at DESC);`);
+  const evaluationCaseColumns = () => new Set((database.prepare("PRAGMA table_info(ai_chat_evaluation_cases)").all() as { name: string }[])
+    .map(({ name }) => name));
+  const caseColumns = evaluationCaseColumns();
+  if (!caseColumns.has("history") || !caseColumns.has("expected_question")) {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const lockedColumns = evaluationCaseColumns();
+      if (!lockedColumns.has("history"))
+        database.exec("ALTER TABLE ai_chat_evaluation_cases ADD COLUMN history TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(history))");
+      if (!lockedColumns.has("expected_question"))
+        database.exec("ALTER TABLE ai_chat_evaluation_cases ADD COLUMN expected_question TEXT CHECK (expected_question IN ('department', 'managed_department', 'app', 'scope'))");
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  const benchmarkHasCase = () => (database.prepare("PRAGMA table_info(ai_chat_benchmarks)").all() as { name: string }[])
+    .some(({ name }) => name === "evaluation_case_id");
+  if (!benchmarkHasCase()) {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      if (!benchmarkHasCase()) database.exec("ALTER TABLE ai_chat_benchmarks ADD COLUMN evaluation_case_id TEXT REFERENCES ai_chat_evaluation_cases(id)");
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  database.exec(`CREATE INDEX IF NOT EXISTS ai_chat_benchmarks_case
+    ON ai_chat_benchmarks(actor_id, evaluation_case_id, started_at DESC) WHERE evaluation_case_id IS NOT NULL`);
   const domainColumns = database.prepare("PRAGMA table_info(domains)").all() as { name: string }[];
   if (!domainColumns.some((column) => column.name === "description"))
     database.exec("ALTER TABLE domains ADD COLUMN description TEXT NOT NULL DEFAULT ''");
@@ -599,6 +892,13 @@ export function db() {
     (agent_id, object_id, role, required, added_by, added_at)
     SELECT id, 'contracts', 'input', 1, created_by, updated_at FROM agent_definitions
     WHERE template_id = 'contract-obligations'`).run();
+  database.prepare(`INSERT OR IGNORE INTO department_flow_maps
+    (id, domain_id, draft, revision, approved_version, approved_revision, updated_by, updated_at)
+    SELECT domain_id, domain_id, draft, revision, approved_version, approved_revision, updated_by, updated_at
+    FROM department_process_maps`).run();
+  database.prepare(`INSERT OR IGNORE INTO department_flow_map_versions
+    (map_id, version, definition, approved_by, approved_at)
+    SELECT domain_id, version, definition, approved_by, approved_at FROM department_process_map_versions`).run();
   database.prepare(`INSERT OR IGNORE INTO agent_object_links
     (agent_id, object_id, role, required, added_by, added_at)
     SELECT id, 'obligations', 'output', 1, created_by, updated_at FROM agent_definitions

@@ -7,14 +7,14 @@ import { z } from "zod";
 import { authenticate, changePassword, createSession, PasswordError, revokeSession, sessionDuration, type Actor } from "@/lib/accounts";
 import { assignProcessDomain, assignProcessQuestion, createDomain, decideCase, delegateCase, provisionAccount, readNotification, resolveProcessQuestion, searchDomainMemberCandidates, setDomainMember,
   revokeCaseDelegation, revokeProcessQuestionAssignment, saveDefinition, setAppTemplateInstalled,
-  submitRequest, updateDomainSettings, updateProcessLink, WorkflowError } from "@/lib/workflow";
+  submitRequest, updateDomainSettings, updateProcessLink, DepartmentSettingsConflictError, RequestFormVersionError, WorkflowError } from "@/lib/workflow";
 import { currentWebSession, requireActor, sessionCookie, testProfileCookie } from "@/lib/web-auth";
 import { displayAccountEmail } from "@/lib/account-display";
 import { testProfileActor, testProfileCookieValue } from "@/lib/test-profiles";
 import type { EditorInput } from "@/lib/process";
 import { createDirectoryPerson, setDirectoryPersonArchived, updateDirectoryPerson, updateEmployeeRecord } from "@/lib/organisation";
 import { approveWorkspaceTemplate, setModulePlacement } from "@/lib/module-setup";
-import { approveProposal, createAgent, reviewProposal, saveAgent, saveProposal, type ObligationInput } from "@/lib/agents";
+import { approveProposal, createAgent, reviewProposal, reviseReturnedProposal, saveAgent, saveProposal, type ObligationInput } from "@/lib/agents";
 import { setAgentResourceLink, setToolObjectLink } from "@/lib/resource-links";
 
 export async function changeToolObjectAttachment(input: {
@@ -52,6 +52,12 @@ export async function saveContractAgent(id: string, input: {
 export async function addManualObligation(agentId: string, sourceId: string, obligation: ObligationInput) {
   const actor = await requireActor();
   try { return { proposed: saveProposal(actor, agentId, sourceId, [obligation], "manual") }; }
+  catch (error) { return { error: message(error) }; }
+}
+
+export async function resubmitAgentProposal(agentId: string, runId: string, obligations: ObligationInput[]) {
+  const actor = await requireActor();
+  try { return { proposed: reviseReturnedProposal(actor, agentId, runId, obligations) }; }
   catch (error) { return { error: message(error) }; }
 }
 
@@ -190,7 +196,9 @@ export async function addAppDomain(name: string) {
 export async function saveDomainSettings(input: { domainId: string; revision: number; name: string; description: string }) {
   const actor = await requireActor();
   try { return { saved: updateDomainSettings(actor, input) }; }
-  catch (error) { return { error: message(error) }; }
+  catch (error) {
+    return { error: message(error), latest: error instanceof DepartmentSettingsConflictError ? error.latest : undefined };
+  }
 }
 
 export async function changeDomainMember(input: {
@@ -295,7 +303,7 @@ export async function changeProcessLink(input: { sourceId: string; targetId: str
 export async function sendRequest(
   processId: string, version: number, requestKey: string, requesterId: string, fromHome: boolean,
   _state: ActionState, data: FormData,
-): Promise<ActionState> {
+): Promise<ActionState & { latestFormVersion?: number }> {
   const actor = await requireActor();
   if (actor.id !== requesterId) return { error: "Your active profile changed. Reopen this form to continue." };
   const answers = Object.fromEntries(
@@ -306,7 +314,8 @@ export async function sendRequest(
   try {
     ({ id } = submitRequest(actor, { processId, version, answers, requestKey }));
   } catch (error) {
-    return { error: message(error) };
+    return { error: message(error),
+      latestFormVersion: error instanceof RequestFormVersionError ? error.currentVersion : undefined };
   }
   redirect(`/cases/${id}${fromHome === true ? "?from=home" : ""}`);
 }

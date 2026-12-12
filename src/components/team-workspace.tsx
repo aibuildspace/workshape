@@ -1,22 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
+import Form from "next/form";
+import { catalogSearch, withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { teamMutation } from "../../app/team/[id]/actions";
 import type { actionWorkspace, documentWorkspace } from "@/lib/team-tools";
+import { documentFilters, teamActionHref } from "@/lib/team-views";
 
 type Actions = ReturnType<typeof actionWorkspace>;
 type Documents = ReturnType<typeof documentWorkspace>;
 const dateTime = new Intl.DateTimeFormat("en-AU", { dateStyle: "medium", timeStyle: "short",
   timeZone: "Australia/Sydney" });
+const dueDateFormat = new Intl.DateTimeFormat("en-AU", { dateStyle: "medium", timeZone: "UTC" });
+const actionViews = [
+  { id: "open", label: "Open" },
+  { id: "mine", label: "Assigned to me" },
+  { id: "overdue", label: "Overdue" },
+  { id: "done", label: "Completed" },
+] as const;
 
-function ActionCard({ domainId, item, people, canManage }: { domainId: string;
-  item: Actions["actions"][number]; people: Actions["people"]; canManage: boolean }) {
+function ActionCard({ domainId, item, people, canManage, overdue, onSaved }: { domainId: string;
+  item: Actions["actions"][number]; people: Actions["people"]; canManage: boolean; overdue: boolean;
+  onSaved: (message: string) => void }) {
   const router = useRouter();
   const [note, setNote] = useState("");
-  const [assigneeId, setAssigneeId] = useState(item.assigneeId);
+  const [assignment, setAssignment] = useState({ id: item.assigneeId, revision: item.revision });
+  const assigneeId = assignment.revision === item.revision ? assignment.id : item.assigneeId;
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
   function change(operation: "complete" | "reopen" | "assign") {
@@ -25,17 +36,25 @@ function ActionCard({ domainId, item, people, canManage }: { domainId: string;
       const result = await teamMutation(domainId, "change-action", { id: item.id,
         expectedRevision: item.revision, operation, note, assigneeId: operation === "assign" ? assigneeId : null });
       if (result.error) { setError(result.error); return; }
-      setNote(""); router.refresh();
+      setNote("");
+      onSaved(operation === "complete" ? `Completed ${item.title}.` : operation === "reopen" ?
+        `Reopened ${item.title}.` : `Reassigned ${item.title}.`);
+      router.refresh();
     });
   }
-  return <article className="panel content-panel team-item">
-    <div className="team-item-head"><div><h3>{item.title}</h3><p className="muted">{item.assigneeName} · {item.dueDate || "No due date"}</p></div>
-      <span className="team-status">{item.status === "done" ? "Done" : "Open"}</span></div>
+  return <article id={`action-${item.id}`} tabIndex={-1} className="panel content-panel team-item">
+    <div className="team-item-head"><div><h3>{item.title}</h3><p className="muted">
+      {item.isMine ? "Assigned to you" : item.assigneeName} · {item.dueDate ?
+        <time dateTime={item.dueDate}>{dueDateFormat.format(new Date(`${item.dueDate}T00:00:00Z`))}</time> : "No due date"}
+    </p></div>
+      <span className="team-status" data-overdue={overdue}>{item.status === "done" ? "Completed" : overdue ? "Overdue" : "Open"}</span></div>
     {item.details && <p>{item.details}</p>}
     {item.status === "open" && (item.canComplete || canManage) && <div className="team-item-controls">
-      {canManage && <label>Assignee<select value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)}>
+      {canManage && <label>Assignee<select value={assigneeId} disabled={pending}
+        onChange={(event) => setAssignment({ id: event.target.value, revision: item.revision })}>
+        {!people.some((person) => person.id === item.assigneeId) && <option value={item.assigneeId} disabled>{item.assigneeName} (former member)</option>}
         {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
-      <label>Note or completion evidence<textarea value={note} maxLength={2000} onChange={(event) => setNote(event.target.value)}
+      <label>Note or completion evidence<textarea value={note} maxLength={2000} disabled={pending} onChange={(event) => setNote(event.target.value)}
         placeholder="What was done? Include a reference if one exists." /></label>
       <div className="button-group">{canManage && assigneeId !== item.assigneeId && <button type="button" className="button button-secondary"
         disabled={pending} onClick={() => change("assign")}>Assign</button>}
@@ -52,43 +71,72 @@ function ActionCard({ domainId, item, people, canManage }: { domainId: string;
   </article>;
 }
 
-export function ActionTracker({ domainId, detail }: { domainId: string; detail: Actions }) {
+export function ActionTracker({ domainId, detail, actionId, departmentContext }: {
+  domainId: string; detail: Actions; actionId?: string; departmentContext: DepartmentSearch;
+}) {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [details, setDetails] = useState("");
-  const [assigneeId, setAssigneeId] = useState(detail.people[0]?.id || "");
+  const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const [saved, setSaved] = useState<{ id: string; message: string } | null>(null);
+  const [viewOverride, setView] = useState<(typeof actionViews)[number]["id"] | null>(null);
+  const [query, setQuery] = useState("");
   const [pending, start] = useTransition();
+  const createPanel = useRef<HTMLDetailsElement>(null);
+  const target = detail.actions.find(({ id }) => id === actionId);
+  const view = viewOverride ?? (target?.status === "done" ? "done" : "open");
+  const matches = catalogSearch(query);
+  const isOverdue = (item: Actions["actions"][number]) =>
+    item.status === "open" && item.dueDate !== null && item.dueDate < detail.today;
+  const visible = detail.actions.filter((item) => matches(item.title, item.details, item.assigneeName) &&
+    (view === "done" ? item.status === "done" :
+      item.status === "open" && (view !== "mine" || item.isMine) && (view !== "overdue" || isOverdue(item))));
   function create(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setMessage("");
+    event.preventDefault(); setError(""); setSaved(null);
     start(async () => {
       const result = await teamMutation(domainId, "create-action", { title, details, assigneeId,
         dueDate: dueDate || null });
-      if (result.error) { setError(result.error); return; }
-      setTitle(""); setDetails(""); setDueDate(""); setMessage("Action assigned."); router.refresh();
+      if (!result.createdId) { setError(result.error || "Could not assign this action."); return; }
+      setTitle(""); setDetails(""); setDueDate(""); setAssigneeId("");
+      setQuery(""); setView("open"); setSaved({ id: result.createdId, message: "Action assigned." });
+      if (createPanel.current) createPanel.current.open = false;
+      router.refresh();
     });
   }
   return <div className="team-workspace">
-    <section className="panel content-panel"><h2>New action</h2>
-      <p className="muted">Department members can see these actions. The assignee or a department admin can record completion.</p>
+    <details className="panel content-panel team-create" open={!detail.actions.length} ref={createPanel}>
+      <summary>New action</summary>
+      <p className="muted">Department members can see actions and their history.</p>
       <form className="agent-form" onSubmit={create}><label>What needs doing?<input required minLength={2} maxLength={160}
         value={title} onChange={(event) => setTitle(event.target.value)} /></label>
         <label>Details<textarea maxLength={2000} value={details} onChange={(event) => setDetails(event.target.value)} /></label>
         <div className="agent-fields"><label>Assign to<select required value={assigneeId}
-          onChange={(event) => setAssigneeId(event.target.value)}>{detail.people.map((person) =>
+          onChange={(event) => setAssigneeId(event.target.value)}><option value="">Choose an assignee</option>{detail.people.map((person) =>
             <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
           <label>Due date<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label></div>
         {error && <p className="form-error" role="alert">{error}</p>}
-        {message && <p className="notice" role="status">{message}</p>}
         <button className="button button-primary" disabled={pending || !assigneeId}>{pending ? "Adding…" : "Assign action"}</button></form>
-    </section>
-    <section aria-labelledby="team-actions-heading"><h2 id="team-actions-heading">Actions <span className="team-count">{detail.actions.length}</span></h2>
-      {detail.actions.length ? <div className="team-items">{detail.actions.map((item) =>
+    </details>
+    <section aria-labelledby="team-actions-heading"><div className="team-action-toolbar">
+      <h2 id="team-actions-heading">Actions <span className="team-count">{visible.length}</span></h2>
+      <input type="search" aria-label="Search actions" value={query} maxLength={100}
+        onChange={(event) => setQuery(event.target.value)} placeholder="Search title, details, or assignee" />
+    </div>
+      <div className="workspace-views team-action-views" role="group" aria-label="Filter actions">
+        {actionViews.map(({ id, label }) => <button type="button" key={id} aria-pressed={view === id}
+          onClick={() => { setView(id); setSaved(null); }}>{label}</button>)}
+      </div>
+      {saved && <p className="notice" role="status">{saved.message}{" "}
+        <Link className="text-link" href={withDepartmentContext(teamActionHref(domainId, saved.id), departmentContext)}
+          onNavigate={() => { setView(null); setQuery(""); }}>View action</Link></p>}
+      {visible.length ? <div className="team-items">{visible.map((item) =>
         <ActionCard key={item.id} domainId={domainId} item={item} people={detail.people}
-          canManage={detail.domain.canManage} />)}</div> :
-        <p className="muted">No actions yet. Assign one above to start tracking work.</p>}</section>
+          canManage={detail.domain.canManage} overdue={isOverdue(item)}
+          onSaved={(message) => setSaved({ id: item.id, message })} />)}</div> :
+        <p className="muted team-list-empty" role="status">{detail.actions.length ? "No actions match this view." : "No actions yet."}</p>}
+      </section>
   </div>;
 }
 
@@ -267,28 +315,26 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
   const router = useRouter();
   const selected = detail.selected;
   const view = registryMode ? "registry" : "documents";
-  const documentHref = (id: string) => withDepartmentContext(`/team/${domainId}?view=${view}&document=${id}`, departmentContext);
+  const { query = "", filter = "active" } = detail.listOptions ?? {};
+  const base = `/team/${domainId}`;
+  const listParams = new URLSearchParams({ status: filter });
+  if (query) listParams.set("q", query);
+  const clearParams = new URLSearchParams({ view, status: "active" });
+  if (selected) clearParams.set("document", selected.id);
+  const documentHref = (id: string) => {
+    const params = new URLSearchParams({ view, document: id, status: filter });
+    if (query) params.set("q", query);
+    return withDepartmentContext(`${base}?${params}#document-details`, departmentContext);
+  };
   const current = selected?.versions[0];
   const previous = selected?.versions[1];
   const [comment, setComment] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState(selected?.archivedAt ? "archived" : "active");
   const [pending, start] = useTransition();
-  const visible = detail.documents.filter((item) => {
-    if (registryMode && filter === "active" && item.archivedAt) return false;
-    if (registryMode && filter === "archived" && !item.archivedAt) return false;
-    if (registryMode && filter === "overdue" && (item.archivedAt || !item.reviewDueDate ||
-      item.reviewDueDate >= detail.today)) return false;
-    if (registryMode && filter === "due" && (item.archivedAt || !item.reviewDueDate ||
-      item.reviewDueDate < detail.today || item.reviewDueDate > detail.dueSoonThrough)) return false;
-    if (registryMode && ["pending", "approved", "returned"].includes(filter) && item.status !== filter) return false;
-    const term = search.trim().toLocaleLowerCase();
-    return !registryMode || !term || [item.title, item.referenceCode, item.category, item.ownerName || "", item.description]
-      .some((value) => value.toLocaleLowerCase().includes(term));
-  });
+  const canReview = detail.domain.canManage && !selected?.archivedAt && current?.status === "pending";
+  const reviewingOutsideList = selected && !detail.documents.some(({ id }) => id === selected.id);
   function mutate(operation: "comment" | "review-document", decision?: "approved" | "returned") {
     if (!selected || !current) return;
     setError(""); setMessage("");
@@ -304,32 +350,45 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
     });
   }
   return <div className="team-workspace">
-    <section className="panel content-panel"><h2>{registryMode ? "Register a document" : "Add a document"}</h2>
-      <p className="muted">Department members can read files and comments. A department admin approves or returns each version. PDF, Word, Excel, CSV, and text files up to 5 MB are supported.</p>
+    <details className="panel content-panel team-create" open={!detail.documentCount}>
+      <summary>{registryMode ? "Register a document" : "Add a document"}</summary>
+      <p className="muted">PDF, Word, Excel, CSV, and text files up to 5 MB. Department members can read files and comments.</p>
       <DocumentUpload domainId={domainId} documentId={null} expectedVersion={null} title=""
         registryMode={registryMode} owners={detail.owners} aiAvailable={aiAvailable}
         onSaved={(id) => { router.push(documentHref(id)); router.refresh(); }} />
-    </section>
-    <div className="team-document-grid"><section className="panel content-panel"><div className="team-item-head"><h2>Documents <span className="team-count">{detail.documents.length}</span></h2>
-      {registryMode && <a className="text-link" href={`/api/team-documents/${domainId}/registry`}>Export CSV</a>}</div>
-      {registryMode && <div className="registry-filters"><label>Search documents<input type="search" value={search}
-        onChange={(event) => setSearch(event.target.value)} placeholder="Title, reference, category, owner" /></label>
-        <label>Show<select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="active">Active</option>
-          <option value="overdue">Overdue</option><option value="due">Due soon</option>
-          <option value="pending">Pending review</option><option value="approved">Approved</option>
-          <option value="returned">Returned</option><option value="archived">Archived</option>
-          <option value="all">All</option></select></label></div>}
-      {visible.length ? <ul className="module-resource-list">{visible.map((item) => <li key={item.id}>
-        <Link className="text-link" aria-current={selected?.id === item.id ? "true" : undefined}
+    </details>
+    <div className="team-document-grid"><section id="document-list" tabIndex={-1} className="panel content-panel">
+      <div className="team-item-head"><h2>Documents <span className="team-count">{detail.documents.length}</span></h2>
+      {registryMode && <a className="text-link" href={`/api/team-documents/${domainId}/registry?${listParams}`}>Export CSV</a>}</div>
+      <Form action={base} role="search" aria-label="Find documents" className="registry-filters">
+        <input type="hidden" name="view" value={view} />
+        {selected && <input type="hidden" name="document" value={selected.id} />}
+        {Object.entries(departmentContext).map(([name, value]) => value && <input key={name} type="hidden" name={name} value={value} />)}
+        <label>Search documents<input key={query} type="search" name="q" defaultValue={query} maxLength={100}
+          placeholder={registryMode ? "Title, reference, category, owner" : "Document title or file name"} /></label>
+        <label>Status<select key={filter} name="status" defaultValue={filter}>
+          {documentFilters.filter((entry) => registryMode || !("registryOnly" in entry)).map(({ id, label }) =>
+            <option key={id} value={id}>{label}</option>)}</select></label>
+        <div className="button-group">
+          <button className="button button-secondary">Filter documents</button>
+          {(query || filter !== "active") && <Link className="text-link" href={withDepartmentContext(`${base}?${clearParams}`, departmentContext)}>Clear</Link>}
+        </div>
+      </Form>
+      {detail.documents.length ? <ul className="module-resource-list team-document-list">{detail.documents.map((item) => <li key={item.id}
+        data-current={selected?.id === item.id}>
+        <Link className="text-link" aria-current={selected?.id === item.id ? "page" : undefined}
           href={documentHref(item.id)}>{item.title}</Link>
         <small>{registryMode && item.referenceCode ? `${item.referenceCode} · ` : ""}Version {item.currentVersion} · {item.archivedAt ? "archived" : item.status}
           {registryMode && item.category ? ` · ${item.category}` : ""}{registryMode && item.ownerName ? ` · ${item.ownerName}` : ""}
           {registryMode && item.reviewDueDate ? ` · Review ${item.reviewDueDate}` : ""}</small>
-      </li>)}</ul> : <p className="muted">{detail.documents.length ? "No documents match these filters." :
-        registryMode ? "No documents yet. Register one above." : "No documents yet. Add one above for review."}</p>}</section>
-      {selected && current && <section className="panel content-panel team-document-detail"><div className="team-item-head"><div>
+      </li>)}</ul> : <p className="muted team-list-empty" role="status">
+        {detail.documentCount ? "No documents match these filters." : "No documents yet."}</p>}</section>
+      {selected && current ? <section id="document-details" tabIndex={-1} className="panel content-panel team-document-detail">
+        <a className="text-link team-list-back" href="#document-list">← Documents</a>
+        <div className="team-item-head"><div>
         <h2>{selected.title}</h2><p className="muted">Version {current.version} · {current.filename} · uploaded by {current.uploadedBy}</p></div>
         <span className="team-status">{selected.archivedAt ? "archived" : current.status}</span></div>
+        {reviewingOutsideList && <p className="field-hint">This document is outside the current filters.</p>}
         {registryMode && <RegistryDetails key={`${selected.id}:${selected.metadataRevision}`} domainId={domainId} detail={detail} />}
         <p><a className="text-link" href={`/api/team-documents/${domainId}/${selected.id}/${current.version}`}>Download original</a></p>
         {current.reviewedBy && <p className="notice">{current.status === "approved" ? "Approved" : "Returned"} by {current.reviewedBy}
@@ -339,7 +398,7 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
           {previous && <div><h3>Previous · v{previous.version}</h3><pre tabIndex={0} className="agent-source-text">{previous.text}</pre></div>}
           <div><h3>Current · v{current.version}</h3><pre tabIndex={0} className="agent-source-text">{current.text}</pre></div>
         </div>
-        {detail.domain.canManage && !selected.archivedAt && current.status === "pending" && <div className="team-review-controls">
+        {canReview && <div className="team-review-controls">
           <h3>Review this version</h3><label>Decision note<textarea value={note} maxLength={1000}
             onChange={(event) => setNote(event.target.value)} placeholder="Explain what to change if returning this version." /></label>
           <div className="button-group"><button type="button" className="button button-primary" disabled={pending}
@@ -364,6 +423,6 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
             <p><a className="text-link" href={`/api/team-documents/${domainId}/${selected.id}/${version.version}`}>Download original</a></p>
             {version.reviewNote && <p>{version.reviewNote}</p>}
             {version.comments.map((item, index) => <p key={index}>{item.author}: {item.text}</p>)}</li>)}</ol></details>}
-      </section>}</div>
+      </section> : detail.documents.length > 0 && <p className="muted team-choose-document">Select a document to open its latest version.</p>}</div>
   </div>;
 }

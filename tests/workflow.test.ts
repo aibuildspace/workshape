@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { accountByEmail, createAccount, roles, type Actor } from "../src/lib/accounts";
 import { db } from "../src/lib/db";
-import type { EditorInput } from "../src/lib/process";
+import { retainRequestAnswers, type EditorInput } from "../src/lib/process";
 import { assignProcessQuestion, assignedProcessQuestion, caseDetail, decideCase, editableProcess, listAssignedProcessQuestions,
   listAccounts, listCases, listNotifications, ownershipHistory, processQuestionAssignments, processQuestionHistory,
   provisionAccount, publishedProcess, readNotification, requestStatus, resolveProcessQuestion,
-  revokeProcessQuestionAssignment, saveDefinition, submitRequest } from "../src/lib/workflow";
+  RequestFormVersionError, revokeProcessQuestionAssignment, saveDefinition, submitRequest } from "../src/lib/workflow";
 
 process.env.WORKSHAPE_DB = ":memory:";
 
@@ -103,8 +103,29 @@ test("published routes, case permissions, idempotent submissions, and pinned ver
   assert.equal(saveDefinition(owner, edited, true).version, 2);
   assert.equal(publishedProcess(id).definition.fields[0].label, "Updated location");
   assert.equal(caseDetail(employee, exception.id).definition.fields[0].label, "Location");
-  assert.throws(() => submitRequest(employee, { ...intake, requestKey: randomUUID() }), /version is unavailable/);
+  assert.throws(() => submitRequest(employee, { ...intake, requestKey: randomUUID() }),
+    (error) => error instanceof RequestFormVersionError && error.status === 409 && error.currentVersion === 2);
   assert.deepEqual(submitRequest(employee, intake), { id: routine.id, created: false });
+});
+
+test("refreshing intake retains only answers to compatible fields", () => {
+  const previous: EditorInput["draft"]["fields"] = [
+    { key: "details", label: "Details", type: "text", required: false, options: [] },
+    { key: "destination", label: "Office", type: "select", required: false, options: ["Sydney", "Perth"] },
+    { key: "specification", label: "Model", type: "text", required: false, options: [] },
+    { key: "date", label: "Start date", type: "text", required: false, options: [] },
+    { key: "notes", label: "Notes", type: "textarea", required: false, options: [] },
+  ];
+  const current: typeof previous = [
+    { ...previous[0], required: true },
+    { ...previous[1], options: ["Sydney", "Brisbane"] },
+    { ...previous[2], label: "Manufacturer" },
+    { ...previous[3], type: "date" },
+  ];
+  const answers = { details: "Laptop", destination: "Perth", specification: "M1", date: "2027-01-24", notes: "Sample" };
+  assert.deepEqual(retainRequestAnswers(previous, current, answers), { details: "Laptop" });
+  assert.deepEqual(retainRequestAnswers(previous, current, { ...answers, destination: "Sydney" }),
+    { details: "Laptop", destination: "Sydney" });
 });
 
 test("only the function owner can list and create accounts", () => {

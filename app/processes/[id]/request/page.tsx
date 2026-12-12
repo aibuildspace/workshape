@@ -6,6 +6,7 @@ import { RequestForm } from "@/components/forms";
 import { RequestPreview } from "@/components/request-preview";
 import { Shell } from "@/components/shell";
 import { accountById, requestManagerId } from "@/lib/accounts";
+import { appRegisterReturn } from "@/lib/app-register";
 import { processTitle } from "@/lib/process";
 import { requireActor } from "@/lib/web-auth";
 import { processDomainAssignments, publishedProcess, WorkflowError } from "@/lib/workflow";
@@ -22,15 +23,18 @@ export default async function IntakePage({ params, searchParams }: PageProps<"/p
   const managerId = requestManagerId(actor);
   const managerName = managerId ? accountById(managerId)?.name : undefined;
   const departmentId = processDomainAssignments([id]).get(id);
+  const register = appRegisterReturn(context, id);
+  const backHref = fromHome ? "/" : register?.href ?? (departmentId ? departmentBackHref(departmentId, "apps", context) : "/processes");
+  const backLabel = fromHome ? "Home" : register?.label ?? departmentBackLabel(context, "Apps");
   return <Shell actor={actor} section="processes">
-    <Link href={fromHome ? "/" : departmentId ? departmentBackHref(departmentId, "apps", context) : "/processes"} className="text-link back-link">← {fromHome ? "Home" : departmentBackLabel(context, "Apps")}</Link>
+    <Link href={backHref} className="text-link back-link">← {backLabel}</Link>
     <header className="intake-heading">
       <h1>{processTitle(process.definition.name)}</h1>
       <p>{process.definition.purpose}</p>
     </header>
     <section className="panel content-panel narrow-panel" aria-label={managerName ? "Request form" : "Form preview"}>
       {managerName
-        ? <RequestForm processId={id} version={process.version} requestKey={randomUUID()} requesterId={actor.id}
+        ? <RequestForm key={`${actor.id}:${id}`} processId={id} version={process.version} requestKey={randomUUID()} requesterId={actor.id}
             fromHome={fromHome}
             definition={process.definition} hrReviewerName={process.hrReviewerName} managerName={managerName} />
         : <>

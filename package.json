@@ -13,6 +13,7 @@
     "start": "next start --hostname 127.0.0.1",
     "check": "next typegen && tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
+    "ai:calibrate": "node --env-file-if-exists=.env --import tsx scripts/chat-score-calibration.ts",
     "account": "node --env-file-if-exists=.env --import tsx scripts/account.ts",
     "backup": "node --env-file-if-exists=.env --import tsx scripts/backup.ts",
     "mcp:stdio": "node --env-file-if-exists=.env scripts/mcp-stdio.mjs"
@@ -30,6 +31,7 @@
     "pdf-parse": "^2.4.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

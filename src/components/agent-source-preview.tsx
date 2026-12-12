@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { documentTools, type SourceStructure } from "@/lib/document-tools";
 
 export type AgentSource = { id: string; filename: string; uploadedAt: string };
 
-export function AgentSourcePreview({ agentId, source, quote, onQuote }: {
-  agentId: string; source: AgentSource; quote?: string; onQuote?: (quote: string) => void;
+export function AgentSourcePreview({ agentId, source, evidence, onQuote, back }: {
+  agentId: string; source: AgentSource; evidence?: { quote: string }; onQuote?: (quote: string) => void;
+  back?: { label: string; onClick: () => void };
 }) {
+  const preview = useRef<HTMLElement>(null);
+  const match = useRef<HTMLElement>(null);
   const [result, setResult] = useState<{ text?: string; structure?: SourceStructure | null; error?: string }>({});
   const [attempt, setAttempt] = useState(0);
   const [selectionError, setSelectionError] = useState("");
@@ -27,6 +30,13 @@ export function AgentSourcePreview({ agentId, source, quote, onQuote }: {
     return () => controller.abort();
   }, [agentId, source.id, attempt]);
 
+  useEffect(() => {
+    if (!evidence) return;
+    preview.current?.scrollIntoView({ block: "nearest" });
+    preview.current?.focus({ preventScroll: true });
+    match.current?.scrollIntoView({ block: "nearest" });
+  }, [evidence, result]);
+
   function copyQuote() {
     const selection = window.getSelection()?.toString().trim() ?? "";
     if (!selection || !result.text?.includes(selection)) {
@@ -41,9 +51,11 @@ export function AgentSourcePreview({ agentId, source, quote, onQuote }: {
     onQuote?.(selection);
   }
 
+  const quote = evidence?.quote;
   const position = quote && result.text ? result.text.indexOf(quote) : -1;
   const found = Boolean(quote && position >= 0);
-  return <aside className="panel content-panel agent-source-preview" id="agent-source" tabIndex={-1} aria-labelledby="agent-source-heading">
+  return <aside ref={preview} className="panel content-panel agent-source-preview" id="agent-source" tabIndex={-1} aria-labelledby="agent-source-heading">
+    {back && <button type="button" className="text-link agent-inline-action agent-evidence-back" onClick={back.onClick}>{back.label}</button>}
     <h2 id="agent-source-heading">Source evidence</h2>
     <div className="agent-source-file"><strong>{source.filename}</strong>
       <a className="text-link" href={`/api/agents/${agentId}/sources/${source.id}`}>Download original</a></div>
@@ -54,9 +66,7 @@ export function AgentSourcePreview({ agentId, source, quote, onQuote }: {
       }}>Retry preview</button></> : result.text ? <>
       {quote && <p className="field-hint" role="status">{found ? "Matching quote highlighted below." : "This quote was not found verbatim in the source."}</p>}
       <pre tabIndex={0} aria-label="Extracted source text" className="agent-source-text">{quote && found ?
-        <>{result.text.slice(0, position)}<mark ref={(element) => {
-          element?.scrollIntoView({ block: "nearest" });
-        }}>{quote}</mark>{result.text.slice(position + quote.length)}</> : result.text}</pre>
+        <>{result.text.slice(0, position)}<mark ref={match}>{quote}</mark>{result.text.slice(position + quote.length)}</> : result.text}</pre>
       {onQuote && <button type="button" className="button button-secondary" onMouseDown={(event) => event.preventDefault()}
         onClick={copyQuote}>Use selected quote</button>}
       {selectionError && <p className="form-error" role="alert">{selectionError}</p>}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import ExcelJS from "exceljs";
 import { accountByEmail, createAccount } from "../src/lib/accounts";
-import { agentDetail, agentExtractionContext, approveProposal, createAgent, listAgents, listPendingAgentReviews, listReturnedAgentFeedback, reviewProposal, saveAgent, saveProposal,
+import { agentDetail, agentExtractionContext, approveProposal, createAgent, listAgents, listPendingAgentReviews, listReturnedAgentFeedback, reviewProposal, reviseReturnedProposal, saveAgent, saveProposal,
   readSourceStructure, saveSource, sourceForAgent } from "../src/lib/agents";
 import { contractObligationsSkill } from "../src/lib/agent-skills";
 import { convertSourceFile, extractDocument } from "../src/lib/document-input";
@@ -86,6 +86,41 @@ test("contract agent setup, source access, and approval stay inside the departme
   assert.equal(listReturnedAgentFeedback(member).length, 0);
   assert.throws(() => approveProposal(admin, agent.id, run.id, [item]), /already been handled/);
   assert.throws(() => agentDetail(outsider, agent.id), /unavailable/);
+});
+
+test("a contributor can revise a returned proposal without closing other feedback on the same source", () => {
+  const owner = account("revision-owner", "function_owner");
+  const contributor = account("revision-contributor", "employee");
+  const colleague = account("revision-colleague", "employee");
+  const outsider = account("revision-outsider", "employee");
+  const department = createDomain(owner, "Proposal revisions");
+  setDomainMember(owner, department.id, contributor.id, "user");
+  setDomainMember(owner, department.id, colleague.id, "user");
+  const agent = createAgent(owner, { templateId: "contract-obligations", domainId: department.id,
+    name: "Read terms", instructions: "" });
+  saveAgent(owner, agent.id, { expectedRevision: 1, name: "Read terms", instructions: "", activate: true });
+  const evidence = "The supplier must audit and report each month.";
+  const source = saveSource(contributor, agent.id, { filename: "terms.txt", mediaType: "text/plain", text: evidence, bytes: Buffer.from(evidence) });
+  const item = { title: "Run audit", details: "Complete a monthly audit.", evidence, dueDate: null, owner: null };
+  const second = { ...item, title: "Submit report" };
+  const returned = saveProposal(contributor, agent.id, source.id, [item, second], "manual");
+  const other = saveProposal(contributor, agent.id, source.id, [second], "manual");
+  reviewProposal(owner, agent.id, returned.id, "returned", "Clarify the audit steps.");
+  reviewProposal(owner, agent.id, other.id, "returned", "Clarify the report owner.");
+  const revisedItems = [{ ...item, details: "Complete the audit before preparing the report." }, second];
+  assert.throws(() => reviseReturnedProposal(colleague, agent.id, returned.id, revisedItems), /unavailable/);
+  assert.throws(() => reviseReturnedProposal(outsider, agent.id, returned.id, revisedItems), /unavailable/);
+  assert.throws(() => reviseReturnedProposal(contributor, agent.id, returned.id, []), /1 to 25 obligations/);
+  const revised = reviseReturnedProposal(contributor, agent.id, returned.id, revisedItems);
+  const runs = agentDetail(contributor, agent.id).runs;
+  const current = runs.find(({ id }) => id === revised.id);
+  assert.equal(current?.source_id, source.id);
+  assert.deepEqual(current?.proposal, revisedItems);
+  assert.ok(runs.find(({ id }) => id === returned.id)?.addressedAt);
+  assert.equal(runs.find(({ id }) => id === other.id)?.addressedAt, null);
+  assert.deepEqual(runs.find(({ id }) => id === returned.id)?.proposal, [item, second]);
+  assert.throws(() => reviseReturnedProposal(contributor, agent.id, returned.id, revisedItems), /no longer awaiting revision/);
+  assert.equal(approveProposal(owner, agent.id, revised.id, revisedItems).count, 2);
 });
 
 test("agent setup applies chosen skill tools and placed resources", () => {

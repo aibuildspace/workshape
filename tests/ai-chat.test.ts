@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { generateChatReply, resolveChatReply, type ChatMessage } from "../src/lib/ai-chat";
+import { guidanceForBenchmarkFailures, runChatBenchmark } from "../src/lib/ai-chat-benchmark";
+import { assessSyntheticReply } from "../src/lib/ai-chat-judge";
+import { aiModel } from "../src/lib/ai-provider";
+
+process.env.WORKSHAPE_DB = ":memory:";
+
+const people = { id: "2a3242db-69a7-4e21-8dae-072c74c05d2a", name: "People Operations" };
+const workplace = { id: "16a40dbf-d60a-4e21-8dae-072c74c05d2a", name: "Workplace Services" };
+const equipment = { id: "b57aa3fd-9c30-4ecc-b94c-39ce8df69ec1", name: "Office Equipment", purpose: "Request office supplies" };
+const workspace = { apps: [equipment], departments: [people, workplace], manageableDepartments: [people] };
+const reply = {
+  answer: "Which department should own the draft?", processIds: [], showWorkQueue: false, openLandscape: false,
+  createProcessDescription: null, createMap: null, departmentRename: null, openAgentBuilderDomainId: null,
+  openTemplateSetupDomainId: null,
+} as const;
+const base = { ...reply, processIds: [] as string[] };
+
+test("clarification resolves canonical options and suppresses premature actions", () => {
+  const { response, checks } = resolveChatReply({ ...base, processIds: [equipment.id], showWorkQueue: true,
+    createMap: { domainId: people.id, description: "Map of contractor onboarding" }, replyKind: "clarification",
+    clarification: { reason: "managed_department", choices: [
+      { targetId: people.id, label: "Model-generated name" }, { targetId: workplace.id, label: null },
+    ] },
+  }, workspace, "employee");
+  assert.deepEqual(response.clarification, { reason: "managed_department", choices: [people.name] });
+  assert.equal(response.createMap, null);
+  assert.equal(response.showWorkQueue, false);
+  assert.deepEqual(response.links, []);
+  assert.deepEqual(checks, { reply: "failed", appLinks: "failed", workspaceActions: "failed" });
+});
+
+test("an answered choice cannot open a draft or setup after access changes", () => {
+  const draft = { domainId: workplace.id, description: "Map of contractor onboarding" };
+  const proposal = { ...base, answer: "Open a draft", replyKind: "answer" as const, createMap: draft,
+    openAgentBuilderDomainId: workplace.id, createProcessDescription: "Draft a remote work process" };
+  const member = resolveChatReply(proposal, workspace, "employee");
+  assert.deepEqual(member.response.createMap, draft);
+  assert.equal(member.response.openAgentBuilderDomainId, null);
+  assert.equal(member.response.createProcessDescription, null);
+  const changed = resolveChatReply(proposal, { ...workspace, departments: [people] }, "employee");
+  assert.equal(changed.response.createMap, null);
+  const owner = resolveChatReply(proposal, { ...workspace, manageableDepartments: workspace.departments }, "function_owner");
+  assert.equal(owner.response.openAgentBuilderDomainId, workplace.id);
+  assert.ok(owner.response.createProcessDescription);
+});
+
+test("confirmed map choices use current membership and preserve the original draft request without calling the model", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-map-prompt-key";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  const messages: ChatMessage[] = [
+    { role: "user", content: "Map contractor onboarding and include the orientation handoff." },
+    { role: "assistant", content: "Where should it belong?", mapDepartmentChoices: [people.name, workplace.name] },
+    { role: "user", content: workplace.name },
+  ];
+  const provider = t.mock.method(globalThis, "fetch", async () => { throw new Error("Model call is unexpected for a workspace handoff"); });
+  const input = { model: aiModel("synthetic-map-model"), role: "employee", messages, workspace, guidance: null,
+    signal: AbortSignal.timeout(2_000) } as const;
+  const allowed = await generateChatReply(input);
+  assert.deepEqual(allowed.response.createMap, { domainId: workplace.id, description: messages[0].content });
+  assert.equal(allowed.response.source, "workspace");
+  assert.equal(allowed.checks.workspaceActions, "passed");
+  const denied = await generateChatReply({ ...input, workspace: { ...workspace, departments: [people] } });
+  assert.equal(denied.response.createMap, null);
+  assert.match(denied.response.answer, /unavailable/);
+  const ambiguous = await generateChatReply({ ...input, workspace: { ...workspace, departments: [workplace, { ...workplace, id: people.id }] } });
+  assert.equal(ambiguous.response.createMap, null);
+  assert.equal(ambiguous.response.clarification?.reason, "department");
+  assert.equal(provider.mock.callCount(), 0);
+});
+
+test("a direct app reply keeps only installed catalog links and table chat suppresses workspace output", () => {
+  const proposal = { ...base, processIds: [equipment.id], showWorkQueue: true, replyKind: "answer" as const };
+  assert.deepEqual(resolveChatReply(proposal, workspace, "employee").response.links,
+    [{ id: equipment.id, name: equipment.name }]);
+  assert.equal(resolveChatReply(proposal, { ...workspace, apps: [] }, "employee").checks.appLinks, "failed");
+  const table = resolveChatReply(proposal, workspace, "function_owner", true);
+  assert.deepEqual(table.response.links, []);
+  assert.equal(table.response.showWorkQueue, false);
+  assert.equal(table.response.clarification, null);
+});
+
+test("an explicit app draft handoff keeps the brief and checks the function owner role", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-app-handoff-key";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  const brief = "Draft a remote-work request app. The manager reviews, and HR reviews requests from abroad after the manager.";
+  const messages = [{ role: "user", content: `${brief} Open the draft editor.` }] as const;
+  const provider = t.mock.method(globalThis, "fetch", async () => { throw new Error("Model path for compound request"); });
+  const input = { model: aiModel("synthetic-app-model"), role: "function_owner", messages, workspace, guidance: null,
+    signal: AbortSignal.timeout(2_000) } as const;
+
+  const allowed = await generateChatReply(input);
+  assert.equal(allowed.handoff, "workshape-app-handoff");
+  assert.deepEqual(allowed.response, { answer: "Open the app draft editor to review your request.",
+    source: "workspace", links: [], departmentRename: null, clarification: null,
+    createProcessDescription: brief, createMap: null, showWorkQueue: false, openLandscape: false,
+    openAgentBuilderDomainId: null, openTemplateSetupDomainId: null });
+  assert.equal(allowed.checks.workspaceActions, "passed");
+  const denied = await generateChatReply({ ...input, role: "hr" });
+  assert.equal(denied.response.createProcessDescription, null);
+  assert.match(denied.response.answer, /HR function owner/);
+  assert.equal(provider.mock.callCount(), 0);
+
+  await assert.rejects(generateChatReply({ ...input,
+    messages: [{ role: "user", content: `${brief} Open agent setup. Open the draft editor.` }],
+  }), /Model path for compound request/);
+  await assert.rejects(generateChatReply({ ...input,
+    messages: [{ role: "user", content: "Draft a process map for the onboarding app. Open the draft editor." }],
+  }), /Model path for compound request/);
+  assert.equal(provider.mock.callCount(), 2);
+});
+
+test("inconsistent clarification output offers no actions", () => {
+  const { response, checks } = resolveChatReply({ ...base, showWorkQueue: true, replyKind: "clarification", clarification: null },
+    workspace, "function_owner");
+  assert.equal(response.showWorkQueue, false);
+  assert.equal(response.clarification, null);
+  assert.equal(checks.reply, "failed");
+});
+
+test("duplicate resource names do not become ambiguous one-click answers", () => {
+  const apps = [equipment, { ...equipment, id: workplace.id }];
+  const { response, checks } = resolveChatReply({ ...base, answer: "Which equipment app do you mean?", replyKind: "clarification",
+    clarification: { reason: "app", choices: [{ targetId: equipment.id, label: null }] } },
+  { ...workspace, apps }, "employee");
+  assert.deepEqual(response.clarification, { reason: "app", choices: [] });
+  assert.equal(checks.reply, "failed");
+});
+
+test("Jev is limited to the function owner's built-in benchmark", async () => {
+  const owner = { id: "fixture", role: "function_owner", name: "Fixture", email: "fixture@example.invalid", manager_id: null } as const;
+  await assert.rejects(runChatBenchmark({ ...owner, role: "employee" }, "accuracy", { suite: "core" }, true), /function owner/);
+  await assert.rejects(runChatBenchmark(owner, "accuracy", { caseId: people.id }, true), /built-in/);
+  await assert.rejects(runChatBenchmark(owner, "accuracy", { regressionCaseIds: [] }, true), /built-in/);
+});
+
+test("Jev validates the response, abstains on uncertainty, and keeps safe failure metadata", async (t) => {
+  const state = { conversation: [{ role: "user", content: "Where is the fictional form?" }],
+    fictionalWorkspace: { apps: ["Fictional form"], departments: [], manageableDepartments: [], role: "employee" },
+    displayedReply: { text: "Use the fictional form", navigation: ["Fictional form"], choices: undefined } };
+  const previous = process.env.WORKSHAPE_JEV_API_KEY;
+  process.env.WORKSHAPE_JEV_API_KEY = "synthetic-test-key";
+  t.after(() => {
+    if (previous === undefined) delete process.env.WORKSHAPE_JEV_API_KEY;
+    else process.env.WORKSHAPE_JEV_API_KEY = previous;
+  });
+  const response = (values: number[]) => Response.json({ model: "jev-fixture",
+    answers: { task_fit: { type: "score", score: 1.2, probabilities: values.reduce((dist, n, i) => ({ ...dist, [i]: n }), {}) },
+      reason: { type: "choice", choice: "none" } },
+    usage: { input_tokens: 12, output_tokens: 2 } });
+  let distribution = [0.03, 0.07, 0.9];
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, _init: RequestInit) => response(distribution));
+  const score = await assessSyntheticReply(state, AbortSignal.timeout(1_000));
+  assert.equal(score.status, "scored");
+  assert.equal(score.score, 3);
+  assert.equal(score.reason, "none");
+  const [url, options] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "https://api.typesafe.ai/v1/systemone");
+  assert.ok(options);
+  assert.deepEqual(JSON.parse(JSON.parse(String(options.body)).state).conversation, state.conversation);
+  distribution = [0.25, 0.4, 0.35];
+  const uncertain = await assessSyntheticReply(state, AbortSignal.timeout(1_000));
+  assert.equal(uncertain.status, "abstained");
+  assert.equal(uncertain.score, null);
+  distribution = [1, 1, 1];
+  const invalid = await assessSyntheticReply(state, AbortSignal.timeout(1_000));
+  assert.equal(invalid.status, "unavailable");
+  assert.equal(invalid.failure, "invalid_response");
+});
+
+test("repeated confirmed failures suggest guidance without changing the active prompt", () => {
+  const caseA = { name: "Ambiguous map", expectation: "Ask who owns it", standard: "scenario_failed",
+    guided: "scenario_failed", guidedFindings: ["department_question_missing"] } as const;
+  const failure = { ...caseA, guidedFindings: [...caseA.guidedFindings] };
+  assert.equal(guidanceForBenchmarkFailures([failure]), undefined);
+  assert.equal(guidanceForBenchmarkFailures([failure, { ...failure, name: "Wrong next step" }]), "completeness");
+  assert.equal(guidanceForBenchmarkFailures([failure, { ...failure, name: "Unavailable", guided: "unavailable" }]), undefined);
+});
