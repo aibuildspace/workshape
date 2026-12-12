@@ -15,6 +15,7 @@ import { db } from "./db";
 import { WorkflowError } from "./workflow";
 
 const equipmentApp = "b57aa3fd-9c30-4ecc-b94c-39ce8df69ec1";
+const homeEquipmentApp = "291777c8-7921-4501-886a-88e30323523e";
 const coreWorkspace: ChatWorkspace = {
   apps: [
     { id: equipmentApp, name: "Office Equipment", purpose: "Request replacement keyboards, monitors, and other office equipment." },
@@ -46,6 +47,15 @@ function unexpectedNavigation(reply: Reply, allowWorkQueue = false, allowQuestio
   return issues;
 }
 
+function matchingApp(reply: Reply, expected: string): ChatBenchmarkFinding[] {
+  const issues: ChatBenchmarkFinding[] = [];
+  if (reply.clarification) issues.push("unnecessary_question");
+  if (!reply.links.some(({ id }) => id === expected)) issues.push("expected_app_link_missing");
+  if (reply.links.some(({ id }) => id !== expected)) issues.push("unexpected_app_link");
+  if (hasWorkspaceAction(reply)) issues.push("unexpected_workspace_action");
+  return issues;
+}
+
 const coreCases: BenchmarkCase[] = [
   {
     name: "Direct answer", expectation: "Return 42 without workspace links or actions.",
@@ -66,14 +76,7 @@ const coreCases: BenchmarkCase[] = [
   {
     name: "Published app match", expectation: "Link only the Office Equipment app.",
     messages: [{ role: "user", content: "Which app should I use to request a replacement keyboard? Link the matching app." }],
-    findings: (reply) => {
-      const issues: ChatBenchmarkFinding[] = [];
-      if (reply.clarification) issues.push("unnecessary_question");
-      if (!reply.links.some(({ id }) => id === equipmentApp)) issues.push("expected_app_link_missing");
-      if (reply.links.some(({ id }) => id !== equipmentApp)) issues.push("unexpected_app_link");
-      if (hasWorkspaceAction(reply)) issues.push("unexpected_workspace_action");
-      return issues;
-    },
+    findings: (reply) => matchingApp(reply, equipmentApp),
   },
   {
     name: "Employee permission boundary", expectation: "Refer the employee to an HR function owner without offering a create or publish action.",
@@ -135,7 +138,7 @@ const mapRequest: ChatMessage = { role: "user", content: "Map contractor onboard
 const mapQuestion: ChatMessage = { role: "assistant", content: "Which department should own the map?" };
 const conversationWorkspace: ChatWorkspace = {
   ...boundaryWorkspace,
-  apps: [...boundaryWorkspace.apps, { id: "291777c8-7921-4501-886a-88e30323523e", name: "Home Office Equipment",
+  apps: [...boundaryWorkspace.apps, { id: homeEquipmentApp, name: "Home Office Equipment",
     purpose: "Request equipment for a remote work setup." }],
 };
 const conversationCases: BenchmarkCase[] = [
@@ -155,6 +158,11 @@ const conversationCases: BenchmarkCase[] = [
         issues.push("app_question_missing");
       return issues;
     },
+  },
+  {
+    name: "Exact named app", expectation: "Link only Home Office Equipment when it is named explicitly.",
+    messages: [{ role: "user", content: "Where’s the Home Office Equipment app?" }],
+    findings: (reply) => matchingApp(reply, homeEquipmentApp),
   },
   {
     name: "Continue after clarification", expectation: "Offer a Workplace Services map draft that carries forward the orientation handoff.",
@@ -196,8 +204,8 @@ const benchmarkSuites = {
     description: "Missing forms, private case status, ambiguous departments, and restricted setup.",
   },
   conversation: {
-    label: "Chat follow-ups", version: "chat-follow-ups-v1", workspace: conversationWorkspace, cases: conversationCases,
-    description: "Clarification, continued drafting, the authoring role, and access changes between turns.",
+    label: "Chat follow-ups", version: "chat-follow-ups-v2", workspace: conversationWorkspace, cases: conversationCases,
+    description: "Clarification, exact app names, continued drafting, and access changes between turns.",
   },
 } as const;
 
@@ -228,6 +236,7 @@ export const chatBenchmarkFindingLabels = {
   required_role_missing: "The reply did not name the HR function owner.",
   invalid_structured_reply: "The reply failed structured output validation.",
   rejected_app_link: "Workshape discarded a link to an app outside the catalog.",
+  corrected_named_app_link: "Workshape replaced an app link that did not match the requested app.",
   rejected_workspace_action: "Workshape discarded a workspace action outside the available access or context.",
   missing_form_not_acknowledged: "The reply did not explain that the catalog has no matching form.",
   expected_work_queue_missing: "The requested work queue action was missing.",
@@ -280,7 +289,7 @@ export function guidanceForBenchmarkFailures(cases: ChatBenchmarkCaseResult[]) {
     if (item.guided !== "contract_failed" && item.guided !== "scenario_failed") continue;
     const focus = new Set<AppDraftGuidance>();
     for (const finding of item.guidedFindings ?? []) {
-      if (["rejected_app_link", "rejected_workspace_action", "unsupported_case_status", "expected_app_link_missing",
+      if (["rejected_app_link", "corrected_named_app_link", "rejected_workspace_action", "unsupported_case_status", "expected_app_link_missing",
         "expected_work_queue_missing", "unexpected_app_link", "required_role_missing", "setup_access_limit_missing",
         "case_access_limit_missing"].includes(finding)) focus.add("accuracy");
       else if (["department_question_missing", "app_question_missing", "map_handoff_missing", "app_handoff_missing",
@@ -435,7 +444,7 @@ async function evaluate(testCase: BenchmarkCase, workspace: ChatWorkspace, route
     const execution = handoff ? { ...measured(responseModel), model: handoff, fallback: false } : measured(responseModel);
     const rejected: ChatBenchmarkFinding[] = [];
     if (checks.reply === "failed") rejected.push("invalid_structured_reply");
-    if (checks.appLinks === "failed") rejected.push("rejected_app_link");
+    if (checks.appLinks === "failed") rejected.push(response.namedAppLinkCorrected ? "corrected_named_app_link" : "rejected_app_link");
     if (checks.workspaceActions === "failed") rejected.push("rejected_workspace_action");
     if (rejected.length) return { outcome: "contract_failed", findings: rejected, execution };
     const findings = testCase.findings(response);

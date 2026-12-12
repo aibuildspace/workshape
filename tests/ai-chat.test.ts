@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { accountByEmail, createAccount } from "../src/lib/accounts";
 import { generateChatReply, resolveChatReply, type ChatMessage } from "../src/lib/ai-chat";
-import { guidanceForBenchmarkFailures, runChatBenchmark } from "../src/lib/ai-chat-benchmark";
+import { guidanceForBenchmarkFailures, latestChatBenchmark, runChatBenchmark } from "../src/lib/ai-chat-benchmark";
 import { assessSyntheticReply } from "../src/lib/ai-chat-judge";
 import { aiModel } from "../src/lib/ai-provider";
 
@@ -10,6 +11,7 @@ process.env.WORKSHAPE_DB = ":memory:";
 const people = { id: "2a3242db-69a7-4e21-8dae-072c74c05d2a", name: "People Operations" };
 const workplace = { id: "16a40dbf-d60a-4e21-8dae-072c74c05d2a", name: "Workplace Services" };
 const equipment = { id: "b57aa3fd-9c30-4ecc-b94c-39ce8df69ec1", name: "Office Equipment", purpose: "Request office supplies" };
+const homeEquipment = { id: "291777c8-7921-4501-886a-88e30323523e", name: "Home Office Equipment", purpose: "Request equipment for home" };
 const workspace = { apps: [equipment], departments: [people, workplace], manageableDepartments: [people] };
 const reply = {
   answer: "Which department should own the draft?", processIds: [], showWorkQueue: false, openLandscape: false,
@@ -81,6 +83,56 @@ test("a direct app reply keeps only installed catalog links and table chat suppr
   assert.deepEqual(table.response.links, []);
   assert.equal(table.response.showWorkQueue, false);
   assert.equal(table.response.clarification, null);
+});
+
+test("an exact named lookup replaces incompatible links and prose using the current published catalog", () => {
+  const catalog = { ...workspace, apps: [equipment, homeEquipment] };
+  const lookup = "Where’s the Home Office Equipment app?";
+  const proposal = { ...base, answer: "Choose Office Equipment.", processIds: [equipment.id], openLandscape: true };
+  for (const processIds of [[equipment.id], [equipment.id, homeEquipment.id], [people.id]]) {
+    const { response, checks } = resolveChatReply({ ...proposal, processIds }, catalog, "employee", false, lookup);
+    assert.deepEqual(response.links, [{ id: homeEquipment.id, name: homeEquipment.name }]);
+    assert.equal(response.answer, "Open “Home Office Equipment” to start your request.");
+    assert.equal(response.namedAppLinkCorrected, true);
+    assert.equal(response.openLandscape, false);
+    assert.equal(checks.appLinks, "failed");
+    assert.equal(checks.workspaceActions, "failed");
+  }
+  const correct = resolveChatReply({ ...proposal, processIds: [homeEquipment.id], openLandscape: false }, catalog, "employee", false, lookup);
+  assert.equal(correct.response.source, "ai");
+  assert.equal(correct.checks.appLinks, "passed");
+  assert.equal(resolveChatReply(proposal, catalog, "employee", true, lookup).response.links.length, 0);
+  for (const [input, updated] of [
+    ["Which form works for a replacement monitor?", catalog],
+    ["Find Home Office Equipment and compare it with the office app.", catalog],
+    [lookup, workspace],
+    [lookup, { ...catalog, apps: [...catalog.apps, { ...homeEquipment, id: people.id }] }],
+  ] as const) {
+    assert.equal(resolveChatReply(proposal, updated, "employee", false, input).response.namedAppLinkCorrected, undefined);
+  }
+});
+
+test("the chat benchmark names a corrected app link as a model failure", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-app-link-key";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  t.mock.method(globalThis, "fetch", async (_url: string, request: RequestInit) => {
+    const { model } = JSON.parse(String(request.body));
+    const output = { ...base, answer: "Use Office Equipment.", processIds: [equipment.id], replyKind: "answer", clarification: null };
+    return Response.json({ id: "wrong_app_response", created_at: 1, model, status: "completed",
+      output: [{ id: "wrong_app_message", type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify(output), annotations: [] }] }],
+      usage: { input_tokens: 30, output_tokens: 20, total_tokens: 50 } });
+  });
+  const email = "named-app@example.invalid";
+  createAccount({ email, name: "Named app benchmark", role: "employee", password: "Synthetic fixture password 201" });
+  const caller = accountByEmail(email)!;
+  await runChatBenchmark(caller, "accuracy", { suite: "conversation" });
+  const result = latestChatBenchmark(caller, { suite: "conversation" })?.cases.find(({ name }) => name === "Exact named app");
+  assert.ok(result);
+  assert.equal(result.standard, "contract_failed");
+  assert.deepEqual(result.standardFindings, ["corrected_named_app_link"]);
+  assert.deepEqual(result.guidedFindings, ["corrected_named_app_link"]);
 });
 
 test("an explicit app draft handoff keeps the brief and checks the function owner role", async (t) => {

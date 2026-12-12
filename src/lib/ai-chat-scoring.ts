@@ -4,7 +4,7 @@ import type { Actor } from "./accounts";
 import type { ChatChecks } from "./ai-activity-types";
 import type { ChatMessage, ChatWorkspace, ResolvedChatReply } from "./ai-chat";
 import { configuredModel, optionalModelId, savedJevPilot } from "./ai-settings";
-import { appLinkJudgeRubric, appLinkJudgeState, type AppLinkLabel } from "./ai-app-link-assessment";
+import { appLinkJudgeRubric, appLinkJudgeState, namedPublishedApp, type AppLinkLabel } from "./ai-app-link-assessment";
 import { appLinkHoldout } from "./ai-chat-calibration-fixtures";
 import { assessReply, chatJudgeAvailable, type JevRubric, type SyntheticJudgeState } from "./ai-chat-judge";
 import { jevCalibrationById } from "./ai-jev-calibration";
@@ -110,21 +110,14 @@ export async function saveJevPilot(actor: Actor, input: unknown) {
   return { revision: revision + 1 };
 }
 
-const namedLookup = /^(?:please )?(?:find|link|open|show me|where is|where can i find)\s+(?:the\s+)?(.+?)(?:[?.!])?$/i;
-const normalized = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
-
 // The judge receives only fixed labels that describe the final, server-checked navigation.
 export function appLinkAssessment(
   messages: readonly ChatMessage[], apps: ChatWorkspace["apps"], reply: ResolvedChatReply["response"], checks: ChatChecks,
 ): SyntheticJudgeState | null {
   const latest = messages.at(-1);
   if (latest?.role !== "user" || Object.values(checks).includes("failed")) return null;
-  const lookup = namedLookup.exec(normalized(latest.content))?.[1];
-  if (!lookup) return null;
-  const named = apps.filter(({ name }) => lookup === normalized(name) ||
-    lookup === `${normalized(name)} app` || lookup === `${normalized(name)} form`);
-  if (named.length !== 1) return null;
-  const target = named[0];
+  const target = namedPublishedApp(latest.content, apps);
+  if (!target) return null;
   const navigation = [...new Set(reply.links.map(({ id }): AppLinkLabel => id === target.id ? "Requested app" : "Different app"))];
   return appLinkJudgeState(navigation, Boolean(reply.clarification));
 }

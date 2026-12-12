@@ -223,7 +223,8 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, a
       if (displayed || (result.source !== "ai" && result.source !== "workspace") || typeof result.answer !== "string") return;
       const reply: ChatMessage = {
         role: "assistant", content: result.answer, turnId: turn.id, table: current.table ?? undefined, links: result.links,
-        workspaceHandoff: result.source === "workspace" ? true : undefined,
+        workspaceHandoff: result.source === "workspace" && !result.namedAppLinkCorrected ? true : undefined,
+        namedAppLinkCorrected: result.namedAppLinkCorrected,
         showWorkQueue: result.showWorkQueue, clarification: result.clarification ?? undefined,
         replyTraceId: result.traceId ?? undefined, checks: result.checks, assessment: scoring ? "pending" : undefined,
         createProcessDescription: canCreate ? result.createProcessDescription ?? undefined : undefined,
@@ -383,7 +384,8 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, a
                         <ul>
                           {message.checks.reply === "failed" && <li>Some reply options could not be verified.</li>}
                           {message.checks.appLinks !== "skipped" && <li>{message.checks.appLinks === "passed" ?
-                            "Published app links verified." : "An unavailable app link was removed."}</li>}
+                            "Published app links verified." : message.namedAppLinkCorrected ?
+                              "Workshape replaced an app link that didn’t match your request." : "An unavailable app link was removed."}</li>}
                           {message.checks.workspaceActions !== "skipped" && <li>{message.checks.workspaceActions === "passed" ?
                             "Suggested workspace actions verified." : "An unavailable workspace action was removed."}</li>}
                         </ul>

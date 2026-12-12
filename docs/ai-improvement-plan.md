@@ -12,7 +12,7 @@
 - [x] Run synthetic benchmarks and regression comparisons, record review decisions, and surface personal feedback evidence.
 - [x] Build the opt-in Jev app-link scoring pilot with explained stars and an independently reviewed holdout requirement.
 - [x] Add Workshape calibration training, paired holdout comparisons, explicit activation, and recovery of earlier passing scorers for fictional evaluations.
-- [ ] Catch a model recommending a different published app when the user explicitly named one exact match.
+- [x] Correct a model-proposed link when the user explicitly names one current published app and the model links a different app.
 - [ ] Run the Jev pilot and tuning holdouts with a configured live Jev key and independently reconciled labels. Verify agreement and coverage against the release targets.
 - [ ] Track a reviewed prompt change from its synthetic failure and evaluation through an explicitly approved pilot release.
 
@@ -95,7 +95,7 @@ The drawer preview uses a development fixture to demonstrate the score card with
 
 The first live OpenAI comparison used seeded labels. The narrower rubric raised exact matches from 21 of 36 to 24 of 36 on development cases, and from 21 of 36 to 28 of 35 scored holdout cases. One holdout call was unavailable. The revised rubric gave no 3/3 scores to the holdout replies seeded as 1/3. Jev credentials and independent reviewer labels are still needed for the paired holdout evaluation.
 
-The live pilot displays **AI link fit** stars beside the thumbs up and down controls. Opening the stars shows Jev’s explanation. It assesses explicit lookups for one named published app. Workshape derives generic labels from the app links actually displayed, then sends only those labels to Jev. The app-link rubric gives 3/3 to a reply that links only the requested app, 2/3 if it also links an unrelated app, and 1/3 if the requested link is missing. The holdout covers all six resulting states, including both mixed-link orders and a follow-up without a link. Workshape releases the reply before its score and records the user’s review separately. The pilot requires at least 85% agreement of scored attempts, at least 70% coverage, and zero 3/3 scores on replies reviewed as 1/3.
+The live pilot displays **AI link fit** stars beside the thumbs up and down controls. Opening the stars shows Jev’s explanation. It assesses eligible lookups for one named published app. Workshape derives generic labels from the app links actually displayed, then sends only those labels to Jev. The app-link rubric gives 3/3 to a reply that links only the requested app, 2/3 if it also links an unrelated app, and 1/3 if the requested link is missing. The holdout covers all six rubric states, including both mixed-link orders and a follow-up without a link. Workshape releases the reply before its score and records the user’s review separately. The pilot requires at least 85% agreement of scored attempts, at least 70% coverage, and zero 3/3 scores on replies reviewed as 1/3.
 
 For the CLI version, add `--scope=app-links` to the review-sheet command, then run `npm run --silent ai:calibrate -- --scope=app-links --judge=jev --labels=/path/to/labels.json`. Import the JSON output under **Administration → Jev scoring** and enable the pilot for the exact model. Server deployments can supply the report with `WORKSHAPE_JEV_PILOT_REPORT`. Pilots with earlier full-reply reports require a new reviewed app-link report. Broader task-fit scoring needs a separately approved context and evaluation.
 
@@ -117,6 +117,8 @@ For the CLI version, add `--scope=app-links` to the review-sheet command, then r
 **Confirmed map department (`chat-v7`).** The model had treated a member as ineligible because the chosen department was outside the admin list. A Workspace handoff now resolves the confirmed name against current membership and passes the original request to the unsaved draft. Both arms passed the map continuation and 13 of 14 cases in the routed regression run. The function-owner app draft case still returned an unrelated workspace action in both arms. A browser replay verified that revoking membership after the question blocks both the handoff link and direct editor access.
 
 **Explicit app editor request (`chat-v8`).** The live replay showed the model offering Agent setup alongside the requested app draft. Workshape now checks the function-owner role and passes the original brief to the app editor as a single workspace handoff. The routed regression passed all 14 cases in both arms. The app draft and map continuation cases used Workshape handoffs, and the other cases used the configured OpenAI provider.
+
+**Exact published app link (`chat-v9`).** When a lookup names one current published app and the model proposes a different link, Workshape replaces the reply with the matching app link. It records a failed link check in AI Activity and a named failure in the **Chat follow-ups** benchmark. A live OpenAI smoke test chose the exact fictional app, and browser tests injected the wrong published link and verified the correction and intake destination.
 
 ## Build order and acceptance gates
 

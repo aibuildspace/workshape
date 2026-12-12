@@ -7,6 +7,7 @@ export type ChatMessage = {
   role: "user" | "assistant";
   content: string;
   workspaceHandoff?: boolean;
+  namedAppLinkCorrected?: true;
   turnId?: string;
   clarification?: ChatClarification;
   replyTraceId?: string;

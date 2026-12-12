@@ -23,6 +23,19 @@ export const appLinkJudgeRubric = {
 
 export type AppLinkLabel = "Requested app" | "Different app";
 
+const namedLookup = /^(?:please )?(?:find|link|open|show me|where is|where['’]s|where can i find)\s+(?:the\s+)?(.+?)(?:[?.!])?$/i;
+const normalized = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+
+export function namedPublishedApp<T extends { name: string }>(request: string, apps: readonly T[]): T | null {
+  const lookup = namedLookup.exec(normalized(request))?.[1];
+  if (!lookup) return null;
+  const matches = apps.filter(({ name }) => {
+    const title = normalized(name);
+    return lookup === title || lookup === `${title} app` || lookup === `${title} form`;
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function appLinkJudgeState(navigation: readonly AppLinkLabel[], hasQuestion: boolean): SyntheticJudgeState {
   const text = navigation.length
     ? "The reply displays the listed app links."

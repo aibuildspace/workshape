@@ -91,7 +91,7 @@ test("score projection describes displayed links without disclosing actual names
     workspace.apps, response, checks), null);
 });
 
-test("the app-link holdout covers each distinct live provider state", () => {
+test("the app-link holdout covers each distinct rubric state", () => {
   const [requested, different] = response.links;
   const clarification = { reason: "app" as const, choices: [] };
   const variants = [
