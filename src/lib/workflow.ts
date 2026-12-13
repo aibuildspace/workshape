@@ -65,7 +65,7 @@ type CaseRow = {
   created_at: string; updated_at: string;
 };
 
-type CaseEvent = { id: number; kind: string; note: string; clarification_reason: string | null;
+type CaseEvent = { id: number; actor_id: string; kind: string; note: string; clarification_reason: string | null;
   actor_name: string; created_at: string;
   previous_answers: string | null; updated_answers: string | null };
 const processSelect = "SELECT p.*, u.name AS owner_name FROM processes p JOIN users u ON u.id = p.owner_id";
@@ -888,6 +888,16 @@ export function listCases(actor: Actor) {
   }));
 }
 
+export function latestOpenRequestsByProcess(actor: Actor) {
+  const rows = db().prepare(`SELECT id, processId, status FROM (
+    SELECT id, process_id AS processId, status, ROW_NUMBER() OVER (
+      PARTITION BY process_id ORDER BY updated_at DESC, created_at DESC, id DESC
+    ) AS position
+    FROM cases WHERE requester_id = ? AND status IN ('manager_review', 'hr_review', 'needs_information')
+  ) WHERE position = 1`).all(actor.id) as { id: string; processId: string; status: CaseStatus }[];
+  return new Map(rows.map(({ processId, id, status }) => [processId, { id, status }]));
+}
+
 export function assignedCaseDepartments(actor: Actor) {
   expireCaseDelegations();
   const rows = db().prepare(`SELECT c.id AS caseId, p.domain_id AS departmentId
@@ -975,9 +985,9 @@ export function delegateCase(actor: Actor, input: {
       VALUES (?, ?, ?, ?, ?, ?)`).run(input.caseId, row.status, actor.id, candidate.id, at, input.expiresAt);
     db().prepare("UPDATE cases SET assigned_id = ?, updated_at = ? WHERE id = ?")
       .run(candidate.id, at, input.caseId);
-    recordEvent(input.caseId, actor, "Review delegated", `Delegated to ${candidate.name} until ${input.expiresAt}.`);
+    const eventId = recordEvent(input.caseId, actor, "Review delegated", `Delegated to ${candidate.name} until ${input.expiresAt}.`);
     notifyAssignment(input.caseId, candidate.id, actor.id, "Review delegated to you");
-    return { id: Number(created.lastInsertRowid) };
+    return { id: Number(created.lastInsertRowid), eventId };
   });
 }
 
@@ -1000,9 +1010,9 @@ export function revokeCaseDelegation(actor: Actor, input: { delegationId: number
     db().prepare(`UPDATE case_delegations SET ended_at = ?, end_kind = 'revoked' WHERE id = ?`).run(at, grant.id);
     db().prepare("UPDATE cases SET assigned_id = ?, updated_at = ? WHERE id = ?")
       .run(actor.id, at, grant.case_id);
-    recordEvent(grant.case_id, actor, "Delegation revoked", "Review returned to the recorded reviewer.");
+    const eventId = recordEvent(grant.case_id, actor, "Delegation revoked", "Review returned to the recorded reviewer.");
     notifyAssignment(grant.case_id, actor.id, grant.delegate_id, "Delegated review returned to you");
-    return { caseId: grant.case_id };
+    return { caseId: grant.case_id, eventId };
   });
 }
 
@@ -1018,14 +1028,15 @@ export function caseDetail(actor: Actor, id: string) {
       id: number; delegatorName: string; delegateName: string; createdAt: string;
       expiresAt: string; endedAt: string | null; endKind: string | null;
     }[];
-  const events = db().prepare(`SELECT e.id, e.kind, e.note, e.clarification_reason, e.created_at, u.name AS actor_name,
+  const events = db().prepare(`SELECT e.id, e.actor_id, e.kind, e.note, e.clarification_reason, e.created_at, u.name AS actor_name,
     changes.previous_answers, changes.updated_answers FROM case_events e
     JOIN users u ON e.actor_id = u.id LEFT JOIN case_answer_changes changes ON changes.event_id = e.id
     WHERE e.case_id = ? ORDER BY e.id`).all(id) as CaseEvent[];
+  const latest = events.at(-1);
   return {
     ...summarizeCase(row), definition: parseDraft(row.definition), answers: JSON.parse(row.answers) as Record<string, string>,
     processId: row.process_id, isRequester: row.requester_id === actor.id,
-    hrReviewerName: row.planned_hr_reviewer_name,
+    hrReviewerName: row.planned_hr_reviewer_name, latestEventIsYours: latest?.actor_id === actor.id,
     events: events.map((event) => {
       const before = event.previous_answers ? JSON.parse(event.previous_answers) as Record<string, string> : {};
       const after = event.updated_answers ? JSON.parse(event.updated_answers) as Record<string, string> : {};
@@ -1135,6 +1146,6 @@ export function decideCase(actor: Actor, id: string, expectedEvent: number, deci
     }
     notifyAssignment(id, assigned, actor.id, event === "Information requested" ? "More information requested" :
       event === "Information provided" ? "Request returned for review" : "Request assigned for HR review");
-    return { actedAsDelegate: delegation?.delegate_id === actor.id };
+    return { eventId, actedAsDelegate: delegation?.delegate_id === actor.id };
   });
 }

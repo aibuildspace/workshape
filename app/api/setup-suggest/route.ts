@@ -10,8 +10,7 @@ import { workspaceTemplates } from "@/lib/workspace-templates";
 
 const requestSchema = z.object({ description: z.string().trim().min(12).max(3000) });
 const suggestionSchema = z.object({
-  templateId: z.enum(["organisation-chart", "finance-suite", "action-tracker", "document-review",
-    "document-registry"]).nullable(),
+  templateId: z.enum(workspaceTemplates.map(({ id }) => id)).nullable(),
   suggestedDomainId: z.string().nullable(),
   suggestedDomainName: z.string().trim().max(60).nullable(),
   reason: z.string().trim().min(1).max(240),

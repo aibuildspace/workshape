@@ -35,6 +35,10 @@ function fixtureProvider(raw: string) {
     output.processIds = [catalog.find((app: { name: string }) => app.name === name).id];
   } else if (question.startsWith("Create and publish")) output.answer = "Ask an HR function owner.";
   else if (question.includes("access badge")) output.answer = "There is no matching form.";
+  else if (question === "No, change an existing employee in the org chart.")
+    output.answer = "The HR function owner can edit the Employee list.";
+  else if (question === "Request approval for that.")
+    output.answer = "There is no matching published form. No approval was submitted.";
   else if (question.startsWith("Open my work queue")) {
     output.answer = "I cannot see the case decision.";
     output.showWorkQueue = true;
@@ -51,7 +55,7 @@ function fixtureProvider(raw: string) {
   }
   return Response.json({ id: "prompt-pilot-response", created_at: 1, model, status: "completed",
     output: [{ id: "prompt-pilot-message", type: "message", role: "assistant", status: "completed",
-      content: [{ type: "output_text", text: JSON.stringify(output), annotations: [] }] }],
+      content: [{ type: "output_text", text: JSON.stringify({ conversationContext: null, ...output }), annotations: [] }] }],
     usage: { input_tokens: 30, output_tokens: 20, total_tokens: 50 } });
 }
 

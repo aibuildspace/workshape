@@ -22,8 +22,8 @@ export default async function EditProcessPage({ params, searchParams }: PageProp
   const departmentId = processDomainAssignments([id]).get(id);
   const register = appRegisterReturn(context, id);
   const backHref = from === "manage" ? `/manage/${id}` : register?.href ??
-    (departmentId ? departmentBackHref(departmentId, "apps", context) : "/processes");
-  const backLabel = from === "manage" ? "Process health" : register?.label ?? departmentBackLabel(context, "Apps");
+    (departmentId ? departmentBackHref(departmentId, "apps", { ...context, departmentView: context.departmentView ?? "apps" }) : "/processes");
+  const backLabel = from === "manage" ? "Process health" : register?.label ?? departmentBackLabel(context, "Request forms");
   return <Shell actor={actor} section={from === "manage" ? "manage" : "processes"}>
     <Link className="text-link back-link" href={backHref}>← {backLabel}</Link>
     <ProcessEditor initial={initial} accounts={hrAccounts()} canPublish={actor.role === "function_owner"}

@@ -477,16 +477,16 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     <h1 className="sr-only">{map.name.trim() || "Process map"}</h1>
     <div className="process-board-toolbar">
       <div className="process-board-identity"><span className="process-board-eyebrow">Process map</span>
-        <div className="process-board-title-row"><input className="process-board-name" aria-label="Process name" value={map.name}
+        <div className="process-board-title-row"><input className="process-board-name" aria-label="Process name" title={map.name || "Process name"} value={map.name}
           maxLength={100} onChange={(event) => { const value = event.target.value;
             setMap((current) => ({ ...current, name: value }), "map:name"); }} onBlur={endHistoryGroup} />
           <span className="process-board-state">{approvedVersion
             ? `Approved v${approvedVersion}${dirty ? " · Unsaved changes" : !isApproved ? " · Newer draft" : ""}`
             : dirty ? "Unsaved draft" : mapId ? "Saved draft" : "New draft"}</span></div>
-        <input className="process-board-purpose" aria-label="Process purpose" placeholder="Add a purpose" value={map.purpose}
+        <input className="process-board-purpose" aria-label="Process purpose" title={map.purpose || "Add a purpose"} placeholder="Add a purpose" value={map.purpose}
           maxLength={1000} onChange={(event) => { const value = event.target.value;
             setMap((current) => ({ ...current, purpose: value }), "map:purpose"); }} onBlur={endHistoryGroup} /></div>
-      <div className="process-board-toolbar-actions">
+      <div className="process-board-toolbar-actions" role="group" aria-label="Process map actions" tabIndex={0}>
         <div className="process-board-tool-group process-board-view-switch" role="group" aria-label="Process map view">
           <button type="button" className="process-board-tool" aria-pressed={textView} onClick={() => switchView("text")}>Text view</button>
           <button type="button" className="process-board-tool" aria-pressed={view === "canvas"} onClick={() => switchView("canvas")}>Canvas</button>

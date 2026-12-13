@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { accountByEmail, createAccount } from "../src/lib/accounts";
 import { db } from "../src/lib/db";
-import { approveWorkspaceTemplate, moduleDetail, modulePlacements, saveSetupProposal,
+import { approveWorkspaceTemplate, departmentToolHistory, moduleDetail, modulePlacements, saveSetupProposal, setDepartmentTool,
   setModulePlacement } from "../src/lib/module-setup";
+import { setToolObjectLink } from "../src/lib/resource-links";
+import { actionWorkspace, createTeamAction, listTeamWork } from "../src/lib/team-tools";
 import { createDomain, setDomainMember } from "../src/lib/workflow";
 
 process.env.WORKSHAPE_DB = ":memory:";
@@ -80,4 +82,38 @@ test("Finance template places every linked tool and object after human approval"
   assert.equal(moduleDetail(outsider, applied.domainId).tools.length, 0);
   assert.equal(approveWorkspaceTemplate(owner, { templateId: "finance-suite", domainId: applied.domainId,
     newDomainName: "", proposalId: null }).changed, false);
+});
+
+test("department tool removal pauses work without deleting records and checks linked resources", () => {
+  const owner = account("remove-tools-owner", "function_owner");
+  const admin = account("remove-tools-admin", "employee");
+  const member = account("remove-tools-member", "employee");
+  const domain = createDomain(owner, "Work and reporting");
+  setDomainMember(owner, domain.id, admin.id, "admin");
+  setDomainMember(owner, domain.id, member.id, "user");
+  const toggle = (templateId: string, installed: boolean) => setDepartmentTool(admin, { domainId: domain.id, templateId, installed });
+  assert.equal(toggle("action-tracker", true), true);
+  assert.equal(toggle("organisation-chart", true), true);
+  const action = createTeamAction(admin, domain.id, { title: "Prepare month-end notes", details: "Keep this history", assigneeId: member.id, dueDate: null });
+  assert.equal(listTeamWork(member).actions[0]?.id, action.id);
+  assert.throws(() => setDepartmentTool(member, { domainId: domain.id, templateId: "action-tracker", installed: false }), /unavailable/);
+  assert.throws(() => departmentToolHistory(member, domain.id), /unavailable/);
+  setToolObjectLink(admin, { domainId: domain.id, toolId: "organisation-chart", objectId: "team-actions", attached: true });
+  assert.throws(() => toggle("organisation-chart", false), /Detach the extra objects/);
+  assert.throws(() => setModulePlacement(admin, { domainId: domain.id, kind: "object", resourceId: "team-actions", placed: false }), /Remove the linked tool/);
+  assert.equal(toggle("action-tracker", false), true);
+  assert.equal(toggle("action-tracker", false), false);
+  assert.equal(moduleDetail(member, domain.id).tools.some(({ id }) => id === "action-tracker"), false);
+  assert.equal(listTeamWork(member).actions.length, 0);
+  assert.throws(() => actionWorkspace(member, domain.id, action.id), /unavailable/);
+  assert.throws(() => setModulePlacement(admin, { domainId: domain.id, kind: "object", resourceId: "team-actions", placed: false }), /Detach this object/);
+  assert.equal(toggle("action-tracker", true), true);
+  assert.equal(actionWorkspace(member, domain.id, action.id).actions[0]?.details, "Keep this history");
+  assert.equal(listTeamWork(member).actions[0]?.id, action.id);
+  assert.deepEqual(departmentToolHistory(admin, domain.id).filter(({ name }) => name === "Action tracker").map(({ operation }) => operation),
+    ["added", "removed", "added"]);
+  assert.equal(toggle("finance-suite", true), true);
+  assert.equal(toggle("finance-suite", false), true);
+  assert.equal(moduleDetail(owner, domain.id).tools.some((tool) => tool.id.startsWith("finance-")), false);
+  assert.equal(moduleDetail(owner, domain.id).objects.filter((object) => object.id.startsWith("finance-")).length, 4);
 });

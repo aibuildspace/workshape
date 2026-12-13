@@ -3,6 +3,7 @@ import { PDFParse } from "pdf-parse";
 import mammoth from "mammoth";
 import ExcelJS from "exceljs";
 import type { SourceSheet, SourceStructure } from "./document-tools";
+import { openWorkbook } from "./spreadsheet-input";
 import { WorkflowError } from "./workflow";
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -57,8 +58,7 @@ async function readFile(filename: string, bytes: Buffer, structureCsv: boolean) 
     } else if (extension === ".docx") {
       text = (await mammoth.extractRawText({ buffer: bytes })).value;
     } else if (extension === ".xlsx") {
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+      const workbook = await openWorkbook(bytes);
       sheets = workbook.worksheets.map(sheetRows);
       text = sheets.flatMap((sheet) => [`Sheet: ${sheet.name}`, ...sheet.rows.map((row) => row.cells.join(" | "))]).join("\n");
     } else {

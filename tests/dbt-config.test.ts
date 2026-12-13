@@ -5,7 +5,8 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { stringify } from "yaml";
 import { accountByEmail, createAccount } from "../src/lib/accounts";
-import { checkTablePolicies, dbtModelDraftSchema, draftModelConfig, draftSecurityConfig, draftTableEditGrant, parseDbtConfig,
+import { checkTablePolicies, dbtModelDraftSchema, dbtModelSuggestionSchema, dbtSecuritySuggestionSchema,
+  draftModelConfig, draftSecurityConfig, draftTableEditGrant, parseDbtConfig,
   runTablePolicyChecks, saveTableConfig, tableAccess, tableConfig, tablePolicyPreview } from "../src/lib/dbt-config";
 
 process.env.WORKSHAPE_DB = ":memory:";
@@ -98,9 +99,16 @@ test("permission controls and AI drafts stay scoped to the requested policy", ()
   const modelDraft = draftModelConfig(current, widerModelProposal);
   assert.equal(modelDraft.models[0].description, "Updated metadata");
   assert.deepEqual(modelDraft.models[0].meta.workshape_security, policy);
-  assert.deepEqual(modelDraft.models[1].meta.workshape_security,
+  assert.deepEqual(modelDraft.models.find((item) => item.name === "new_model")?.meta.workshape_security,
     { read_roles: ["function_owner"], write_roles: [] });
   assert.deepEqual(draftModelConfig(current, { version: 2, models: [] }).models[0], current.models[0]);
+  const [fixtureModel, ...otherModels] = current.models;
+  const [requester, answer, notes] = fixtureModel.columns;
+  const partial = draftModelConfig(current, { version: 2, models: [{ name: fixtureModel.name,
+    columns: [{ name: requester.name, description: "Caller reference." }, { name: answer.name, data_tests: [] }] }] });
+  assert.deepEqual(partial.models, [{ ...fixtureModel, columns: [
+    { ...requester, description: "Caller reference." }, { ...answer, data_tests: [] }, notes,
+  ] }, ...otherModels]);
 
   const policyDraft = draftSecurityConfig(current, "policy_fixture", {
     ...policy, read_roles: ["employee", "hr", "function_owner"] });
@@ -108,4 +116,22 @@ test("permission controls and AI drafts stay scoped to the requested policy", ()
   assert.deepEqual(policyDraft.models[0].columns, current.models[0].columns);
   assert.throws(() => draftSecurityConfig(current, "policy_fixture", {
     ...policy, row_filter: undefined }), /row filter/);
+});
+
+test("AI table drafts use required nullable fields and preserve empty access grants", () => {
+  const draft = { version: 2, models: [{ name: "gl_example", description: null,
+    columns: [{ name: "id", description: null, data_tests: null }] }] };
+  const parsed = dbtModelSuggestionSchema.parse(draft);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed)), { version: 2, models: [{ name: "gl_example",
+    columns: [{ name: "id" }] }] });
+  assert.equal(dbtModelSuggestionSchema.safeParse({ ...draft, models: [{ name: "gl_example",
+    columns: draft.models[0].columns }] }).success, false);
+  assert.deepEqual(dbtModelSuggestionSchema.parse({ version: 2, models: [
+    { name: "gl_example", description: "Example journal.", columns: null },
+  ] }).models[0].columns, []);
+
+  const policy = { read_roles: ["function_owner"], insert_roles: [], write_roles: null,
+    row_filter: null, masks: null, edit_columns: null };
+  assert.deepEqual(dbtSecuritySuggestionSchema.parse(policy), { read_roles: ["function_owner"], insert_roles: [] });
+  assert.equal(dbtSecuritySuggestionSchema.safeParse({ ...policy, insert_roles: undefined }).success, false);
 });

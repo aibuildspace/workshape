@@ -359,6 +359,7 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
 
     {view === "run" && <div id="agent-upload" className="agent-workspace-grid">
       <section className="panel content-panel" aria-labelledby="agent-run-heading">
+        <p className="field-hint">Contracts object · Source records managed through {agent.name}</p>
         <h2 id="agent-run-heading">Run on a contract</h2>
         <p className="muted">Choose a contract and submit proposed obligations for department review.</p>
         {returnedRuns.some((run) => run.source_id === sourceId) && <div className="notice">
@@ -474,6 +475,7 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
 
     {view === "records" && <div id="agent-output" className="agent-workspace-grid">
       <section className="panel content-panel agent-output">
+        <p className="field-hint">Obligations object · Approved records managed through {agent.name}</p>
         <h2>Saved obligations <span>{saved.length}</span></h2>
         {saved.length ? <ul className="module-resource-list">{saved.map((item) => <li key={item.id}>
           <strong>{item.title}</strong><p>{item.details}</p>

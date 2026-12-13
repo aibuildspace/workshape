@@ -1,0 +1,16 @@
+version: 2
+seeds:
+  - name: gl_accounts_seed
+    config:
+      column_types:
+        account_code: varchar
+  - name: gl_journals_seed
+    config:
+      column_types:
+        posting_date: date
+  - name: gl_journal_lines_seed
+    config:
+      column_types:
+        account_code: varchar
+        debit_cents: bigint
+        credit_cents: bigint

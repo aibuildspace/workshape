@@ -37,3 +37,87 @@ models:
             roles:
               - employee
               - function_owner
+  - name: gl_accounts
+    description: Chart of accounts for the synthetic general ledger.
+    columns:
+      - name: account_code
+        description: Unique account code referenced by general ledger journal lines.
+        data_tests: [not_null, unique]
+      - name: account_name
+        description: Display name of the ledger account.
+        data_tests: [not_null]
+      - name: account_type
+        description: Accounting classification such as asset, liability, equity, revenue, or expense.
+        data_tests: [not_null]
+      - name: normal_balance
+        description: Debit or credit side on which the account normally increases.
+        data_tests: [not_null]
+    meta:
+      workshape_security:
+        read_roles: [function_owner]
+  - name: gl_cost_centres
+    description: Cost centres used to assign general ledger lines to teams for reporting.
+    columns:
+      - name: cost_centre_code
+        description: Unique reporting code referenced by general ledger journal lines.
+        data_tests: [not_null, unique]
+      - name: cost_centre_name
+        description: Display name of the team or reporting unit.
+        data_tests: [not_null]
+    meta:
+      workshape_security:
+        read_roles: [function_owner]
+  - name: gl_journals
+    description: One header per synthetic general ledger journal. Each journal groups balanced debit and credit lines in gl_journal_lines.
+    columns:
+      - name: journal_id
+        description: Unique journal reference shared by all lines of the entry.
+        data_tests: [not_null, unique]
+      - name: posting_date
+        description: Accounting date of the journal.
+        data_tests: [not_null]
+      - name: posting_period
+        description: Accounting month in YYYY-MM format, derived from posting_date.
+        data_tests: [not_null]
+      - name: description
+        description: Business purpose of the journal entry.
+        data_tests: [not_null]
+    meta:
+      workshape_security:
+        read_roles: [function_owner]
+  - name: gl_journal_lines
+    description: Double-entry postings for the synthetic general ledger. Each line posts to one account and cost centre. Each journal balances in AUD cents.
+    columns:
+      - name: line_id
+        description: Unique reference for this individual posting.
+        data_tests: [not_null, unique]
+      - name: journal_id
+        description: Reference to the matching gl_journals header, which provides the posting date and period.
+        data_tests: [not_null]
+      - name: account_code
+        description: Reference to the gl_accounts chart of accounts.
+        data_tests: [not_null]
+      - name: cost_centre_code
+        description: Reference to the gl_cost_centres reporting unit.
+        data_tests: [not_null]
+      - name: debit_cents
+        description: Debit amount in integer Australian cents. Zero on a credit line.
+        data_tests: [not_null]
+      - name: credit_cents
+        description: Credit amount in integer Australian cents. Zero on a debit line.
+        data_tests: [not_null]
+      - name: posting_date
+        description: Accounting date from the matching journal header.
+        data_tests: [not_null]
+      - name: posting_period
+        description: Accounting month in YYYY-MM format from the matching journal header. Use this field to find postings for a month.
+        data_tests: [not_null]
+      - name: account_name
+        description: Chart-of-accounts name for the posting's account code.
+        data_tests: [not_null]
+      - name: cost_centre_name
+        description: Team or reporting unit for the posting's cost centre code.
+        data_tests: [not_null]
+    meta:
+      workshape_security:
+        read_roles: [function_owner]

@@ -38,6 +38,7 @@ export const aiSpanNames = {
   generate: "Generate result",
   provider: "OpenAI request",
   validate_output: "Validate structured output",
+  read_source: "Read source document",
   load_catalog: "Load workspace catalog",
   resolve_references: "Resolve workspace references",
   prepare_draft: "Prepare editable draft",

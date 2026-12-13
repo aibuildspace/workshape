@@ -21,6 +21,10 @@ export async function teamMutation(domainId: string, operation: "create-action" 
     else if (operation === "confirm-document") confirmDocumentCurrent(actor, domainId, input);
     else return { error: "Choose a supported action." };
     revalidatePath(`/team/${domainId}`);
+    if (operation !== "comment") {
+      revalidatePath("/work");
+      revalidatePath("/");
+    }
     return { success: "Saved with a recorded history.", createdId };
   } catch (error) { return { error: error instanceof WorkflowError ? error.message : "This change could not be saved." }; }
 }

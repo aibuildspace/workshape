@@ -8,15 +8,23 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "NODE_USE_SYSTEM_CA=1 WORKSHAPE_DEV_LAUNCHER=1 next dev --hostname 127.0.0.1",
-    "build": "next build",
+    "dev": "npm run tools:check && NODE_USE_SYSTEM_CA=1 WORKSHAPE_DEV_LAUNCHER=1 next dev --hostname 127.0.0.1",
+    "build": "npm run tools:check && next build",
     "start": "next start --hostname 127.0.0.1",
-    "check": "next typegen && tsc --noEmit",
+    "check": "npm run tools:check && next typegen && tsc --noEmit",
+    "tools:generate": "node --import tsx scripts/tool-manifests.ts --write",
+    "tools:check": "node --import tsx scripts/tool-manifests.ts --check",
     "test": "node --import tsx --test tests/*.test.ts",
+    "test:tools": "node --import tsx --test tests/organisation.test.ts tests/hr-lifecycle*.test.ts tests/payroll.test.ts tests/finance.test.ts tests/team-tools.test.ts tests/recruitment*.test.ts tests/tool-*.test.ts tests/module-setup.test.ts tests/work-queue.test.ts",
+    "ai:tools": "NODE_USE_SYSTEM_CA=1 NODE_ENV=development WORKSHAPE_DEV_LAUNCHER=1 node --env-file-if-exists=.env --import tsx scripts/tool-skill-evaluation.ts",
+    "test:hr-payroll": "node --import tsx --test tests/hr-lifecycle.test.ts tests/hr-lifecycle-ai.test.ts tests/payroll.test.ts tests/work-queue.test.ts",
+    "ai:hr-checklists": "NODE_USE_SYSTEM_CA=1 NODE_ENV=development WORKSHAPE_DEV_LAUNCHER=1 node --env-file-if-exists=.env --import tsx scripts/hr-checklist-evaluation.ts",
     "ai:calibrate": "node --env-file-if-exists=.env --import tsx scripts/chat-score-calibration.ts",
     "account": "node --env-file-if-exists=.env --import tsx scripts/account.ts",
     "backup": "node --env-file-if-exists=.env --import tsx scripts/backup.ts",
-    "mcp:stdio": "node --env-file-if-exists=.env scripts/mcp-stdio.mjs"
+    "mcp:stdio": "node --env-file-if-exists=.env scripts/mcp-stdio.mjs",
+    "test:browser": "node --import tsx scripts/browser-tests.ts",
+    "test:release": "npm run check && npm test && npm run test:browser"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.125",
@@ -35,6 +43,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

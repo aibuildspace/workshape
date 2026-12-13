@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { createContractAgent } from "../../app/actions";
 import { agentSkill } from "@/lib/agent-skills";
 import { agentTemplates } from "@/lib/agent-templates";
+import { departmentSettingsHref } from "@/lib/department-navigation";
 import { documentTools } from "@/lib/document-tools";
 import type { toolObjectCatalog } from "@/lib/resource-links";
 import { WorkspaceDialog } from "./workspace-dialog";
@@ -123,7 +124,7 @@ function AgentBuilder({ department, resources, aiAvailable }: { department: Depa
         </label>) : <p className="field-hint">No department tools yet.</p>}
       </div>
     </details>
-      <Link className="text-link agent-setup-template-link" href={`/modules/${department.id}?view=library&templates=open&from=agent`}
+      <Link className="text-link agent-setup-template-link" href={departmentSettingsHref(department.id, "tools", {}, { fromAgent: true })}
         onClick={() => sessionStorage.setItem(storageKey, JSON.stringify(draft))}>Add tools from templates →</Link>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}

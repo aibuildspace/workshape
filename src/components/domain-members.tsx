@@ -37,8 +37,7 @@ export function DomainMembers({ domainId, members, canManage }: {
     restoreFocus.current = false;
     const target = screen === "accounts" ? searchInput.current : heading.current;
     if (!target?.getClientRects().length) return;
-    target.closest(".workspace-dialog-body")?.scrollTo({ top: 0 });
-    target.focus({ preventScroll: true });
+    target.focus();
   }, [screen, confirmRemove]);
 
   function navigate(next: View) {

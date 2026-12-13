@@ -2,11 +2,16 @@
 
 import Link from "next/link";
 import Form from "next/form";
-import { withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
-import { useState, useTransition } from "react";
+import { withToolContext, type ToolContext } from "@/lib/tool-navigation";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { financeMutation, type FinanceOperation } from "../../app/finance/actions";
 import type { financeDetail } from "@/lib/finance";
+import { financeExampleCsv, financeUploadDefinition, ledgerHeaders, planHeaders, type FinanceUploadKind } from "@/lib/finance-file-template";
+import { withWorkOrigin, type WorkOrigin } from "@/lib/work-navigation";
+import { formatLedgerAmount as amount, ledgerComparisons, type LedgerPostings, type LedgerPostingScope } from "@/lib/finance-ledger-types";
+import { FinanceLedgerAnalysis } from "./finance-ledger-analysis";
+import { MenuDisclosure } from "./menu-disclosure";
 
 type Detail = ReturnType<typeof financeDetail>;
 
@@ -19,53 +24,65 @@ const financeViews = {
 };
 type View = keyof typeof financeViews;
 
-function amount(cents: number) { return (cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-function day(value: string) { return new Date(value).toLocaleDateString(); }
+function day(value: string) { return new Date(value).toLocaleDateString("en-AU", { timeZone: "Australia/Sydney" }); }
 
-function FinanceForm({ domainId, operation, children, label, file }: {
-  domainId: string; operation: FinanceOperation; children: React.ReactNode; label: string; file?: boolean;
-}) {
+function FinanceForm({ domainId, operation, children, label, upload }: {
+  domainId: string; children: React.ReactNode; label: string;
+} & ({ operation: FinanceOperation; upload?: never } | { operation?: never; upload: FinanceUploadKind })) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (error) errorRef.current?.focus(); }, [error]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const raw = new FormData(form);
     const data: Record<string, string> = {};
     for (const [key, value] of raw.entries()) if (typeof value === "string") data[key] = value;
-    if (file) {
-      const upload = raw.get("file");
-      if (!(upload instanceof File) || !upload.name.toLowerCase().endsWith(".csv") || upload.size > 2_000_000 || !upload.size) {
-        setError("Choose a CSV file under 2 MB."); return;
-      }
-      data.filename = upload.name;
-      data.text = await upload.text();
-    }
     setError(""); setSuccess("");
     startTransition(async () => {
-      const result = await financeMutation(domainId, operation, data);
-      if (result.error) { setError(result.error); return; }
-      setSuccess(result.success || "Saved.");
-      form.reset();
-      router.refresh();
+      try {
+        const result = upload ? await fetch(`/api/finance/${domainId}/upload/${upload}`, { method: "POST", body: raw })
+          .then(async (response) => {
+            const result = await response.json().catch(() => null) as { success?: string; error?: string } | null;
+            return response.ok && result ? result : { error: result?.error || "The upload could not be saved. Try again." };
+          }) : await financeMutation(domainId, operation, data);
+        if (result.error) { setError(result.error); return; }
+        setSuccess(result.success || "Saved.");
+        form.reset();
+        router.refresh();
+      } catch {
+        setError("The request could not be completed. Try again.");
+      }
     });
   }
   return <form className="finance-form" onSubmit={submit}>
     {children}
     <button className="button button-primary" type="submit" disabled={pending}>{pending ? "Saving…" : label}</button>
-    {error && <p className="form-error" role="alert">{error}</p>}
+    {error && <p className="form-error" ref={errorRef} tabIndex={-1} role="alert">{error}</p>}
     {success && <p className="notice" role="status">{success}</p>}
   </form>;
 }
 
-function CsvHelp({ columns }: { columns: string }) {
-  return <p className="field-hint">CSV columns: <code>{columns}</code>. Amounts have up to two decimal places and use one currency consistently.</p>;
+function FinanceFileField({ title, kind, period }: { title: string; kind: FinanceUploadKind; period: string }) {
+  const helpId = useId();
+  const columns = (kind === "ledger" ? ledgerHeaders : planHeaders).join(",");
+  return <>
+    <label>{title}<input type="file" name="file" accept={financeUploadDefinition(kind).extensions.map((extension) => `.${extension}`).join(",")} required aria-describedby={helpId} /></label>
+    <p className="field-hint" id={helpId}>Upload CSV, TSV, or Excel up to 2 MB. Use <code>{columns}</code> in the first row.
+      For Excel, use values in one worksheet with these headers. Use one currency and up to two decimal places.</p>
+    <p className="field-hint"><a className="text-link" href={`data:text/csv;charset=utf-8,${encodeURIComponent(financeExampleCsv(kind, period))}`}
+      download={`workshape-${kind}-example-${period}.csv`}>Download example CSV</a>. Replace the example rows with your own records before uploading.</p>
+  </>;
 }
 
-export function FinanceWorkspace({ detail, view, departmentContext }: {
-  detail: Detail; view: View; departmentContext: DepartmentSearch;
+export function FinanceWorkspace({ detail, view, navigation, workOrigin, initialPostings, canOpenPayroll, aiAvailable, canConfigureAi }: {
+  detail: Detail; view: View; navigation: ToolContext;
+  aiAvailable: boolean; canConfigureAi: boolean;
+  workOrigin?: WorkOrigin; canOpenPayroll: boolean;
+  initialPostings?: { scope: LedgerPostingScope; result: LedgerPostings };
 }) {
   const domainId = detail.domain.id;
   const base = `/finance/${domainId}`;
@@ -74,22 +91,33 @@ export function FinanceWorkspace({ detail, view, departmentContext }: {
   const selectedVersion = planKind && detail.selectedVersion?.kind === planKind ? detail.selectedVersion : undefined;
   const approvedPlanId = planKind === "budget" ? detail.budgetId : detail.forecastId;
   const approvedPlan = detail.versions.find(({ id }) => id === approvedPlanId);
+  const versionLabels = new Map(detail.versions.map(({ id, label }) => [id, label]));
   const hasApprovedPlanLines = planKind === "budget" ? detail.hasBudgetLines : detail.hasForecastLines;
   const signed = detail.closes.find((item) => item.period === period);
   const financeHref = (tab: string, month = period, versionId?: string) => {
     const query = new URLSearchParams({ view: tab, period: month });
     if (versionId) query.set("version", versionId);
-    return withDepartmentContext(`${base}?${query}${versionId ? "#finance-plan-comparison" : ""}`, departmentContext);
+    return withWorkOrigin(withToolContext(`${base}?${query}${versionId ? "#finance-plan-comparison" : ""}`, navigation), workOrigin);
   };
+  const postingsHref = (month: string, account: string, costCenter: string) => {
+    const query = new URLSearchParams({ view: "actuals", period: month, postings: "1", account, costCenter });
+    return withWorkOrigin(withToolContext(`${base}?${query}#finance-ledger-postings`, navigation), workOrigin);
+  };
+  const toolLinks = <>{Object.entries(financeViews).map(([tab, { label }]) => <Link key={tab}
+    href={financeHref(tab, period, tab === view ? selectedVersion?.id : undefined)} aria-current={view === tab ? "page" : undefined}>{label}</Link>)}
+    {canOpenPayroll && <Link href={withWorkOrigin(withToolContext(`${base}/payroll`, navigation), workOrigin)}>Payroll payments</Link>}</>;
   return <div className="finance-workspace">
-    <nav className="finance-tabs" aria-label="Finance tools">{Object.entries(financeViews).map(([tab, { label }]) => <Link key={tab}
-      href={financeHref(tab, period, tab === view ? selectedVersion?.id : undefined)} aria-current={view === tab ? "page" : undefined}>{label}</Link>)}</nav>
+    <nav className="finance-tabs" aria-label="Finance tools">{toolLinks}</nav>
+    <MenuDisclosure className="finance-tool-switcher" key={view}>
+      <summary>Switch Finance tool</summary>
+      <nav aria-label="Finance tools">{toolLinks}</nav>
+    </MenuDisclosure>
     <div className="finance-title-row">
       <div><h2>{financeViews[view].label}</h2><p className="muted">{financeViews[view].description}</p></div>
       <Form action={base} className="finance-period" aria-label="Reporting period">
         <input type="hidden" name="view" value={view} />
         {selectedVersion && <input type="hidden" name="version" value={selectedVersion.id} />}
-        {Object.entries(departmentContext).map(([name, value]) =>
+        {Object.entries({ ...navigation, ...workOrigin }).map(([name, value]) =>
           typeof value === "string" && value && <input key={name} type="hidden" name={name} value={value} />)}
         <label>Period<input key={period} type="month" name="period" defaultValue={period} required
           min="0001-01" max="9999-12" placeholder="YYYY-MM" pattern="[0-9]{4}-(0[1-9]|1[0-2])" /></label>
@@ -98,22 +126,38 @@ export function FinanceWorkspace({ detail, view, departmentContext }: {
     </div>
     {signed && <p className="notice">{period} signed off by {signed.signedBy} on {day(signed.signedAt)}.</p>}
     {view === "actuals" && <>
-      <section className="panel content-panel"><h3>{period} comparison</h3>
-        {!detail.hasBudgetLines && <p className="notice">{signed ? "This signed period has no recorded budget lines." :
-          detail.budgetId ? "The approved budget has no lines for this period." : "Approve a budget version to compare actuals."}</p>}
-        {detail.comparison.length ? <div className="case-table-scroll" role="region" aria-label="Budget and actuals comparison" tabIndex={0}><table className="case-table finance-table"><thead><tr>
+      {!signed && (!detail.hasActualLines || !detail.hasBudgetLines) && <section className="panel content-panel finance-setup" aria-labelledby="finance-setup-title">
+        <h3 id="finance-setup-title">Set up the {period} comparison</h3>
+        <p>Bring in actuals and an approved budget before reviewing budget variances.</p>
+        <ol>
+          <li>{detail.hasActualLines ? "Ledger entries are ready for this period." : detail.canManage ?
+            <a className="text-link" href="#finance-ledger-import">Import ledger entries for {period}</a> :
+            "Ask a department admin to import ledger entries for this period."}</li>
+          <li>{detail.hasBudgetLines ? "An approved budget is ready for this period." : <>
+            <Link className="text-link" href={financeHref("budgets")}>Open Budget planner</Link>
+            {detail.canManage ? ` to prepare and approve a budget with lines for ${period}.` :
+              ` to prepare a budget with lines for ${period}, then ask a department admin to approve it.`}</>}</li>
+          <li>Review the comparison, then use Ask Finance to explore differences.</li>
+        </ol>
+      </section>}
+      {(detail.hasActualLines || signed) && <section className="panel content-panel"><h3>{period} comparison</h3>
+        {signed && !detail.hasBudgetLines && <p className="notice">This signed period has no recorded budget lines.</p>}
+        {detail.hasActualLines && detail.comparison.length ? <div className="case-table-scroll" role="region" aria-label="Budget and actuals comparison" tabIndex={0}><table className="case-table finance-table"><thead><tr>
           <th>Account</th><th>Cost centre</th><th>Actual</th><th>Budget</th><th>Variance</th><th>Forecast</th>
-        </tr></thead><tbody>{detail.comparison.map((line) => <tr key={`${line.account}:${line.costCenter}`}>
+        </tr></thead><tbody>{detail.comparison.map((line) => <tr key={JSON.stringify([line.account, line.costCenter])}>
           <th scope="row">{line.account}</th><td>{line.costCenter}</td><td>{amount(line.actual)}</td>
-          <td>{detail.hasBudgetLines ? amount(line.budget) : "—"}</td><td>{detail.hasBudgetLines ? amount(line.variance) : "—"}</td>
-          <td>{detail.hasForecastLines ? amount(line.forecast) : "—"}</td></tr>)}</tbody></table></div>
-          : <p className="muted">No ledger or plan lines for this period. Import a ledger file and approve a budget to begin.</p>}
-      </section>
-      {detail.canManage && <section className="panel content-panel"><h3>Import general ledger</h3>
+          <td>{amount(line.budget)}</td><td>{amount(line.variance)}</td><td>{amount(line.forecast)}</td></tr>)}</tbody></table></div>
+          : <p className="muted">No ledger entries for {period}. Choose another reporting period or {detail.canManage ? "import a ledger file" : "ask a department admin to import a ledger file"} to see actuals.</p>}
+      </section>}
+      {(detail.hasActualLines || initialPostings) && <FinanceLedgerAnalysis key={JSON.stringify([domainId, period, initialPostings?.scope])} domainId={domainId} period={period}
+        aiAvailable={aiAvailable} canConfigureAi={canConfigureAi}
+        canDraft={!signed} reviewHref={financeHref("close")} initialPostings={initialPostings}
+        accounts={[...new Set(detail.comparison.map(({ account }) => account))].sort()}
+        costCentres={[...new Set(detail.comparison.map(({ costCenter }) => costCenter))].sort()} />}
+      {detail.canManage && <section id="finance-ledger-import" tabIndex={-1} className="panel content-panel"><h3>Import general ledger</h3>
         <p className="muted">Read-only import. Every journal must balance within its period; importing a file twice is blocked.</p>
-        <FinanceForm domainId={domainId} operation="import" label="Import ledger CSV" file>
-          <label>Ledger CSV<input type="file" name="file" accept=".csv,text/csv" required /></label>
-          <CsvHelp columns="journal,period,account,cost_center,description,debit,credit" />
+        <FinanceForm domainId={domainId} upload="ledger" label="Import ledger file">
+          <FinanceFileField title="Ledger file" kind="ledger" period={period} />
         </FinanceForm></section>}
       <section className="panel content-panel"><h3>Recent imports</h3>{detail.imports.length ? <ul className="module-resource-list">
         {detail.imports.map((item) => <li key={item.id}><strong>{item.filename}</strong><small>{item.rowCount} lines · {item.importedBy} · {day(item.importedAt)}</small></li>)}</ul>
@@ -123,11 +167,9 @@ export function FinanceWorkspace({ detail, view, departmentContext }: {
       <section className="panel content-panel"><h3>Create {planKind} draft</h3>
         {planKind === "forecast" && !detail.versions.some(({ kind, status }) => kind === "budget" && status === "approved") &&
           <p className="notice">Approve a budget before creating a forecast.</p>}
-        <FinanceForm domainId={domainId} operation="version" label="Create draft" file>
-          <input type="hidden" name="kind" value={planKind} />
+        <FinanceForm domainId={domainId} upload={planKind} label="Create draft">
           <label>Version name<input name="label" required minLength={2} maxLength={100} placeholder="e.g. FY27 plan v1" /></label>
-          <label>Plan CSV<input type="file" name="file" accept=".csv,text/csv" required /></label>
-          <CsvHelp columns="period,account,cost_center,amount" />
+          <FinanceFileField title="Plan file" kind={planKind} period={period} />
         </FinanceForm></section>
       <section className="panel content-panel"><h3>{view === "budgets" ? "Budget" : "Forecast"} versions</h3>
         {detail.versions.some((item) => item.kind === planKind) ?
@@ -192,9 +234,25 @@ export function FinanceWorkspace({ detail, view, departmentContext }: {
           <label>Explanation<textarea name="note" required minLength={4} maxLength={2000} /></label>
         </FinanceForm></section>}
       <section className="panel content-panel"><h3>Variance review · {period}</h3>{detail.variances.length ? <ul className="finance-records">
-        {detail.variances.map((item) => <li key={item.id}><div><strong>{item.period} · {item.account} / {item.costCenter}</strong>
+        {detail.variances.map((item) => <li key={item.id} id={`variance-${item.id}`}><div><strong>{item.period} · {item.account} / {item.costCenter}</strong>
           <small>{item.createdBy} · {day(item.createdAt)} · Assigned to {item.assigneeName || "nobody"}</small>
-          <p>{item.note}</p>{item.resolutionNote && <p><strong>Resolution evidence:</strong> {item.resolutionNote}</p>}</div>
+          <p>{item.note}</p>
+          {item.source && <div className="finance-variance-source">
+            <small>Figures at submission · {ledgerComparisons[item.source.comparison]} · {item.source.basisPeriod}
+              {item.source.planVersionId && versionLabels.has(item.source.planVersionId) &&
+                ` · ${versionLabels.get(item.source.planVersionId)}`}</small>
+            <dl className="finance-variance-figures">
+              <div><dt>Actual</dt><dd>{amount(item.source.actual)}</dd></div>
+              <div><dt>Comparison</dt><dd>{amount(item.source.baseline)}</dd></div>
+              <div><dt>Variance</dt><dd>{amount(item.source.variance)}</dd></div>
+            </dl>
+            <div className="finance-analysis-actions">
+              <Link className="text-link" prefetch={false} href={postingsHref(item.period, item.account, item.costCenter)}>View current postings</Link>
+              {item.source.comparison === "previous" && <Link className="text-link" prefetch={false}
+                href={postingsHref(item.source.basisPeriod, item.account, item.costCenter)}>View {item.source.basisPeriod} postings</Link>}
+            </div>
+          </div>}
+          {item.resolutionNote && <p><strong>Resolution evidence:</strong> {item.resolutionNote}</p>}</div>
           <span className="status">{item.status}</span>
           {detail.canManage && item.status === "open" && <FinanceForm domainId={domainId} operation="assign-variance" label="Assign exception">
             <input type="hidden" name="id" value={item.id} />

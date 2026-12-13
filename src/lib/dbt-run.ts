@@ -9,7 +9,7 @@ import type { Actor } from "./accounts";
 import { db } from "./db";
 import { checkTablePolicies, dbtProjectDir, parseDbtConfig, tableConfig } from "./dbt-config";
 import { WorkflowError } from "./workflow";
-import { initializeLocalTable } from "./dbt-tables";
+import { initializeLocalTable, missingLocalTableColumns } from "./dbt-tables";
 
 const execFileAsync = promisify(execFile);
 const localProfile = z.object({ workshape: z.object({ target: z.literal("local"), outputs: z.object({
@@ -67,9 +67,6 @@ export async function runLocalDbtBuild(actor: Actor) {
     unavailable = (error as NodeJS.ErrnoException).code === "ENOENT";
   }
   try {
-    if (tableConfig(actor).fileHash !== current.fileHash)
-      return recordBuild(actor, current.revision, { status: "blocked",
-        message: "The dbt YAML file changed during the run. Review it and rerun dbt.", resources: [] });
     if (unavailable) return recordBuild(actor, current.revision, { status: "unavailable",
       message: "dbt is not installed on this server. Install dbt-core and dbt-duckdb, then rerun.", resources: [] });
     let resources: DbtBuildResult["resources"] = [];
@@ -82,6 +79,15 @@ export async function runLocalDbtBuild(actor: Actor) {
       });
     } catch { /* A parse or profile failure may not produce run_results.json. */ }
     const passed = !invocationFailed && resources.length > 0 && resources.every((item) => ["success", "pass"].includes(item.status));
+    const missingColumns = passed ? await missingLocalTableColumns(config.models).catch(() => null) : [];
+    if (tableConfig(actor).fileHash !== current.fileHash)
+      return recordBuild(actor, current.revision, { status: "blocked",
+        message: "The dbt YAML file changed during the run. Review it and rerun dbt.", resources: [] });
+    if (missingColumns === null) return recordBuild(actor, current.revision, { status: "unavailable",
+      message: "dbt ran, but Workshape could not verify the built columns. Retry the build.", resources });
+    if (missingColumns.length) return recordBuild(actor, current.revision, { status: "failed",
+      message: "Review the SQL and YAML for the missing tables or columns, then rerun dbt.",
+      resources: [...resources, ...missingColumns.map((name) => ({ name, status: "fail" }))] });
     return recordBuild(actor, current.revision, { status: passed ? "passed" : "failed",
       message: passed ? `${resources.length} dbt resources built and tested on synthetic DuckDB data.` :
         "dbt build failed. Run the same command locally for detailed diagnostics.", resources });

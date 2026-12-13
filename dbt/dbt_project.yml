@@ -4,7 +4,7 @@ config-version: 2
 profile: workshape
 
 model-paths: [models]
-seed-paths: []
+seed-paths: [seeds]
 
 models:
   workshape:

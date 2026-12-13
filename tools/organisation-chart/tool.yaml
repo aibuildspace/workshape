@@ -1,0 +1,67 @@
+# Supported implementation references; permissions remain enforced by shared server operations.
+schema_version: 1
+id: organisation-chart
+version: 1
+name: Organisation chart
+kind: organisation_chart
+description: Explore the reporting structure
+template:
+  description: Add the Organisation chart tool with its linked Employee list object to a department.
+  suggested_department: People
+objects:
+  employees:
+    id: employees
+    kind: employee_list
+    name: Employee list
+    description: People, positions, teams, and reporting lines
+table_bindings:
+  adapter: organisation-chart.sqlite.v1
+  operational:
+    - users
+    - employee_profile_events
+    - directory_people
+    - directory_person_events
+  dbt_models: []
+  dbt_usage: none
+access_policy: organisation.directory.v1
+role_assignment: existing_policy
+access_summary: Signed-in people read the directory. Only the function owner edits directory records,
+  reporting lines and account profiles.
+roles:
+  function_owner:
+    name: Function owner
+    description: Only the function owner maintains directory records and reads account email addresses.
+  signed_in:
+    name: Signed-in reader
+    description: Signed-in people read active names, positions and reporting lines; department placement grants no
+      directory administration.
+forms:
+  person:
+    title: Directory person
+    implementation: organisation.person
+    contract: organisation.person.v1
+    audience: function_owner
+  profile:
+    title: Account profile
+    implementation: organisation.profile
+    contract: organisation.profile.v1
+    audience: function_owner
+views:
+  chart:
+    title: Organisation chart
+    implementation: organisation.chart
+    audience: signed_in
+  employees:
+    title: Employee list
+    implementation: organisation.employees
+    audience: signed_in
+imports: {}
+skills: {}
+workflow:
+  implementation: organisation.directory.v1
+  states:
+    active: Active
+    archived: Archived
+  summary: Maintain active directory records and archive or restore directory-only people. Existing case
+    participants remain pinned.
+defaults: {}

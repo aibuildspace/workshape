@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { answerProcessQuestion, assignDraftQuestion, revokeDraftQuestionAssignment, saveProcess } from "../../app/actions";
-import { appRegisterHref, appRegisterResourceHref, type AppRegisterSelection } from "@/lib/app-register";
+import { appRegisterHref, appRegisterResourceHref, type AppRegisterOrigin, type AppRegisterSelection } from "@/lib/app-register";
 import { withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
 import { aiReviewReasons, appDraftGuidance, type AppDraftGuidance } from "@/lib/ai-activity-types";
 import { aiDraftSchema, definitionSchema, draftChanges, fieldTypes, needsHr, normalizeDraft, processFileSchema, ruleLabel, type Draft, type EditorInput } from "@/lib/process";
@@ -13,6 +13,7 @@ import { ProcessPreview } from "./process-preview";
 import { RequestFields } from "./request-fields";
 import { AiActivityReview } from "./ai-activity-review";
 import { useUnsavedDraftWarning } from "./use-unsaved-draft-warning";
+import { MenuDisclosure } from "./menu-disclosure";
 
 type Account = { id: string; name: string };
 type Field = Draft["fields"][number];
@@ -34,16 +35,17 @@ function formatEditorTimestamp(value: string) {
 }
 
 export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publishedVersion, published, hasSavedChanges = false, initialNotice = "",
-  ownershipEvents, questionHistory, questionAssignments, initialStartMode = "template", initialTemplate = null, initialDomainId = null, returnTo }: {
+  ownershipEvents, questionHistory, questionAssignments, initialStartMode = "blank", initialTemplate = null, initialDomainId = null, departmentName, returnTo }: {
   initial: EditorInput; accounts: Account[]; canPublish: boolean; aiAvailable: boolean; publishedVersion: number | null;
   published?: PublishedDraft; hasSavedChanges?: boolean; initialNotice?: string;
   ownershipEvents: { id: number; fromName: string | null; toName: string; changedBy: string; when: string }[];
   questionHistory: QuestionResolution[];
   questionAssignments: QuestionAssignment[];
-  initialStartMode?: "template" | "import" | "ai";
+  initialStartMode?: "template" | "import" | "ai" | "blank";
   initialTemplate?: string | null;
   initialDomainId?: string | null;
-  returnTo?: { from: "app-register" | "app-map"; filters: AppRegisterSelection } | { from: "department"; context: DepartmentSearch };
+  departmentName?: string;
+  returnTo?: { from: AppRegisterOrigin; filters: AppRegisterSelection } | { from: "department"; context: DepartmentSearch };
 }) {
   const router = useRouter();
   const [input, setInput] = useState(initial);
@@ -95,14 +97,14 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   const hrName = accounts.find((account) => account.id === input.hrReviewerId)?.name ?? "";
   const ownerName = accounts.find((account) => account.id === input.ownerId)?.name;
   const busy = saving || generating || resolvingIndex !== null;
-  const unsaved = (!input.id && initialTemplate !== null) || savedDraft !== JSON.stringify(input);
+  const unsaved = savedDraft !== JSON.stringify(input);
   useUnsavedDraftWarning(unsaved);
   const readiness = definitionSchema.safeParse(cleanDraft);
   const definitionIssues = readiness.success ? [] : readiness.error.issues;
   const setupSteps = [
     { id: "process-details", label: "Details", issues: definitionIssues.filter(({ path }) => path[0] === "name" || path[0] === "purpose").map(({ message }) => message) },
-    { id: "intake-fields", label: "Fields", issues: definitionIssues.filter(({ path }) => path[0] === "fields").map(({ message }) => message) },
-    { id: "decision-path", label: "Routing", issues: [
+    { id: "intake-fields", label: "Form questions", issues: definitionIssues.filter(({ path }) => path[0] === "fields").map(({ message }) => message) },
+    { id: "decision-path", label: "Reviewers", issues: [
       ...definitionIssues.filter(({ path }) => path[0] === "escalation").map(({ message }) => message),
       ...(rule && !input.hrReviewerId ? ["Assign an HR reviewer for exceptions."] : []),
     ] },
@@ -115,7 +117,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   const alreadyPublished = Boolean(version && !savedChanges && !unsaved);
   const changes = baseline ? [
     ...draftChanges(baseline.definition, cleanDraft),
-    ...((ownerName ?? null) !== baseline.ownerName ? [`App owner is now ${ownerName}`] : []),
+    ...((ownerName ?? null) !== baseline.ownerName ? [`Form owner is now ${ownerName}`] : []),
     ...((hrName || null) !== baseline.hrReviewerName ? [hrName ? `HR reviewer is now ${hrName}` : "Removed the HR reviewer"] : []),
   ] : [];
   const mapFilters = returnTo && returnTo.from !== "department" ? returnTo.filters : { query: "", filter: "all" } as const;
@@ -292,7 +294,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       try {
         const result = await saveProcess(input, publish, input.id ? null : initialDomainId);
         if (!result.saved) {
-          report(result.error ?? "Could not save the app.");
+          report(result.error ?? "Could not save the form.");
           return;
         }
         const next = { ...input, draft: cleanDraft, id: result.saved.id, revision: result.saved.revision };
@@ -308,7 +310,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         if (!input.id) router.replace(resourceHref(`/processes/${next.id}/edit?saved=${publish ? "published" : "draft"}`));
         else router.refresh();
       } catch {
-        report("The app could not be saved. Try again.");
+        report("The form could not be saved. Try again.");
       }
     });
   }
@@ -399,14 +401,22 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
 
   return <>
     <header className="page-heading editor-heading">
-      <div><h1>{input.id ? draft.name || "Untitled app" : "New app"}</h1>
-        <p>{version ? `Version ${version} is live` : "Draft"}{unsaved ? " · Unsaved changes" : version && savedChanges && " · Draft saved"}
+      <div><h1>{input.id ? draft.name || "Untitled form" : "New request form"}</h1>
+        <p>{input.id && version ? <Link className="text-link" href={resourceHref(`/processes/${input.id}/request`)}
+          aria-label={`Open published form, version ${version}`}>Version {version} is live</Link> :
+          !input.id && !unsaved ? selectedTemplate ? "Template preview · Not saved" : "Draft · Not saved" : "Draft"}
+          {unsaved ? " · Unsaved changes" : version && savedChanges && " · Draft saved"}
+          {departmentName && ` · ${departmentName}`}
           {!canPublish && ownerName && ` · Owned by ${ownerName}`}
-          {input.id && version && <> · <Link className="text-link" href={appRegisterHref(mapFilters, { processId: input.id })}>View on map</Link></>}
         </p></div>
       <div className="button-group">
-        {input.id && version && <Link className="button button-text" href={resourceHref(`/processes/${input.id}/request`)}>Published form</Link>}
-        <button className="button button-text" type="button" onClick={exportDefinition} disabled={busy || !readiness.success}>Export JSON</button>
+        {(input.id || readiness.success) && <MenuDisclosure className="editor-form-options">
+          <summary className="button button-text" aria-label="More form actions">More</summary>
+          <div className="panel">
+            {input.id && version && <Link className="button button-text" href={appRegisterHref(mapFilters, { view: "map", processId: input.id })}>View on form map</Link>}
+            <button className="button button-text" type="button" onClick={exportDefinition} disabled={busy || !readiness.success}>Export JSON</button>
+          </div>
+        </MenuDisclosure>}
         <button className="button button-secondary" type="button" onClick={() => save(false)} disabled={busy}>Save draft</button>
         {canPublish && <button className="button button-primary" type="button" onClick={() => {
           setError("");
@@ -428,12 +438,12 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
     </div>
     <div className="editor-grid">
       <div className="panel editor-record">
-        {!input.id && <section className="editor-section" aria-label="Draft source">
+        {!input.id && <section className="editor-section" aria-label="Starting point">
           <div className="editor-source">
-            {showStartOptions ? <h2>Draft source</h2> :
-              <p>{processTemplates.find((template) => template.id === selectedTemplate)?.title ?? { template: "Templates", blank: "Blank draft", import: "Import JSON", ai: "AI draft" }[startMode]}</p>}
+            {showStartOptions ? <h2>Starting point</h2> :
+              <p>{processTemplates.find((template) => template.id === selectedTemplate)?.title ?? { template: "Templates", blank: "Blank form", import: "Workshape file", ai: "AI draft" }[startMode]}</p>}
             <button type="button" className="button button-text" aria-expanded={showStartOptions} aria-controls="draft-source-options"
-              onClick={() => setShowStartOptions(!showStartOptions)}>{showStartOptions ? "Hide options" : "Change source"}</button>
+              onClick={() => setShowStartOptions(!showStartOptions)}>{showStartOptions ? "Hide options" : "Change starting point"}</button>
           </div>
           <div id="draft-source-options" hidden={!showStartOptions}>
             <div className="start-methods workspace-views" role="group" aria-label="Starting method">
@@ -451,7 +461,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
           </div>
         </section>}
         {(input.id || startMode === "import") && <details id="import-process" className="editor-section editor-ai" open={!input.id}>
-          <summary>Import process definition</summary>
+          <summary>Import a Workshape form</summary>
           <label>Workshape JSON file
             <input type="file" accept=".json,application/json" onChange={(event) => {
               const file = event.target.files?.[0];
@@ -463,12 +473,12 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         {aiAvailable && (input.id || startMode === "ai") && <details className="editor-section editor-ai" open={!input.id}>
           <summary>Draft with AI</summary>
           <form className="stack" onSubmit={generate}>
-            <label>Describe the app
+            <label>What should people be able to request?
               <textarea rows={3} minLength={12} maxLength={6000} required value={description}
                 onChange={(event) => setDescription(event.target.value)} disabled={busy}
                 aria-describedby="description-hint" />
             </label>
-            <p id="description-hint" className="field-hint">Include the fields, reviewer, and any exceptions.</p>
+            <p id="description-hint" className="field-hint">Describe what people should provide, who should review it, and any exceptions.</p>
             <div><button className="button button-secondary" disabled={busy}>{generating ? "Generating draft…" : "Generate draft"}</button></div>
           </form>
           {tracedDraft && <details className="ai-trace-details editor-draft-rating">
@@ -480,15 +490,17 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         </details>}
         <fieldset className="editor-fields" disabled={busy}>
           <section id="process-details" className="editor-section" tabIndex={-1}>
-            <h2 ref={detailsHeading} tabIndex={-1}>App details</h2>
+            <h2 ref={detailsHeading} tabIndex={-1}>Form details</h2>
             <div className="stack">
-              <label>App name<input value={draft.name} maxLength={100}
+              <label>Form name<input value={draft.name} maxLength={100}
+                placeholder="e.g. Request new equipment"
                 onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
               <label>Purpose<textarea value={draft.purpose} rows={2} maxLength={1000}
+                placeholder="When should someone use this form?"
                 onChange={(event) => setDraft({ ...draft, purpose: event.target.value })} /></label>
-              {canPublish && <><label>App owner<select value={input.ownerId} onChange={(event) => setInput({ ...input, ownerId: event.target.value })}>
+              {canPublish && <><label>Form owner<select value={input.ownerId} onChange={(event) => setInput({ ...input, ownerId: event.target.value })}>
                   {accounts.map((account) => <option value={account.id} key={account.id}>{account.name}</option>)}
-                </select></label>{input.id && <p className="field-hint">The owner can edit this app and manage its links.</p>}</>}
+                </select></label>{input.id && <p className="field-hint">The owner can edit this form and manage its links.</p>}</>}
               {ownershipEvents.length > 0 && <details className="ownership-history">
                 <summary>Ownership history</summary>
                 <ol>{ownershipEvents.map((event) => <li key={event.id}>
@@ -499,8 +511,8 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
             </div>
           </section>
           <section id="intake-fields" className="editor-section" tabIndex={-1}>
-            <div className="section-heading"><h2>Intake fields</h2><button type="button" className="button button-secondary"
-              onClick={addField} disabled={draft.fields.length >= 20}>Add field</button></div>
+            <div className="section-heading"><h2>Form questions</h2><button type="button" className="button button-secondary"
+              onClick={addField} disabled={draft.fields.length >= 20}>Add question</button></div>
             {!draft.fields.length && <p className="muted">Add the questions employees will answer.</p>}
             {draft.fields.length > 0 && <div className="editor-field-row editor-field-columns" aria-hidden="true">
               <span>Field label</span><span>Type</span><span>Required</span><span />
@@ -524,7 +536,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
             </div>
           </section>
           <section id="decision-path" className="editor-section" tabIndex={-1}>
-            <h2>Routing</h2>
+            <h2>Who reviews requests?</h2>
             <div className="stack">
               <fieldset className="workflow-mode"><legend>After manager approval</legend><div className="workflow-options">
                 <label className="workflow-option"><input type="radio" name="workflow-mode"
@@ -638,7 +650,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       <header className="workspace-dialog-header">
         <div>
           <h2 id="publish-dialog-title">Review and publish</h2>
-          <p className="muted">{cleanDraft.name || "Untitled app"} · {alreadyPublished ? "Live version" : "Next version"} {alreadyPublished ? version : (version ?? 0) + 1}</p>
+          <p className="muted">{cleanDraft.name || "Untitled form"} · {alreadyPublished ? "Live version" : "Next version"} {alreadyPublished ? version : (version ?? 0) + 1}</p>
         </div>
       </header>
       <div className="workspace-dialog-body stack">

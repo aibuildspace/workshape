@@ -1,0 +1,9 @@
+journal_id,posting_date,description
+DEMO-001,2026-11-02,Initial capital contribution
+DEMO-002,2026-11-03,Office rent split between Head Office and Operations
+DEMO-003,2026-11-12,Services invoiced on credit
+DEMO-004,2026-11-24,Customer payment for services
+DEMO-005,2026-11-30,Accrue estimated November utilities
+DEMO-006,2026-12-01,Reverse estimated November utilities accrual
+DEMO-007,2026-12-03,Record actual utilities invoice
+DEMO-008,2026-12-10,Pay utilities invoice

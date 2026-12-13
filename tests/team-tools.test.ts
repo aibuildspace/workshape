@@ -61,6 +61,13 @@ test("action and document templates install as scoped tools with reviewed state 
   assert.equal(actionWorkspace(member, domain.id).actions[0].assigneeId, member.id);
   assert.equal(actionWorkspace(member, domain.id).actions[0].isMine, true);
   assert.equal(actionWorkspace(admin, domain.id).actions[0].isMine, false);
+  const another = createTeamAction(member, domain.id, { title: "Schedule training", details: "", assigneeId: member.id, dueDate: null });
+  const focused = actionWorkspace(member, domain.id, action.id);
+  assert.deepEqual(focused.actions.map(({ id }) => id), [action.id]);
+  assert.equal(focused.actions[0].canComplete, true);
+  assert.equal(focused.people.length, 0);
+  assert.ok(actionWorkspace(admin, domain.id, another.id).people.length > 0);
+  assert.throws(() => actionWorkspace(outsider, domain.id, action.id), /unavailable/);
 
   const first = addDocumentVersion(member, domain.id, { documentId: null, expectedVersion: null,
     title: "Project plan", filename: "plan-v1.txt", mediaType: "text/plain",

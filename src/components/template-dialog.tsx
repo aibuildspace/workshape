@@ -12,8 +12,8 @@ type Category = "apps" | "library" | "agents";
 type Department = { id: string; name: string };
 
 const categories = [
-  { id: "apps", label: "Apps" },
-  { id: "library", label: "Library" },
+  { id: "apps", label: "Request forms" },
+  { id: "library", label: "Tools" },
   { id: "agents", label: "Agents" },
 ] as const;
 
@@ -37,11 +37,11 @@ export function TemplateDialog({ departments, department, installations, canInst
     {returnToAgent && department && <Link className="text-link agent-template-return"
       href={`/modules/${department.id}?view=agents&build=open`} onNavigate={() => dialog.current?.close()}>
       ← Return to agent setup</Link>}
-    <section hidden={category !== "apps"} aria-label="App templates">
+    <section hidden={category !== "apps"} aria-label="Request form templates">
       <AppTemplateInstaller departments={departments} installations={installations}
         department={department} canInstall={canInstall} />
     </section>
-    <section hidden={category !== "library"} aria-label="Library templates">
+    <section hidden={category !== "library"} aria-label="Tool templates">
       {review === null ? <>
         {canSetUp && aiAvailable && <button className="button button-secondary" type="button"
           onClick={() => setReview("ai")}>Plan with AI</button>}
@@ -53,7 +53,7 @@ export function TemplateDialog({ departments, department, installations, canInst
         </li>)}</ul>
         {!canSetUp && <p className="notice">A department admin or HR function owner must approve library setup.</p>}
       </> : <>
-        <button className="button button-text" type="button" autoFocus onClick={() => setReview(null)}>← Library templates</button>
+        <button className="button button-text" type="button" autoFocus onClick={() => setReview(null)}>← Tool templates</button>
         <SetupWizard key={review} modules={departments} canCreateModule={canCreateDepartment} department={department}
           aiAvailable={review === "ai"} initialTemplateId={review === "ai" ? undefined : review}
           returnHref={returnToAgent && department ? `/modules/${department.id}?view=agents&build=open` : undefined}

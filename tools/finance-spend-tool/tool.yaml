@@ -1,0 +1,73 @@
+# Supported implementation references; permissions remain enforced by shared server operations.
+schema_version: 1
+id: finance-spend-tool
+version: 1
+name: Spend requests
+kind: finance_spend_tool
+description: Request and approve planned spend
+template: null
+objects:
+  finance-spend:
+    id: finance-spend
+    kind: finance_spend
+    name: Spend requests
+    description: Requests and approval decisions
+  finance-budgets:
+    id: finance-budgets
+    kind: finance_budgets
+    name: Budgets and forecasts
+    description: Versioned financial plans
+table_bindings:
+  adapter: finance-spend-tool.sqlite.v1
+  operational:
+    - finance_spend
+    - finance_versions
+    - finance_lines
+    - finance_events
+    - finance_ledger_entries
+    - finance_closes
+  dbt_models: []
+  dbt_usage: none
+access_policy: finance.department.v1
+role_assignment: existing_policy
+access_summary: Current department members read and contribute. Department administrators approve plans,
+  decide spend and sign off periods. Record ownership and assignment checks continue to apply.
+roles:
+  administrator:
+    name: Department administrator
+    description: Current department administrators manage approvals and administration under the existing server policy.
+  member:
+    name: Department member
+    description: Current department members read records and perform supported member actions in their department.
+forms:
+  request:
+    title: Spend request
+    implementation: finance.spend-request
+    contract: finance.spend.v1
+    audience: department_member
+  decision:
+    title: Review decision
+    implementation: finance.spend-decision
+    contract: finance.spend-decision.v1
+    audience: department_admin
+  reconcile:
+    title: Match ledger journal
+    implementation: finance.spend-reconcile
+    contract: finance.spend-reconcile.v1
+    audience: department_admin
+views:
+  spend:
+    title: Spend requests
+    implementation: finance.spend
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: finance.spend.v1
+  states:
+    pending: Pending
+    approved: Approved
+    declined: Declined
+  summary: Submit a spend request, record an administrator decision and match approved spend to an existing
+    imported ledger journal.
+defaults: {}

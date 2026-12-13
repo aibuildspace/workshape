@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import Form from "next/form";
-import { catalogSearch, withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
-import { useRef, useState, useTransition } from "react";
+import { catalogSearch } from "@/lib/department-navigation";
+import { withToolContext, type ToolContext } from "@/lib/tool-navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { teamMutation } from "../../app/team/[id]/actions";
 import type { actionWorkspace, documentWorkspace } from "@/lib/team-tools";
 import { documentFilters, teamActionHref } from "@/lib/team-views";
+import { withWorkOrigin, type WorkOrigin } from "@/lib/work-navigation";
+import { WorkCompletion, type CompletionLink } from "./work-completion";
 
 type Actions = ReturnType<typeof actionWorkspace>;
 type Documents = ReturnType<typeof documentWorkspace>;
@@ -21,14 +24,16 @@ const actionViews = [
   { id: "done", label: "Completed" },
 ] as const;
 
-function ActionCard({ domainId, item, people, canManage, overdue, onSaved }: { domainId: string;
-  item: Actions["actions"][number]; people: Actions["people"]; canManage: boolean; overdue: boolean;
+function ActionCard({ domainId, item, people, canManage, overdue, focused = false, onSaved }: { domainId: string;
+  item: Actions["actions"][number]; people: Actions["people"]; canManage: boolean; overdue: boolean; focused?: boolean;
   onSaved: (message: string) => void }) {
   const router = useRouter();
   const [note, setNote] = useState("");
   const [assignment, setAssignment] = useState({ id: item.assigneeId, revision: item.revision });
   const assigneeId = assignment.revision === item.revision ? assignment.id : item.assigneeId;
   const [error, setError] = useState("");
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (error) errorRef.current?.focus(); }, [error]);
   const [pending, start] = useTransition();
   function change(operation: "complete" | "reopen" | "assign") {
     setError("");
@@ -43,7 +48,7 @@ function ActionCard({ domainId, item, people, canManage, overdue, onSaved }: { d
     });
   }
   return <article id={`action-${item.id}`} tabIndex={-1} className="panel content-panel team-item">
-    <div className="team-item-head"><div><h3>{item.title}</h3><p className="muted">
+    <div className="team-item-head"><div>{!focused && <h3>{item.title}</h3>}<p className="muted">
       {item.isMine ? "Assigned to you" : item.assigneeName} · {item.dueDate ?
         <time dateTime={item.dueDate}>{dueDateFormat.format(new Date(`${item.dueDate}T00:00:00Z`))}</time> : "No due date"}
     </p></div>
@@ -54,15 +59,16 @@ function ActionCard({ domainId, item, people, canManage, overdue, onSaved }: { d
         onChange={(event) => setAssignment({ id: event.target.value, revision: item.revision })}>
         {!people.some((person) => person.id === item.assigneeId) && <option value={item.assigneeId} disabled>{item.assigneeName} (former member)</option>}
         {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}
-      <label>Note or completion evidence<textarea value={note} maxLength={2000} disabled={pending} onChange={(event) => setNote(event.target.value)}
-        placeholder="What was done? Include a reference if one exists." /></label>
+      <label>{canManage ? "Note or completion evidence" : "Completion evidence"}<textarea value={note} maxLength={2000} disabled={pending}
+        onChange={(event) => setNote(event.target.value)} placeholder="What was done? Include a reference if you have one." />
+        {focused && item.canComplete && <small className="muted">Use at least 5 characters to describe what was done.</small>}</label>
       <div className="button-group">{canManage && assigneeId !== item.assigneeId && <button type="button" className="button button-secondary"
         disabled={pending} onClick={() => change("assign")}>Assign</button>}
         {item.canComplete && <button type="button" className="button button-primary" disabled={pending || note.trim().length < 5}
           onClick={() => change("complete")}>Complete action</button>}</div></div>}
     {item.status === "done" && canManage && <button type="button" className="button button-secondary" disabled={pending}
       onClick={() => change("reopen")}>Reopen action</button>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    {error && <p className="form-error" role="alert" ref={errorRef} tabIndex={-1}>{error}</p>}
     <details className="team-history"><summary>History · {item.events.length}</summary><ol>
       {item.events.map((event, index) => <li key={index}><strong>{event.kind === "created" ? "Created" :
         event.kind === "assigned" ? "Assigned" : event.kind === "completed" ? "Completed" : "Reopened"}</strong>
@@ -71,8 +77,21 @@ function ActionCard({ domainId, item, people, canManage, overdue, onSaved }: { d
   </article>;
 }
 
-export function ActionTracker({ domainId, detail, actionId, departmentContext }: {
-  domainId: string; detail: Actions; actionId?: string; departmentContext: DepartmentSearch;
+export function TeamActionDetail({ domainId, detail, back }: { domainId: string; detail: Actions; back: CompletionLink }) {
+  const [message, setMessage] = useState("");
+  const item = detail.actions[0];
+  const completion = item.status === "done" ? item.events.findLast((event) => event.kind === "completed") : undefined;
+  return <div className="team-focused-work stack">
+    {item.status === "done" ? <WorkCompletion title="Action completed" back={back}
+      detail={completion ? `Recorded by ${completion.actorName} · ${dateTime.format(new Date(completion.createdAt))}` : undefined} /> :
+      message && <p className="notice success" role="status">{message}</p>}
+    <ActionCard focused domainId={domainId} item={item} people={detail.people} canManage={detail.domain.canManage}
+      overdue={item.status === "open" && item.dueDate !== null && item.dueDate < detail.today} onSaved={setMessage} />
+  </div>;
+}
+
+export function ActionTracker({ domainId, detail, navigation, workOrigin }: {
+  domainId: string; detail: Actions; navigation: ToolContext; workOrigin?: WorkOrigin;
 }) {
   const router = useRouter();
   const [title, setTitle] = useState("");
@@ -81,12 +100,10 @@ export function ActionTracker({ domainId, detail, actionId, departmentContext }:
   const [dueDate, setDueDate] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<{ id: string; message: string } | null>(null);
-  const [viewOverride, setView] = useState<(typeof actionViews)[number]["id"] | null>(null);
+  const [view, setView] = useState<(typeof actionViews)[number]["id"]>("open");
   const [query, setQuery] = useState("");
   const [pending, start] = useTransition();
   const createPanel = useRef<HTMLDetailsElement>(null);
-  const target = detail.actions.find(({ id }) => id === actionId);
-  const view = viewOverride ?? (target?.status === "done" ? "done" : "open");
   const matches = catalogSearch(query);
   const isOverdue = (item: Actions["actions"][number]) =>
     item.status === "open" && item.dueDate !== null && item.dueDate < detail.today;
@@ -129,8 +146,7 @@ export function ActionTracker({ domainId, detail, actionId, departmentContext }:
           onClick={() => { setView(id); setSaved(null); }}>{label}</button>)}
       </div>
       {saved && <p className="notice" role="status">{saved.message}{" "}
-        <Link className="text-link" href={withDepartmentContext(teamActionHref(domainId, saved.id), departmentContext)}
-          onNavigate={() => { setView(null); setQuery(""); }}>View action</Link></p>}
+        <Link className="text-link" href={withWorkOrigin(withToolContext(teamActionHref(domainId, saved.id), navigation), workOrigin)}>View action</Link></p>}
       {visible.length ? <div className="team-items">{visible.map((item) =>
         <ActionCard key={item.id} domainId={domainId} item={item} people={detail.people}
           canManage={detail.domain.canManage} overdue={isOverdue(item)}
@@ -232,7 +248,9 @@ function DocumentUpload({ domainId, documentId, expectedVersion, title, owners, 
   </form>;
 }
 
-function RegistryDetails({ domainId, detail }: { domainId: string; detail: Documents }) {
+function RegistryDetails({ domainId, detail, onConfirmed, focused, hideCheck }: {
+  domainId: string; detail: Documents; onConfirmed: (date: string) => void; focused: boolean; hideCheck: boolean;
+}) {
   const selected = detail.selected!;
   const router = useRouter();
   const [title, setTitle] = useState(selected.title);
@@ -263,10 +281,22 @@ function RegistryDetails({ domainId, detail }: { domainId: string; detail: Docum
         expectedRevision: selected.metadataRevision, expectedVersion: selected.currentVersion,
         nextReviewDueDate, note: reviewNote });
       if (result.error) { setError(result.error); return; }
+      onConfirmed(nextReviewDueDate);
       router.refresh();
     });
   }
-  return <div className="registry-details"><h3>Registry details</h3>
+  const check = selected.canConfirmCurrent && !hideCheck && <form id="confirm-document" tabIndex={-1} className="agent-form registry-confirm" onSubmit={confirm}>
+    <h3>Review current document</h3><p className="muted">Confirm version {selected.currentVersion} is still current. This records your review and sets the next date.</p>
+    <label>Review note<textarea required minLength={5} maxLength={1000} value={reviewNote}
+      onChange={(event) => setReviewNote(event.target.value)} placeholder="What did you check?" /></label>
+    <label>Next review date<input required type="date" min={detail.today} value={nextReviewDueDate}
+      onInput={(event) => setNextReviewDueDate(event.currentTarget.value)}
+      onChange={(event) => setNextReviewDueDate(event.target.value)} /></label>
+    <button className="button button-primary" disabled={pending || reviewNote.trim().length < 5 ||
+      nextReviewDueDate <= detail.today}>Confirm current</button></form>;
+  return <div className="registry-details">
+    {focused && check}
+    <h3>Registry details</h3>
     {selected.canEditMetadata && !selected.archivedAt ? <form className="agent-form" onSubmit={(event) => {
       event.preventDefault(); change(); }}><label>Title<input required minLength={2} maxLength={160} value={title}
         onChange={(event) => setTitle(event.target.value)} /></label><div className="agent-fields">
@@ -289,15 +319,7 @@ function RegistryDetails({ domainId, detail }: { domainId: string; detail: Docum
       {selected.archivedAt ? "Restore document" : "Archive document"}</button>}
     {detail.domain.canManage && !selected.archivedAt && selected.status === "pending" &&
       <p className="field-hint">Approve or return this version before archiving.</p>}
-    {selected.canConfirmCurrent && <form className="agent-form registry-confirm" onSubmit={confirm}>
-      <h3>Review current document</h3><p className="muted">Confirm version {selected.currentVersion} is still current. This records your review and sets the next date.</p>
-      <label>Review note<textarea required minLength={5} maxLength={1000} value={reviewNote}
-        onChange={(event) => setReviewNote(event.target.value)} placeholder="What did you check?" /></label>
-      <label>Next review date<input required type="date" min={detail.today} value={nextReviewDueDate}
-        onInput={(event) => setNextReviewDueDate(event.currentTarget.value)}
-        onChange={(event) => setNextReviewDueDate(event.target.value)} /></label>
-      <button className="button button-primary" disabled={pending || reviewNote.trim().length < 5 ||
-        nextReviewDueDate <= detail.today}>Confirm current</button></form>}
+    {!focused && check}
     {error && <p className="form-error" role="alert">{error}</p>}
     {selected.events.length > 0 && <details className="team-history"><summary>Registry history · {selected.events.length}</summary>
       <ol>{selected.events.map((event, index) => <li key={index}><strong>{event.kind === "updated" ? "Details updated" :
@@ -309,8 +331,9 @@ function RegistryDetails({ domainId, detail }: { domainId: string; detail: Docum
         <p>{item.note}</p></li>)}</ol></details>}</div>;
 }
 
-export function DocumentReview({ domainId, detail, departmentContext, registryMode = false, aiAvailable = false }: {
-  domainId: string; detail: Documents; departmentContext: DepartmentSearch; registryMode?: boolean; aiAvailable?: boolean;
+export function DocumentReview({ domainId, detail, navigation, workOrigin, completionBack, registryMode = false, aiAvailable = false }: {
+  domainId: string; detail: Documents; navigation: ToolContext; workOrigin?: WorkOrigin;
+  completionBack?: CompletionLink; registryMode?: boolean; aiAvailable?: boolean;
 }) {
   const router = useRouter();
   const selected = detail.selected;
@@ -324,7 +347,7 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
   const documentHref = (id: string) => {
     const params = new URLSearchParams({ view, document: id, status: filter });
     if (query) params.set("q", query);
-    return withDepartmentContext(`${base}?${params}#document-details`, departmentContext);
+    return withWorkOrigin(withToolContext(`${base}?${params}#document-details`, navigation), workOrigin);
   };
   const current = selected?.versions[0];
   const previous = selected?.versions[1];
@@ -332,9 +355,15 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [completion, setCompletion] = useState<{ kind: "check" | "review"; title: string; detail?: string } | null>(null);
   const [pending, start] = useTransition();
   const canReview = detail.domain.canManage && !selected?.archivedAt && current?.status === "pending";
-  const reviewingOutsideList = selected && !detail.documents.some(({ id }) => id === selected.id);
+  const focused = Boolean(completionBack && selected);
+  const reviewingOutsideList = !focused && selected && !detail.documents.some(({ id }) => id === selected.id);
+  const registryDetails = registryMode && selected && <RegistryDetails key={`${selected.id}:${selected.metadataRevision}`}
+    domainId={domainId} detail={detail} focused={focused} hideCheck={focused && completion?.kind === "check"}
+    onConfirmed={(date) => setCompletion({ kind: "check", title: "Document confirmed current",
+      detail: `Next review ${dueDateFormat.format(new Date(`${date}T00:00:00Z`))}.` })} />;
   function mutate(operation: "comment" | "review-document", decision?: "approved" | "returned") {
     if (!selected || !current) return;
     setError(""); setMessage("");
@@ -343,27 +372,28 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
         { documentId: selected.id, version: current.version, text: comment } :
         { documentId: selected.id, version: current.version, decision, note });
       if (result.error) { setError(result.error); return; }
-      if (operation === "comment") setComment(""); else setNote("");
-      setMessage(operation === "comment" ? "Comment added." : decision === "approved" ?
-        "Version approved." : "Version returned with feedback.");
+      if (operation === "comment") { setComment(""); setMessage("Comment added."); }
+      else { setNote(""); setCompletion({ kind: "review", title: decision === "approved" ? "Version approved" : "Version returned with feedback" }); }
       router.refresh();
     });
   }
   return <div className="team-workspace">
-    <details className="panel content-panel team-create" open={!detail.documentCount}>
+    {!focused && <details className="panel content-panel team-create" open={!detail.documentCount}>
       <summary>{registryMode ? "Register a document" : "Add a document"}</summary>
       <p className="muted">PDF, Word, Excel, CSV, and text files up to 5 MB. Department members can read files and comments.</p>
       <DocumentUpload domainId={domainId} documentId={null} expectedVersion={null} title=""
         registryMode={registryMode} owners={detail.owners} aiAvailable={aiAvailable}
         onSaved={(id) => { router.push(documentHref(id)); router.refresh(); }} />
-    </details>
-    <div className="team-document-grid"><section id="document-list" tabIndex={-1} className="panel content-panel">
+    </details>}
+    <div className={`team-document-grid${focused ? " team-focused-work" : ""}`}>
+      {!focused && <section id="document-list" tabIndex={-1} className="panel content-panel">
       <div className="team-item-head"><h2>Documents <span className="team-count">{detail.documents.length}</span></h2>
       {registryMode && <a className="text-link" href={`/api/team-documents/${domainId}/registry?${listParams}`}>Export CSV</a>}</div>
       <Form action={base} role="search" aria-label="Find documents" className="registry-filters">
         <input type="hidden" name="view" value={view} />
         {selected && <input type="hidden" name="document" value={selected.id} />}
-        {Object.entries(departmentContext).map(([name, value]) => value && <input key={name} type="hidden" name={name} value={value} />)}
+        {Object.entries({ ...navigation, ...workOrigin }).map(([name, value]) => value &&
+          <input key={name} type="hidden" name={name} value={value} />)}
         <label>Search documents<input key={query} type="search" name="q" defaultValue={query} maxLength={100}
           placeholder={registryMode ? "Title, reference, category, owner" : "Document title or file name"} /></label>
         <label>Status<select key={filter} name="status" defaultValue={filter}>
@@ -371,7 +401,8 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
             <option key={id} value={id}>{label}</option>)}</select></label>
         <div className="button-group">
           <button className="button button-secondary">Filter documents</button>
-          {(query || filter !== "active") && <Link className="text-link" href={withDepartmentContext(`${base}?${clearParams}`, departmentContext)}>Clear</Link>}
+          {(query || filter !== "active") && <Link className="text-link"
+            href={withWorkOrigin(withToolContext(`${base}?${clearParams}`, navigation), workOrigin)}>Clear</Link>}
         </div>
       </Form>
       {detail.documents.length ? <ul className="module-resource-list team-document-list">{detail.documents.map((item) => <li key={item.id}
@@ -382,29 +413,36 @@ export function DocumentReview({ domainId, detail, departmentContext, registryMo
           {registryMode && item.category ? ` · ${item.category}` : ""}{registryMode && item.ownerName ? ` · ${item.ownerName}` : ""}
           {registryMode && item.reviewDueDate ? ` · Review ${item.reviewDueDate}` : ""}</small>
       </li>)}</ul> : <p className="muted team-list-empty" role="status">
-        {detail.documentCount ? "No documents match these filters." : "No documents yet."}</p>}</section>
+        {detail.documentCount ? "No documents match these filters." : "No documents yet."}</p>}</section>}
       {selected && current ? <section id="document-details" tabIndex={-1} className="panel content-panel team-document-detail">
-        <a className="text-link team-list-back" href="#document-list">← Documents</a>
+        {!focused && <a className="text-link team-list-back" href="#document-list">← Documents</a>}
         <div className="team-item-head"><div>
-        <h2>{selected.title}</h2><p className="muted">Version {current.version} · {current.filename} · uploaded by {current.uploadedBy}</p></div>
+        {!focused && <h2>{selected.title}</h2>}<p className="muted">Version {current.version} · {current.filename} · uploaded by {current.uploadedBy}</p></div>
         <span className="team-status">{selected.archivedAt ? "archived" : current.status}</span></div>
+        {completion && <WorkCompletion title={completion.title} detail={completion.detail} back={completionBack} focus={focused} />}
+        {!completion && focused && (canReview || (registryMode && selected.canConfirmCurrent)) && <nav className="team-work-shortcuts" aria-label="Document sections">
+          <a className="text-link" href="#document-version">Read the version</a>
+          <a className="text-link" href={canReview ? "#review-document" : "#confirm-document"}>
+            {canReview ? "Record a decision" : "Confirm current"}</a>
+        </nav>}
         {reviewingOutsideList && <p className="field-hint">This document is outside the current filters.</p>}
-        {registryMode && <RegistryDetails key={`${selected.id}:${selected.metadataRevision}`} domainId={domainId} detail={detail} />}
+        {!focused && registryDetails}
         <p><a className="text-link" href={`/api/team-documents/${domainId}/${selected.id}/${current.version}`}>Download original</a></p>
         {current.reviewedBy && <p className="notice">{current.status === "approved" ? "Approved" : "Returned"} by {current.reviewedBy}
           {current.reviewNote ? `: ${current.reviewNote}` : "."}</p>}
         {previous && <p className="field-hint">Compare the current version with version {previous.version} below. Both remain available in history.</p>}
-        <div className={previous ? "team-version-compare" : ""}>
+        <div id="document-version" tabIndex={-1} className={previous ? "team-version-compare" : ""}>
           {previous && <div><h3>Previous · v{previous.version}</h3><pre tabIndex={0} className="agent-source-text">{previous.text}</pre></div>}
           <div><h3>Current · v{current.version}</h3><pre tabIndex={0} className="agent-source-text">{current.text}</pre></div>
         </div>
-        {canReview && <div className="team-review-controls">
+        {canReview && <div id="review-document" tabIndex={-1} className="team-review-controls">
           <h3>Review this version</h3><label>Decision note<textarea value={note} maxLength={1000}
             onChange={(event) => setNote(event.target.value)} placeholder="Explain what to change if returning this version." /></label>
           <div className="button-group"><button type="button" className="button button-primary" disabled={pending}
             onClick={() => mutate("review-document", "approved")}>Approve version</button>
             <button type="button" className="button button-secondary" disabled={pending || note.trim().length < 5}
               onClick={() => mutate("review-document", "returned")}>Return for changes</button></div></div>}
+        {focused && registryDetails}
         {selected.canUploadVersion && !selected.archivedAt && current.status !== "pending" && <details className="team-history"><summary>Upload a new version</summary>
           <DocumentUpload key={`${selected.id}:${current.version}`} domainId={domainId} documentId={selected.id}
             expectedVersion={current.version} title={selected.title} onSaved={() => router.refresh()} /></details>}

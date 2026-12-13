@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { delegateReviewCase, revokeDelegatedReview } from "../../app/actions";
+import type { WorkOrigin } from "@/lib/work-navigation";
 
 function oneWeekFromNow() {
   const date = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -9,10 +10,10 @@ function oneWeekFromNow() {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
-export function CaseDelegationForm({ caseId, eventId, candidates }: {
-  caseId: string; eventId: number; candidates: { id: string; name: string }[];
+export function CaseDelegationForm({ caseId, eventId, candidates, origin }: {
+  caseId: string; eventId: number; candidates: { id: string; name: string }[]; origin: WorkOrigin;
 }) {
-  const [state, action, pending] = useActionState(delegateReviewCase, {});
+  const [state, action, pending] = useActionState(delegateReviewCase.bind(null, origin), {});
   const [delegateId, setDelegateId] = useState("");
   const [localExpiry, setLocalExpiry] = useState("");
   useEffect(() => { setLocalExpiry(oneWeekFromNow()); }, []);
@@ -38,8 +39,8 @@ export function CaseDelegationForm({ caseId, eventId, candidates }: {
   </form>;
 }
 
-export function RevokeCaseDelegation({ delegationId, eventId }: { delegationId: number; eventId: number }) {
-  const [state, action, pending] = useActionState(revokeDelegatedReview, {});
+export function RevokeCaseDelegation({ delegationId, eventId, origin }: { delegationId: number; eventId: number; origin: WorkOrigin }) {
+  const [state, action, pending] = useActionState(revokeDelegatedReview.bind(null, origin), {});
   return <form action={action}>
     <input type="hidden" name="delegationId" value={delegationId} />
     <input type="hidden" name="expectedEvent" value={eventId} />

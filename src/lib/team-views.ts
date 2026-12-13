@@ -1,7 +1,7 @@
 import { catalogSearch, departmentQuery } from "./department-navigation";
 
 export function teamActionHref(domainId: string, actionId: string) {
-  return `/team/${domainId}?${new URLSearchParams({ view: "actions", action: actionId })}#action-${actionId}`;
+  return `/team/${domainId}?${new URLSearchParams({ view: "actions", action: actionId })}`;
 }
 
 export const documentFilters = [

@@ -1,8 +1,9 @@
 "use server";
 
 import { cookies, headers } from "next/headers";
-import { devLauncherAllowed, devProfile } from "@/lib/dev-profiles";
+import { devLauncherAllowed, devProfile, devProfiles } from "@/lib/dev-profiles";
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { authenticate, changePassword, createSession, PasswordError, revokeSession, sessionDuration, type Actor } from "@/lib/accounts";
 import { assignProcessDomain, assignProcessQuestion, createDomain, decideCase, delegateCase, provisionAccount, readNotification, resolveProcessQuestion, searchDomainMemberCandidates, setDomainMember,
@@ -13,9 +14,11 @@ import { displayAccountEmail } from "@/lib/account-display";
 import { testProfileActor, testProfileCookieValue } from "@/lib/test-profiles";
 import type { EditorInput } from "@/lib/process";
 import { createDirectoryPerson, setDirectoryPersonArchived, updateDirectoryPerson, updateEmployeeRecord } from "@/lib/organisation";
-import { approveWorkspaceTemplate, setModulePlacement } from "@/lib/module-setup";
+import { approveWorkspaceTemplate, setDepartmentTool, setModulePlacement } from "@/lib/module-setup";
 import { approveProposal, createAgent, reviewProposal, reviseReturnedProposal, saveAgent, saveProposal, type ObligationInput } from "@/lib/agents";
 import { setAgentResourceLink, setToolObjectLink } from "@/lib/resource-links";
+import { withWorkOrigin, type WorkOrigin } from "@/lib/work-navigation";
+import { workReturn } from "@/lib/work-queue";
 
 export async function changeToolObjectAttachment(input: {
   domainId: string; toolId: string; objectId: string; attached: boolean;
@@ -93,10 +96,14 @@ export async function login(_state: ActionState, data: FormData): Promise<Action
   redirect("/");
 }
 
-export async function loginAsDevProfile(data: FormData) {
-  if (!devLauncherAllowed(await headers())) throw new Error("Development sign-in is unavailable.");
-  const actor = devProfile(String(data.get("profile") ?? ""));
+export async function loginAsDevProfile(_state: ActionState, data: FormData): Promise<ActionState> {
+  if (!devLauncherAllowed(await headers())) return { error: "Local test profiles are unavailable here." };
+  const key = data.get("profile");
+  if (typeof key !== "string" || !devProfiles.some((profile) => profile.key === key)) return { error: "Choose an available test profile." };
+  const actor = devProfile(key);
   const jar = await cookies();
+  const previous = jar.get(sessionCookie)?.value;
+  if (previous) revokeSession(previous);
   jar.delete(testProfileCookie);
   jar.set(sessionCookie, createSession(actor.id), {
     httpOnly: true, secure: false, sameSite: "lax", path: "/", maxAge: sessionDuration,
@@ -115,12 +122,16 @@ export async function logout() {
   redirect("/login");
 }
 
-export async function switchTestProfile(data: FormData) {
+export async function switchTestProfile(_state: ActionState, data: FormData): Promise<ActionState> {
   const session = await currentWebSession();
   if (!session) redirect("/login");
-  if (!session.canUseTestProfiles || session.impersonating) return;
+  if (!session.canUseTestProfiles) return { error: "Test profiles are unavailable here." };
   const key = data.get("profile");
-  if (typeof key !== "string" || !testProfileActor(key)) return;
+  if (key === "owner") {
+    (await cookies()).delete(testProfileCookie);
+    redirect("/");
+  }
+  if (typeof key !== "string" || !testProfileActor(key)) return { error: "Choose an available test profile." };
   (await cookies()).set(testProfileCookie, testProfileCookieValue(session.token, key), {
     httpOnly: true, sameSite: "strict", path: "/", maxAge: sessionDuration,
   });
@@ -257,6 +268,7 @@ export async function changeDirectoryArchive(input: { personId: string; expected
 
 export async function approveTemplateSetup(input: {
   templateId: string; domainId: string | null; newDomainName: string; proposalId: string | null;
+  manifestDigest?: string;
 }) {
   const actor = await requireActor();
   try { return { applied: approveWorkspaceTemplate(actor, input) }; }
@@ -276,8 +288,26 @@ export async function changeModulePlacement(input: {
   domainId: string; kind: "tool" | "object"; resourceId: string; placed: boolean;
 }) {
   const actor = await requireActor();
-  try { return { changed: setModulePlacement(actor, input) }; }
+  try {
+    const changed = setModulePlacement(actor, input);
+    if (changed) refreshDepartmentLibrary(input.domainId);
+    return { changed };
+  }
   catch (error) { return { error: message(error) }; }
+}
+
+export async function changeDepartmentTool(input: { domainId: string; templateId: string; installed: boolean; manifestDigest?: string }) {
+  const actor = await requireActor();
+  try {
+    const changed = setDepartmentTool(actor, input);
+    if (changed) refreshDepartmentLibrary(input.domainId);
+    return { changed };
+  } catch (error) { return { error: message(error) }; }
+}
+
+function refreshDepartmentLibrary(domainId: string) {
+  for (const path of [`/modules/${domainId}`, `/modules/${domainId}/settings`, "/tools", "/objects", "/work", "/"])
+    revalidatePath(path);
 }
 
 export async function setAppDomain(processId: string, domainId: string | null) {
@@ -321,54 +351,60 @@ export async function sendRequest(
 }
 
 export async function reviewRequest(
-  id: string, lastEvent: number, returnView: "home" | "assigned" | "mine" | "history", returnQuery: string,
+  id: string, lastEvent: number, source: WorkOrigin,
   _state: ActionState, data: FormData,
 ): Promise<ActionState> {
   const actor = await requireActor();
   const parsed = z.enum(["approve", "decline", "request_information", "respond"]).safeParse(data.get("decision"));
   if (!parsed.success) return { error: "Choose an action." };
-  let actedAsDelegate = false;
+  let result: ReturnType<typeof decideCase>;
   try {
     const answers = parsed.data === "respond" ? Object.fromEntries(
       [...data.entries()].filter(([key]) => key.startsWith("field:"))
         .map(([key, value]) => [key.slice(6), String(value)]),
     ) : undefined;
-    actedAsDelegate = decideCase(actor, id, lastEvent, parsed.data, String(data.get("note") ?? ""), answers,
-      String(data.get("clarificationReason") ?? "")).actedAsDelegate;
+    result = decideCase(actor, id, lastEvent, parsed.data, String(data.get("note") ?? ""), answers,
+      String(data.get("clarificationReason") ?? ""));
   } catch (error) {
     return { error: message(error) };
   }
-  if (actedAsDelegate) redirect("/work?notice=delegated");
-  const view = returnView === "home" || returnView === "mine" || returnView === "history" ? returnView : "assigned";
-  redirect(`/cases/${id}?from=${view}${returnQuery ? `&return=${encodeURIComponent(returnQuery)}` : ""}`);
+  const back = workReturn(source ?? {});
+  if (result.actedAsDelegate) {
+    const work = new URL(back && back.origin.from !== "home" ? back.href : "/work", "http://localhost");
+    work.searchParams.set("notice", "delegated");
+    redirect(work.pathname + work.search);
+  }
+  redirect(withWorkOrigin(`/cases/${id}?reviewed=${result.eventId}#case-overview`, back?.origin));
 }
 
-export async function delegateReviewCase(_state: ActionState, data: FormData): Promise<ActionState> {
+export async function delegateReviewCase(source: WorkOrigin, _state: ActionState, data: FormData): Promise<ActionState> {
   const actor = await requireActor();
   const caseId = String(data.get("caseId") ?? "");
+  let eventId: number;
   try {
-    delegateCase(actor, { caseId, expectedEvent: Number(data.get("expectedEvent")),
-      delegateId: String(data.get("delegateId") ?? ""), expiresAt: String(data.get("expiresAt") ?? "") });
+    ({ eventId } = delegateCase(actor, { caseId, expectedEvent: Number(data.get("expectedEvent")),
+      delegateId: String(data.get("delegateId") ?? ""), expiresAt: String(data.get("expiresAt") ?? "") }));
   } catch (error) { return { error: message(error) }; }
-  redirect(`/cases/${caseId}`);
+  redirect(withWorkOrigin(`/cases/${caseId}?reviewed=${eventId}#case-overview`, workReturn(source ?? {})?.origin));
 }
 
-export async function revokeDelegatedReview(_state: ActionState, data: FormData): Promise<ActionState> {
+export async function revokeDelegatedReview(source: WorkOrigin, _state: ActionState, data: FormData): Promise<ActionState> {
   const actor = await requireActor();
-  let caseId: string;
+  let result: ReturnType<typeof revokeCaseDelegation>;
   try {
-    ({ caseId } = revokeCaseDelegation(actor, { delegationId: Number(data.get("delegationId")),
-      expectedEvent: Number(data.get("expectedEvent")) }));
+    result = revokeCaseDelegation(actor, { delegationId: Number(data.get("delegationId")),
+      expectedEvent: Number(data.get("expectedEvent")) });
   } catch (error) { return { error: message(error) }; }
-  redirect(`/cases/${caseId}`);
+  redirect(withWorkOrigin(`/cases/${result.caseId}?reviewed=${result.eventId}#case-overview`, workReturn(source ?? {})?.origin));
 }
 
-export async function openNotification(id: number) {
+export async function openNotification(id: number, source: WorkOrigin) {
   const actor = await requireActor();
+  const back = workReturn(source ?? {});
   let caseId: string;
   try { caseId = readNotification(actor, id); }
-  catch { redirect("/work"); }
-  redirect(`/cases/${caseId}`);
+  catch { redirect(back?.href ?? "/work"); }
+  redirect(withWorkOrigin(`/cases/${caseId}`, back?.origin));
 }
 
 export async function addAccount(_state: ActionState, data: FormData): Promise<ActionState> {

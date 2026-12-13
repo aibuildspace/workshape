@@ -1,19 +1,17 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AgentBuilderDialog } from "@/components/agent-builder";
 import { DepartmentResourceRow } from "@/components/department-resource-row";
 import { formatDate } from "@/components/case-display";
 import { DepartmentSearchForm } from "@/components/department-search-form";
-import { DepartmentSettingsDialog } from "@/components/department-settings-dialog";
+import { RequestFormCard } from "@/components/request-form-card";
 import { Shell } from "@/components/shell";
-import { TemplateDialog } from "@/components/template-dialog";
-import { displayAccountEmail } from "@/lib/account-display";
 import { requestManagerId } from "@/lib/accounts";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { agentTemplate } from "@/lib/agent-templates";
 import { listAgents } from "@/lib/agents";
 import { listDepartmentMaps } from "@/lib/department-process-maps";
-import { catalogSearch, departmentBackHref, departmentDirectoryHref, departmentQuery, departmentView,
+import { catalogSearch, departmentBackHref, departmentDirectoryHref, departmentDirectoryScope, departmentQuery, departmentSettingsHref, departmentView,
   withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
 import { financeObjectCatalog, financeToolCatalog } from "@/lib/finance";
 import { moduleDetail } from "@/lib/module-setup";
@@ -21,37 +19,39 @@ import { processTitle } from "@/lib/process";
 import { toolObjectCatalog } from "@/lib/resource-links";
 import { teamToolCatalog } from "@/lib/team-tools";
 import { requireActor } from "@/lib/web-auth";
-import { appTemplateInstallations, domainSettings, WorkflowError } from "@/lib/workflow";
+import { latestOpenRequestsByProcess, WorkflowError } from "@/lib/workflow";
 
 const sections = [
-  { id: "apps", label: "Apps" },
+  { id: "apps", label: "Request forms" },
   { id: "processes", label: "Process maps" },
-  { id: "library", label: "Library" },
+  { id: "library", label: "Tools" },
   { id: "agents", label: "Agents" },
 ] as const;
 
 export default async function ModulePage({ params, searchParams }: PageProps<"/modules/[id]">) {
   const actor = await requireActor();
   const { id } = await params;
-  const { view, templates, settings, build, from, q, filter: requestedFilter, directoryQuery: directorySearch } = await searchParams;
-  const settingsSection = settings === "members" ? "members" : "general";
-  const renameRequested = settings === "rename";
-  const openSettings = settings === "general" || settings === "members" || renameRequested;
+  const { view, templates, settings, build, from, q, filter: requestedFilter,
+    directoryQuery: directorySearch, directoryScope: directoryFilter } = await searchParams;
   let department;
-  let settingsData;
-  try {
-    department = moduleDetail(actor, id);
-    settingsData = department.canManage || settings === "members" ? domainSettings(actor, id) : null;
-  } catch (error) { if (error instanceof WorkflowError && error.status === 404) notFound(); throw error; }
+  try { department = moduleDetail(actor, id); }
+  catch (error) { if (error instanceof WorkflowError && error.status === 404) notFound(); throw error; }
 
   const href = `/modules/${id}`;
   const views = sections.filter(({ id }) => id !== "processes" || department.canReadMap);
-  const section = views.find(({ id }) => id === departmentView(view))?.id ?? "apps";
+  const defaultSection = !department.apps.length && (department.tools.length || department.objects.length) ? "library" : "apps";
+  const section = views.find(({ id }) => id === departmentView(view))?.id ?? defaultSection;
   const directoryQuery = departmentQuery(directorySearch);
-  const viewHref = departmentBackHref(id, section, { directoryQuery });
+  const directoryScope = departmentDirectoryScope(directoryFilter);
+  const directory = { directoryQuery, directoryScope };
+  const viewHref = departmentBackHref(id, section, { ...directory, departmentView: section });
   const query = departmentQuery(q);
   const filter = query ? views.find(({ id }) => id === departmentView(requestedFilter))?.id : undefined;
-  const context = { departmentQuery: query, departmentView: section, departmentFilter: filter, directoryQuery };
+  const context = { departmentQuery: query, departmentView: section, departmentFilter: filter, ...directory };
+  if (settings === "general" || settings === "rename" || settings === "members")
+    redirect(departmentSettingsHref(id, settings === "members" ? "members" : "general", context, { rename: settings === "rename" }));
+  if (templates === "open") redirect(departmentSettingsHref(id, section === "library" || from === "agent" ? "tools" : "forms",
+    context, { fromAgent: from === "agent" }));
   const matches = catalogSearch(query);
   const canCreateApp = actor.role === "function_owner";
   const canSubmit = Boolean(requestManagerId(actor));
@@ -63,79 +63,69 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
   const agents = section === "agents" || query ? listAgents(actor)
     .filter((agent) => agent.domainId === id && matches(agent.name, agentTemplate(agent.templateId)?.description ?? "")) : [];
   const counts = { apps: apps.length, processes: maps.length, library: tools.length + objects.length, agents: agents.length };
+  const showForms = query ? (!filter || filter === "apps") && counts.apps > 0 : section === "apps";
+  const openRequests = showForms && apps.some((app) => app.version !== null) ? latestOpenRequestsByProcess(actor) : undefined;
   const total = counts.apps + counts.processes + counts.library + counts.agents;
   const resultCount = filter ? counts[filter] : total;
-  const templateCategory = filter === "processes" || section === "processes" ? "apps" : filter ?? section;
-
   const emptyLibrary = !query && section === "library" && !tools.length && !objects.length;
-  const openBuilder = !query && section === "agents" && department.canManage && !openSettings && build === "open";
-  const templatesDialog = department.canManage && <TemplateDialog key={`${id}:${templateCategory}`}
-    department={{ id, name: department.name }} departments={[]}
-    installations={appTemplateInstallations(actor).filter((item) => item.domainId === id)}
-    canInstall={canCreateApp} aiAvailable={aiProviderAvailable()}
-    initialCategory={templateCategory} initiallyOpen={!openSettings && !openBuilder && templates === "open"}
-    triggerLabel={emptyLibrary ? "Browse templates" : undefined} returnToAgent={from === "agent"} />;
+  const openBuilder = !query && section === "agents" && department.canManage && build === "open";
 
   return <Shell actor={actor} section="modules">
-    <header className="workspace-heading department-heading">
+    <header className="workspace-heading catalog-heading department-heading">
       <div className="department-heading-title">
-        <Link className="department-breadcrumb" href={departmentDirectoryHref(directoryQuery)}><span aria-hidden="true">←</span> Departments</Link>
+        <Link className="department-breadcrumb" href={departmentDirectoryHref(directoryQuery, directoryScope)}><span aria-hidden="true">←</span> Departments</Link>
         <h1>{department.name}</h1>
+        {department.description && <p className="department-description muted">{department.description}</p>}
+        <p className="department-owner muted">Owner <strong>{department.ownerName}</strong></p>
       </div>
-      {settingsData && <div className="button-group department-heading-actions">
-        {department.canManage && <Link className="button button-secondary" href={`/admin/permissions?view=resources&department=${id}`}>
-          Review access
-        </Link>}
-        <DepartmentSettingsDialog key={`${id}:${settingsSection}:${renameRequested}`} actorId={actor.id} renameRequested={renameRequested} department={{ ...settingsData,
-            members: settingsData.members.map((member) => ({ ...member, email: displayAccountEmail(member.email) })),
-          }}
-          library={department.canManage ? {
-            hasTool: department.tools.some((item) => item.id === "organisation-chart"),
-            hasObject: department.objects.some((item) => item.id === "employees"),
-            hasFinance: department.tools.some((item) => item.id === "finance-actuals"),
-            attachments: toolObjectCatalog(actor, id),
-          } : null}
-          initialSection={settingsSection} initiallyOpen={openSettings} />
-        {!emptyLibrary && templatesDialog}
-      </div>}
+      {department.canReadMap && <Link className="button button-secondary"
+        href={departmentSettingsHref(id, department.canManage ? "general" : "members", context)}>
+        {department.canManage ? "Settings" : "Members"}</Link>}
     </header>
-    <div className={`department-workspace${section === "processes" && !query ? " is-processes" : ""}`}>
+    <div className="department-workspace">
       <div className="department-resources">
-        <DepartmentSearchForm action={href} label="Search this department"
-          placeholder="Search this department" query={query} clearHref={viewHref} compact
-          filters={{ view: section === "apps" ? undefined : section, filter, directoryQuery }} />
-        {query ? <>
-          <nav className="department-view-nav department-result-filters" aria-label="Filter search results">
+        {query ?
+          <nav className="workspace-view-nav department-result-filters" aria-label="Filter search results">
             <Link href={departmentBackHref(id, section, { ...context, departmentFilter: undefined })} scroll={false}
-              aria-current={!filter ? "page" : undefined}>All <span>{total}</span></Link>
+              aria-current={!filter ? "page" : undefined}>All results <span>{total}</span></Link>
             {views.map((item) => <Link key={item.id}
               href={departmentBackHref(id, section, { ...context, departmentFilter: item.id })} scroll={false}
               aria-current={filter === item.id ? "page" : undefined}>{item.label} <span>{counts[item.id]}</span></Link>)}
-          </nav>
-          <div className="department-search-summary">
-            <h2>Search results</h2>
-            <p className="muted" role="status">{resultCount ? `${resultCount} ${resultCount === 1 ? "resource" : "resources"} found` :
-              total ? "No matches in this category. Choose another category." : "No matching resources. Try another search."}</p>
-          </div>
-        </> : <div className="department-toolbar">
-          <nav className="department-view-nav" aria-label="Department resources">
-            {views.map((item) => <Link key={item.id} href={departmentBackHref(id, item.id, { directoryQuery })}
+          </nav> :
+          <nav className="workspace-view-nav" aria-label="Department resources">
+            {views.map((item) => <Link key={item.id} href={departmentBackHref(id, item.id, { ...directory, departmentView: item.id })}
               aria-current={section === item.id ? "page" : undefined}>{item.label}</Link>)}
-          </nav>
-          {section === "apps" && canCreateApp && <Link className="button button-primary"
-            href={withDepartmentContext(`/processes/new?module=${id}`, context)}>New app</Link>}
-          {section === "processes" && department.canReadMap && <Link className="button button-primary"
-            href={withDepartmentContext(`/modules/${id}/maps/new`, context)}>New process map</Link>}
-          {section === "agents" && department.canManage && <AgentBuilderDialog key={id}
-            department={{ id, name: department.name }} resources={toolObjectCatalog(actor, id)} initiallyOpen={openBuilder}
-            aiAvailable={aiProviderAvailable()} />}
-        </div>}
+          </nav>}
+        <div className="department-toolbar">
+          <DepartmentSearchForm action={href} label="Search this department"
+            placeholder="Search this department" query={query} clearHref={viewHref} compact
+            filters={{ view: section, filter, ...directory }} />
+          {!query && <div className="button-group department-resource-actions">
+            {section === "apps" && <Link className="button button-secondary" href="/work?view=mine">My requests</Link>}
+            {section === "apps" && canCreateApp && <Link className="button button-primary"
+              href={withDepartmentContext(`/processes/new?module=${id}`, context)}>New request form</Link>}
+            {section === "apps" && department.canManage && <Link className="button button-secondary"
+              href={departmentSettingsHref(id, "forms", context)}>Form templates</Link>}
+            {section === "library" && department.canManage && !emptyLibrary && <Link className="button button-secondary"
+              href={departmentSettingsHref(id, "tools", context)}>Manage tools</Link>}
+            {section === "processes" && department.canReadMap && <>
+              <Link className="button button-secondary" href="/process-landscape">Process landscape</Link>
+              <Link className="button button-primary"
+                href={withDepartmentContext(`/modules/${id}/maps/new`, context)}>New process map</Link>
+            </>}
+            {section === "agents" && department.canManage && <AgentBuilderDialog key={id}
+              department={{ id, name: department.name }} resources={toolObjectCatalog(actor, id)} initiallyOpen={openBuilder}
+              aiAvailable={aiProviderAvailable()} />}
+          </div>}
+        </div>
+        {query && <p className={`muted ${resultCount ? "catalog-result-count" : "department-empty"}`} role="status">
+          {resultCount ? `${resultCount} ${resultCount === 1 ? "resource" : "resources"} found` :
+            total ? "No matches in this category. Choose another category." : "No matching resources. Try another search."}
+        </p>}
         <div className="department-resource-groups">
           {(query ? (!filter || filter === "processes") && counts.processes > 0 : section === "processes" && department.canReadMap) &&
             <section aria-labelledby="department-processes-title">
               <h2 id="department-processes-title" className={query ? "department-group-title" : "sr-only"}>Process maps</h2>
-              {!query && <div className="department-process-intro"><p>Map the work your department owns and keep handoffs clear.</p>
-                <Link href="/process-landscape">View organisation process landscape <span aria-hidden="true">→</span></Link></div>}
               {maps.length ? <div className="department-process-table" role="region" aria-label="Department processes" tabIndex={0}>
                 <table><thead><tr><th scope="col">Process</th><th scope="col">Last edited</th><th scope="col">Status</th></tr></thead>
                   <tbody>{maps.map((map) => <tr key={map.id}><td><Link href={withDepartmentContext(`/modules/${id}/maps/${map.id}`, context)}>{map.name}</Link>
@@ -146,27 +136,30 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
                       {map.hasDraftChanges && map.approvedVersion && <small>Draft changes</small>}</td></tr>)}</tbody></table></div>
                 : <p className="department-empty muted">No processes yet. Create a map of the steps and handoffs your department manages.</p>}
             </section>}
-          {(query ? (!filter || filter === "apps") && counts.apps > 0 : section === "apps") && <section aria-labelledby="department-apps-title">
-            <h2 id="department-apps-title" className={query ? "department-group-title" : "sr-only"}>Apps</h2>
-            {apps.length ? <ul className="module-resource-list department-resource-list">{apps.map((app) => {
+          {showForms && <section aria-labelledby="department-apps-title">
+            <h2 id="department-apps-title" className={query ? "department-group-title" : "sr-only"}>Request forms</h2>
+            {apps.length ? <ul className="request-form-grid">{apps.map((app) => {
               const editHref = withDepartmentContext(`/processes/${app.id}/edit`, context);
-              const requestHref = withDepartmentContext(`/processes/${app.id}/request`, context);
-              return <DepartmentResourceRow key={app.id} name={processTitle(app.name)}
-                href={app.version !== null ? requestHref : app.canEdit ? editHref : undefined}
-                action={app.version === null ? "Continue draft of" : canSubmit ? "Start request for" : "View form for"}
-                description={app.purpose}
-                status={app.version === null ? { label: "Draft", tone: "draft" } : {
-                  label: "Published", tone: "ready", note: `v${app.version}${app.dirty ? " · Draft changes" : ""}`,
-                }}
-                secondary={app.version !== null && app.canEdit ? { label: app.dirty ? "Review draft" : "Edit app", href: editHref } : undefined} />;
-            })}</ul> : <p className="department-empty muted">{canCreateApp ? "No apps yet. Create one to collect and route requests." :
-              "Published request forms will appear here when they’re ready."}</p>}
+              const name = processTitle(app.name);
+              if (app.version === null) return <RequestFormCard key={app.id} name={name} purpose={app.purpose} note="Draft"
+                primary={app.canEdit ? { href: editHref, label: "Continue draft" } : undefined} />;
+              const open = openRequests?.get(app.id);
+              return <RequestFormCard key={app.id} name={name} purpose={app.purpose} open={open}
+                primary={{ href: withDepartmentContext(`/processes/${app.id}/request`, context),
+                  label: canSubmit ? open ? "Start another request" : "Start request" : "View form" }}
+                note={app.canEdit ? `Published · v${app.version}${app.dirty ? " · Draft changes" : ""}` : undefined}
+                edit={app.canEdit ? { label: app.dirty ? "Review draft" : "Edit form", href: editHref } : undefined} />;
+            })}</ul> : <div className="department-empty">
+              <h3>No request forms yet</h3>
+              <p className="muted">{canCreateApp ? "Create a form people can submit for review." :
+                "Published forms will appear here when they’re ready."}</p>
+            </div>}
           </section>}
           {emptyLibrary ? <section className="department-empty" aria-labelledby="department-library-title">
-            <h2 id="department-library-title" className="sr-only">Library</h2>
+            <h2 id="department-library-title" className="sr-only">Tools</h2>
             <p className="muted">{department.canManage ? "Use a template to add tools and their linked objects." :
               "Tools and shared objects available to you will appear here."}</p>
-            {templatesDialog}
+            {department.canManage && <Link className="button button-primary" href={departmentSettingsHref(id, "tools", context)}>Add tools</Link>}
           </section> : (query ? (!filter || filter === "library") && counts.library > 0 : section === "library") &&
             <DepartmentLibrary id={id} department={department} actor={actor} tools={tools} objects={objects}
               context={context} />}
@@ -183,13 +176,6 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
             </section>}
         </div>
       </div>
-      <aside className="department-info" aria-labelledby="department-info-title">
-        <h2 id="department-info-title">Department info</h2>
-        <dl>
-          <div><dt>Owner</dt><dd>{department.ownerName}</dd></div>
-          <div><dt>Description</dt><dd className={`department-description${department.description ? "" : " muted"}`}>{department.description || "No description yet."}</dd></div>
-        </dl>
-      </aside>
     </div>
   </Shell>;
 }
@@ -210,6 +196,7 @@ function DepartmentLibrary({ id, department, actor, tools, objects, context }: {
         const finance = financeTools.find((item) => item.id === tool.id);
         const team = teamTools.find((item) => item.id === tool.id);
         const href = tool.id === "organisation-chart" ? `/tools/organisation-chart?module=${id}` :
+          tool.id === "recruitment" ? `/recruitment/${id}` : tool.id === "employee-lifecycle" ? `/hr/${id}` : tool.id === "payroll-handoff" ? `/payroll/${id}` :
           finance ? `/finance/${id}?view=${finance.view}` : team ? `/team/${id}?view=${teamView(team.id)}` : undefined;
         return <DepartmentResourceRow key={tool.id} name={tool.name} description={tool.description}
           href={href && withDepartmentContext(href, context)} />;
@@ -221,7 +208,7 @@ function DepartmentLibrary({ id, department, actor, tools, objects, context }: {
         const finance = financeObjects.find((item) => item.id === object.id);
         const team = teamTools.find((item) => item.objectId === object.id && item.id === "document-registry") ??
           teamTools.find((item) => item.objectId === object.id);
-        const href = object.id === "employees" ? `/objects/employees?module=${id}` :
+        const href = object.id === "recruitment-candidates" ? `/recruitment/${id}` : object.id === "employees" ? `/objects/employees?module=${id}` : object.id === "payroll-batches" ? `/payroll/${id}` :
           finance ? `/finance/${id}?view=${finance.view}` : team ? `/team/${id}?view=${teamView(team.id)}` : undefined;
         const agentAnchor = object.id === "contracts" ? "agent-upload" : object.id === "obligations" ? "agent-output" : null;
         const sources = agentAnchor ? department.agents.map((agent) => ({
@@ -229,6 +216,7 @@ function DepartmentLibrary({ id, department, actor, tools, objects, context }: {
         })) : [];
         return <DepartmentResourceRow key={object.id} name={object.name} description={object.description}
           href={href ? withDepartmentContext(href, context) : sources.length === 1 ? sources[0].href : undefined}>
+          {sources.length === 1 && <p className="department-resource-description">Opens {object.id === "contracts" ? "source contracts" : "saved obligations"} in {sources[0].name}.</p>}
           {sources.length > 1 && <details className="department-object-sources">
             <summary>Choose an agent<span className="sr-only"> for {object.name}</span></summary>
             <ul>{sources.map((agent) => <li key={agent.id}><Link className="text-link" href={agent.href}>{agent.name}</Link></li>)}</ul>

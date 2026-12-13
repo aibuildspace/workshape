@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { roleLabel } from "@/lib/account-display";
+import { departmentSettingsHref } from "@/lib/department-navigation";
 import type { resourcePermissions } from "@/lib/resource-permissions";
 
 type Review = ReturnType<typeof resourcePermissions>;
@@ -36,7 +37,7 @@ export function ResourceAccess({ departments, review }: { departments: { id: str
           <p className="muted">{roleLabel[review.subject.role]} · {review.subject.membership === "Function owner" ?
             "Implicit department admin access" : review.subject.membership}</p>
         </div>
-        <Link className="text-link" href={`/modules/${review.department.id}?settings=members`}>Manage members <span aria-hidden="true">→</span></Link>
+        <Link className="text-link" href={departmentSettingsHref(review.department.id, "members")}>Manage members <span aria-hidden="true">→</span></Link>
       </div>
       <p className="muted">Review the current rules. Resource placement and links do not grant record access.</p>
       <div className="resource-access-list">

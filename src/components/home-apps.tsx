@@ -10,8 +10,8 @@ export function HomeApps({ apps, canCreate, canSubmit, showTemplates }: {
   const starter = !apps.length && canCreate && showTemplates;
   return <section className="dashboard-panel" aria-labelledby="dashboard-apps">
     <div className="dashboard-panel-header">
-      <h2 id="dashboard-apps">{starter ? "Start with a template" : "Published apps"}</h2>
-      {apps.length > 0 && <Link className="text-link" href={publishedAppRegisterHref}>App register <span aria-hidden="true">→</span></Link>}
+      <h2 id="dashboard-apps">{starter ? "Start with a template" : "Request forms"}</h2>
+      {apps.length > 0 && <Link className="text-link" href={publishedAppRegisterHref}>All forms <span aria-hidden="true">→</span></Link>}
     </div>
     {apps.length ? <ul className="dashboard-list">{apps.map((app) => <li key={app.id}>
       <Link href={`/processes/${app.id}/request?from=home`}>

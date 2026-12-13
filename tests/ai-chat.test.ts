@@ -20,6 +20,42 @@ const reply = {
 } as const;
 const base = { ...reply, processIds: [] as string[] };
 
+test("employee change follow-ups use the current catalog and keep approval separate from editing", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-employee-change-key";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  const approval = { id: "f07c01da-e43e-4d67-bf88-7dfd607d5402", name: "Reporting line change", purpose: "Request approval to change an employee's reporting line" };
+  const messages: ChatMessage[] = [
+    { role: "user", content: "No, change an existing employee in the org chart." },
+    { role: "assistant", content: "The HR function owner can edit the Employee list." },
+    { role: "user", content: "Request approval for that." },
+  ];
+  let requestBody = "";
+  const provider = t.mock.method(globalThis, "fetch", async (_url: string, request: RequestInit) => {
+    requestBody = String(request.body);
+    const output = { ...base, answer: "Open Reporting line change to request approval.", processIds: [approval.id],
+      replyKind: "answer", clarification: null };
+    return Response.json({ id: "employee_change_response", created_at: 1, model: "synthetic-employee-model", status: "completed",
+      output: [{ id: "employee_change_message", type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify({ conversationContext: null, ...output }), annotations: [] }] }],
+      usage: { input_tokens: 30, output_tokens: 20, total_tokens: 50 } });
+  });
+  const input = { model: aiModel("synthetic-employee-model"), role: "employee", messages,
+    workspace: { ...workspace, apps: [approval] }, guidance: null, signal: AbortSignal.timeout(2_000) } as const;
+  const result = await generateChatReply(input);
+  assert.deepEqual(result.response.links, [{ id: approval.id, name: approval.name }]);
+  assert.equal(result.response.createProcessDescription, null);
+  assert.match(requestBody, /Follow the latest user intent/);
+  assert.match(requestBody, /Employee list/);
+  assert.match(requestBody, /no approval was submitted/);
+  assert.match(requestBody, /Request approval for that/);
+  const unavailable = await generateChatReply({ ...input, workspace: { ...workspace, apps: [] } });
+  assert.deepEqual(unavailable.response.links, []);
+  assert.equal(unavailable.checks.appLinks, "failed");
+  provider.mock.mockImplementation(async () => { throw new Error("synthetic provider failure"); });
+  await assert.rejects(generateChatReply(input));
+});
+
 test("clarification resolves canonical options and suppresses premature actions", () => {
   const { response, checks } = resolveChatReply({ ...base, processIds: [equipment.id], showWorkQueue: true,
     createMap: { domainId: people.id, description: "Map of contractor onboarding" }, replyKind: "clarification",
@@ -121,7 +157,7 @@ test("the chat benchmark names a corrected app link as a model failure", async (
     const output = { ...base, answer: "Use Office Equipment.", processIds: [equipment.id], replyKind: "answer", clarification: null };
     return Response.json({ id: "wrong_app_response", created_at: 1, model, status: "completed",
       output: [{ id: "wrong_app_message", type: "message", role: "assistant", status: "completed",
-        content: [{ type: "output_text", text: JSON.stringify(output), annotations: [] }] }],
+        content: [{ type: "output_text", text: JSON.stringify({ conversationContext: null, ...output }), annotations: [] }] }],
       usage: { input_tokens: 30, output_tokens: 20, total_tokens: 50 } });
   });
   const email = "named-app@example.invalid";
@@ -147,14 +183,19 @@ test("an explicit app draft handoff keeps the brief and checks the function owne
 
   const allowed = await generateChatReply(input);
   assert.equal(allowed.handoff, "workshape-app-handoff");
-  assert.deepEqual(allowed.response, { answer: "Open the app draft editor to review your request.",
-    source: "workspace", links: [], departmentRename: null, clarification: null,
+  assert.deepEqual(allowed.response, { answer: "Open the request form editor to review your draft.",
+    source: "workspace", links: [], departmentRename: null, clarification: null, conversationContext: null,
     createProcessDescription: brief, createMap: null, showWorkQueue: false, openLandscape: false,
     openAgentBuilderDomainId: null, openTemplateSetupDomainId: null });
   assert.equal(allowed.checks.workspaceActions, "passed");
   const denied = await generateChatReply({ ...input, role: "hr" });
   assert.equal(denied.response.createProcessDescription, null);
   assert.match(denied.response.answer, /HR function owner/);
+  const formBrief = "Draft a request form for remote equipment. The manager reviews requests.";
+  const form = await generateChatReply({ ...input,
+    messages: [{ role: "user", content: `${formBrief} Open the request form editor.` }],
+  });
+  assert.equal(form.response.createProcessDescription, formBrief);
   assert.equal(provider.mock.callCount(), 0);
 
   await assert.rejects(generateChatReply({ ...input,
@@ -231,4 +272,54 @@ test("repeated confirmed failures suggest guidance without changing the active p
   assert.equal(guidanceForBenchmarkFailures([failure]), undefined);
   assert.equal(guidanceForBenchmarkFailures([failure, { ...failure, name: "Wrong next step" }]), "completeness");
   assert.equal(guidanceForBenchmarkFailures([failure, { ...failure, name: "Unavailable", guided: "unavailable" }]), undefined);
+});
+
+test("chat action suggestions cannot claim the application completed an operation", () => {
+  for (const answer of ["I have opened your work queue for you.", "I've submitted your request.", "Your request has been approved."]) {
+    const { response, checks } = resolveChatReply({ ...base, answer, showWorkQueue: true }, workspace, "employee");
+    assert.match(response.answer, /suggested next step/);
+    assert.equal(checks.reply, "failed");
+  }
+  const noAction = resolveChatReply({ ...base, answer: "I have renamed the department." }, workspace, "employee");
+  assert.match(noAction.response.answer, /No changes or requests/);
+  const accurate = "No approval was submitted. Open the form to review the requirements.";
+  assert.equal(resolveChatReply({ ...base, answer: accurate }, workspace, "employee").response.answer, accurate);
+});
+
+test("conversation context carries corrections as data without authorizing actions", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-context-key";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  const before = { task: "Employee update", employee: "Morgan Example", department: "Finance", change: "Department transfer" };
+  const after = { ...before, department: "People and Culture", change: "Reporting line change" };
+  t.mock.method(globalThis, "fetch", async (_url: string, request: RequestInit) => {
+    const raw = String(request.body);
+    assert.match(raw, /Morgan Example/);
+    assert.match(raw, /Reporting line change/);
+    const output = { ...base, answer: "The HR function owner can review the Employee list.", replyKind: "answer", clarification: null,
+      conversationContext: after, createProcessDescription: "A form the employee cannot create" };
+    return Response.json({ id: "context_response", created_at: 1, model: "synthetic-context", status: "completed",
+      output: [{ id: "context_message", type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify(output), annotations: [] }] }],
+      usage: { input_tokens: 30, output_tokens: 20, total_tokens: 50 } });
+  });
+  const result = await generateChatReply({ model: aiModel("synthetic-context"), role: "employee", workspace, guidance: null,
+    context: before, messages: [{ role: "user", content: "Correction: Reporting line change in People and Culture." }], signal: AbortSignal.timeout(2_000) });
+  assert.deepEqual(result.response.conversationContext, after);
+  assert.equal(result.response.createProcessDescription, null);
+  const hypothetical = "After your request has been submitted, a manager reviews it.";
+  assert.equal(resolveChatReply({ ...base, answer: hypothetical }, workspace, "employee").response.answer, hypothetical);
+});
+
+test("the direct draft shortcut carries reviewed context into the form brief", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-context-handoff-key";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected model request for direct handoff"); });
+  const result = await generateChatReply({ model: aiModel("synthetic-context-handoff"), role: "function_owner", workspace,
+    context: { task: "Reporting change approval", employee: "Morgan Example", department: "People and Culture", change: "Change reporting manager" },
+    messages: [{ role: "user", content: "Draft a request form for that. Open the draft editor." }], guidance: null, signal: AbortSignal.timeout(2_000) });
+  assert.match(result.response.createProcessDescription ?? "", /Morgan Example/);
+  assert.match(result.response.createProcessDescription ?? "", /People and Culture/);
+  assert.match(result.response.createProcessDescription ?? "", /Change reporting manager/);
 });

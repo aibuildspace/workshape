@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState, useId, useState, useTransition } from "react";
+import { useActionState, useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { login, reviewRequest, sendRequest } from "../../app/actions";
 import { clarificationReasons } from "@/lib/clarification";
 import { retainRequestAnswers, type Draft } from "@/lib/process";
+import type { WorkOrigin } from "@/lib/work-navigation";
 import { RequestFields } from "./request-fields";
 import { RequestOutcome } from "./request-outcome";
 
@@ -26,6 +27,7 @@ export function RequestForm({ processId, version, definition, hrReviewerName, ma
   const router = useRouter();
   const [refreshing, refresh] = useTransition();
   const [state, formAction, pending] = useActionState(sendRequest.bind(null, processId, version, requestKey, requesterId, fromHome), {});
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const [entry, setEntry] = useState({
     version, fields: definition.fields, values: {} as Record<string, string>, updated: false, discarded: false,
   });
@@ -36,16 +38,23 @@ export function RequestForm({ processId, version, definition, hrReviewerName, ma
   }
   const stale = Boolean(state.latestFormVersion && state.latestFormVersion > version);
   const error = stale || !state.latestFormVersion ? state.error : undefined;
-  return <form className="stack" action={formAction}>
-    {entry.updated && !stale && <p className="notice" role="status">
-      Form updated to version {version}. {entry.discarded && "Some answers could not carry over. "}
-      Review your answers and the approval path before submitting.
-    </p>}
-    <RequestFields fields={definition.fields} values={entry.values}
-      onValueChange={(key, value) => setEntry((current) => ({ ...current, values: { ...current.values, [key]: value } }))} />
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error, state]);
+  return <form className="intake-form" aria-label="Request form" action={formAction}>
+    <div className="panel intake-questions stack">
+      <h2>Request details</h2>
+      {entry.updated && !stale && <p className="notice" role="status">
+        This form was updated. {entry.discarded && "Some answers need to be entered again. "}
+        Check your answers and the review steps before submitting.
+      </p>}
+      <RequestFields fields={definition.fields} values={entry.values}
+        onValueChange={(key, value) => setEntry((current) => ({ ...current, values: { ...current.values, [key]: value } }))} />
+    </div>
     <RequestOutcome definition={definition} values={entry.values} hrReviewerName={hrReviewerName} managerName={managerName} />
-    {error && <p className="notice error" role="alert">{error}</p>}
-    <div className="button-group">{stale
+    <div className="intake-actions stack">
+      {error && <p className="notice error" role="alert" ref={errorRef} tabIndex={-1}>{error}</p>}
+      {stale
       ? <button type="button" className="button button-primary" disabled={refreshing}
           onClick={() => refresh(() => router.refresh())}>{refreshing ? "Loading…" : "Load latest form"}</button>
       : <button className="button button-primary" disabled={pending || refreshing}>{pending ? "Submitting…" : "Submit request"}</button>}
@@ -53,12 +62,14 @@ export function RequestForm({ processId, version, definition, hrReviewerName, ma
   </form>;
 }
 
-export function ReviewForm({ id, eventId, respond, returnView, returnQuery, sendsToHr, hrReviewerName, fields, answers }: {
-  id: string; eventId: number; respond: boolean; returnView: "home" | "assigned" | "mine" | "history"; returnQuery: string;
+export function ReviewForm({ id, eventId, respond, origin, sendsToHr, hrReviewerName, fields, answers }: {
+  id: string; eventId: number; respond: boolean; origin: WorkOrigin;
   sendsToHr: boolean; hrReviewerName: string | null;
   fields?: Draft["fields"]; answers?: Record<string, string>;
 }) {
-  const [state, formAction, pending] = useActionState(reviewRequest.bind(null, id, eventId, returnView, returnQuery), {});
+  const [state, formAction, pending] = useActionState(reviewRequest.bind(null, id, eventId, origin), {});
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (state.error) errorRef.current?.focus(); }, [state]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [corrected, setCorrected] = useState(answers ?? {});
   const noteVisibilityId = useId();
@@ -108,7 +119,7 @@ export function ReviewForm({ id, eventId, respond, returnView, returnQuery, send
       <div className="stack"><RequestFields fields={fields} values={corrected}
         onValueChange={(key, value) => setCorrected((current) => ({ ...current, [key]: value }))} /></div>
     </details>}
-    {state.error && <p className="notice error" role="alert">{state.error}</p>}
+    {state.error && <p className="notice error" ref={errorRef} tabIndex={-1} role="alert">{state.error}</p>}
     {decision && <div><button className={`button ${decision === "decline" ? "button-danger" : "button-primary"}`}
       disabled={pending}>{pending ? "Saving…" : actions[decision]}</button></div>}
   </form>;

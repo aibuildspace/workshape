@@ -3,19 +3,22 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { accountByEmail, createAccount, type Role } from "../src/lib/accounts";
 import { caseCsv } from "../src/lib/case-table";
+import { addVariance, assignVariance, financeDetail, installFinance, resolveVariance } from "../src/lib/finance";
 import { approveWorkspaceTemplate } from "../src/lib/module-setup";
 import { createTeamAction } from "../src/lib/team-tools";
 import { createDomain, listCases, saveDefinition, setDomainMember, submitRequest } from "../src/lib/workflow";
-import { caseRowsForWork, filterAssignedWork, listAssignedWork, workFilterParams, workFilters } from "../src/lib/work-queue";
+import { withWorkOrigin } from "../src/lib/work-navigation";
+import { caseRowsForWork, filterAssignedWork, listAssignedWork, workDeadline, workFilterParams, workFilters, workReturn } from "../src/lib/work-queue";
 
 process.env.WORKSHAPE_DB = ":memory:";
 
+function user(name: string, role: Role, managerEmail?: string) {
+  const email = `${name.toLowerCase()}@queue.invalid`;
+  createAccount({ name, email, role, managerEmail, password: "Synthetic password only 123" });
+  return accountByEmail(email)!;
+}
+
 test("the assigned queue scopes team work, case filters, and CSV to the actor", () => {
-  function user(name: string, role: Role, managerEmail?: string) {
-    const email = `${name.toLowerCase()}@queue.invalid`;
-    createAccount({ name, email, role, managerEmail, password: "Synthetic password only 123" });
-    return accountByEmail(email)!;
-  }
   const owner = user("Owner", "function_owner");
   const reviewer = user("Reviewer", "manager");
   const requester = user("Requester", "employee", reviewer.email);
@@ -50,4 +53,48 @@ test("the assigned queue scopes team work, case filters, and CSV to the actor", 
   assert.equal(caseRowsForWork(reviewer, cases, { ...caseFilters, department: people.id }).length, 0);
   assert.deepEqual(listAssignedWork(outsider, listCases(outsider)), []);
   assert.deepEqual(caseRowsForWork(outsider, listCases(outsider), caseFilters), []);
+});
+
+test("finance variance work follows its current assignee and department access", () => {
+  const owner = user("FinanceOwner", "function_owner");
+  const reviewer = user("FinanceReviewer", "employee");
+  const outsider = user("FinanceOutsider", "employee");
+  const finance = createDomain(owner, "Finance review");
+  installFinance(owner, finance.id);
+  setDomainMember(owner, finance.id, reviewer.id, "user");
+  const id = addVariance(owner, finance.id, { period: "2026-11", account: "5100 Rent",
+    costCenter: "HQ", note: "Fictional rent question." });
+  const queue = (actor: ReturnType<typeof user>) => listAssignedWork(actor, listCases(actor)).filter(({ kind }) => kind === "finance");
+  assert.equal(queue(owner).length, 1);
+  assert.deepEqual(queue(reviewer), []);
+  assert.deepEqual(queue(outsider), []);
+  assignVariance(owner, finance.id, id, reviewer.id);
+  assert.deepEqual(queue(owner), []);
+  const [assigned] = queue(reviewer);
+  assert.equal(assigned.href, `/finance/${finance.id}?view=close&period=2026-11&variance=${id}#variance-${id}`);
+  assert.doesNotMatch(JSON.stringify(assigned), /Fictional rent question/);
+  assert.deepEqual(filterAssignedWork([assigned], workFilters({ kind: "finance", due: "overdue" }, true), [], new Map()), []);
+  setDomainMember(owner, finance.id, reviewer.id, null);
+  assert.deepEqual(queue(reviewer), []);
+  assert.throws(() => financeDetail(reviewer, finance.id, "2026-11", undefined, id), /unavailable/);
+  setDomainMember(owner, finance.id, reviewer.id, "user");
+  resolveVariance(reviewer, finance.id, id, "Invoice reviewed.");
+  assert.deepEqual(queue(reviewer), []);
+});
+
+test("work links retain known filters and record anchors, and due dates share the same seven-day window", () => {
+  const origin = workReturn({ from: "assigned", return: "kind=finance&department=finance&q=rent&redirect=//example.invalid&view=history" });
+  assert.equal(origin?.href, "/work?q=rent&kind=finance&department=finance");
+  const link = new URL(withWorkOrigin("/finance/demo?view=close#variance-case", origin?.origin), "http://localhost");
+  assert.equal(link.searchParams.get("view"), "close");
+  assert.equal(link.searchParams.get("return"), "q=rent&kind=finance&department=finance");
+  assert.equal(link.hash, "#variance-case");
+  assert.equal(workReturn({ from: "//example.invalid" }), undefined);
+  assert.equal(workReturn({ from: "home", return: "kind=finance" })?.href, "/");
+  const today = "2026-12-13";
+  assert.equal(workDeadline(undefined, today), "undated");
+  assert.equal(workDeadline("2026-12-12", today), "overdue");
+  assert.equal(workDeadline("2026-12-13", today), "today");
+  assert.equal(workDeadline("2026-12-19", today), "upcoming");
+  assert.equal(workDeadline("2026-12-20", today), "later");
 });

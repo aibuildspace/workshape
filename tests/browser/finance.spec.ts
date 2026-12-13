@@ -1,0 +1,75 @@
+import { test, expect, openTool, upload } from "./fixtures";
+import ExcelJS from "exceljs";
+
+test("Finance imports TSV and XLSX, approves plans and spend, and blocks close until evidence is recorded", async ({ workspace: w, signIn }) => {
+  const member = await signIn(w.worker), admin = await signIn(w.finance);
+  const period = "2026-11";
+  const view = async (name: string) => {
+    await admin.getByRole("navigation", { name: "Finance tools", exact: true }).getByRole("link", { name, exact: true }).click();
+    await expect(admin.getByRole("heading", { name, level: 2, exact: true })).toBeVisible();
+  };
+  await openTool(member, "Budget planner", w.money.name);
+  await member.getByLabel("Period", { exact: true }).fill(period);
+  await member.getByRole("button", { name: "Show period", exact: true }).click();
+  await member.getByLabel("Version name", { exact: true }).fill(`Budget ${w.suffix}`);
+  await member.getByLabel("Plan file", { exact: true }).setInputFiles(upload("budget.tsv",
+    `period\taccount\tcost_center\tamount\n${period}\tTRAVEL\tOPS\t500\n${period}\tCASH\tOPS\t-500`));
+  await member.getByRole("button", { name: "Create draft", exact: true }).click();
+  await member.getByRole("button", { name: "Submit for approval", exact: true }).click();
+  await expect(member.getByRole("button", { name: "Approve version", exact: true })).toHaveCount(0);
+  await admin.goto(member.url());
+  await admin.getByRole("button", { name: "Approve version", exact: true }).click();
+  await expect(admin.getByRole("listitem").getByText("approved", { exact: true })).toBeVisible();
+  await view("Budget vs actuals");
+  const ledger = upload("ledger.tsv", `journal\tperiod\taccount\tcost_center\tdescription\tdebit\tcredit\nTEST-J1\t${period}\tTRAVEL\tOPS\tFictional travel\t100\t0\nTEST-J1\t${period}\tCASH\tOPS\tFictional cash\t0\t100`);
+  await admin.getByLabel("Ledger file", { exact: true }).setInputFiles(ledger);
+  await admin.getByRole("button", { name: "Import ledger file", exact: true }).click();
+  await expect(admin.getByText("Imported 2 lines into the ledger.", { exact: true })).toBeVisible();
+  await admin.getByLabel("Ledger file", { exact: true }).setInputFiles(ledger);
+  await admin.getByRole("button", { name: "Import ledger file", exact: true }).click();
+  await expect(admin.getByText(/journal reference.*already been imported/)).toBeVisible();
+  await member.goto(admin.url());
+  await expect(member.getByLabel("Ledger file", { exact: true })).toHaveCount(0);
+  await view("Reforecast");
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet("Forecast").addRows([["period", "account", "cost_center", "amount"],
+    [period, "TRAVEL", "OPS", 450], [period, "CASH", "OPS", -450]]);
+  await admin.getByLabel("Version name", { exact: true }).fill(`Forecast ${w.suffix}`);
+  await admin.getByLabel("Plan file", { exact: true }).setInputFiles({ name: "forecast.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(await workbook.xlsx.writeBuffer()) });
+  await admin.getByRole("button", { name: "Create draft", exact: true }).click();
+  await admin.getByRole("button", { name: "Submit for approval", exact: true }).click();
+  await admin.getByRole("button", { name: "Approve version", exact: true }).click();
+  await view("Spend requests");
+  await member.goto(admin.url());
+  await member.getByLabel("Title", { exact: true }).fill("Fictional travel request");
+  await member.getByLabel("Account", { exact: true }).fill("TRAVEL");
+  await member.getByLabel("Cost centre", { exact: true }).fill("OPS");
+  await member.getByLabel("Amount", { exact: true }).fill("100");
+  await member.getByLabel("Reason", { exact: true }).fill("Fictional travel approved by the browser test.");
+  await member.getByRole("button", { name: "Submit for review", exact: true }).click();
+  await expect(member.getByText("Fictional travel request", { exact: true })).toBeVisible();
+  await admin.reload();
+  const decision = admin.locator("form").filter({ has: admin.getByRole("button", { name: "Record decision", exact: true }) });
+  await decision.getByRole("combobox", { name: "Decision", exact: true }).selectOption("approved");
+  await decision.getByLabel("Reason", { exact: true }).fill("Reviewed against the approved budget.");
+  await decision.getByRole("button", { name: "Record decision", exact: true }).click();
+  await admin.getByLabel("Journal reference", { exact: true }).fill("TEST-J1");
+  await admin.getByRole("button", { name: "Match ledger journal", exact: true }).click();
+  await expect(admin.getByText("TEST-J1", { exact: false }).first()).toBeVisible();
+  await view("Month-end review");
+  await admin.getByLabel("Account", { exact: true }).fill("TRAVEL");
+  await admin.getByLabel("Cost centre", { exact: true }).fill("OPS");
+  await admin.getByLabel("Explanation", { exact: true }).fill("Check the fictional travel variance before closing.");
+  await admin.getByRole("button", { name: "Save explanation", exact: true }).click();
+  const note = "Reviewed synthetic month-end records and evidence.";
+  await admin.getByLabel("Sign-off note", { exact: true }).fill(note);
+  await admin.getByRole("button", { name: "Sign off month", exact: true }).click();
+  await expect(admin.getByText(/Resolve open variances/)).toBeVisible();
+  await expect(admin.getByLabel("Sign-off note", { exact: true })).toHaveValue(note);
+  await admin.getByLabel("Resolution evidence", { exact: true }).fill("Confirmed the travel journal against the synthetic source.");
+  await admin.getByRole("button", { name: "Resolve with evidence", exact: true }).click();
+  await admin.getByRole("button", { name: "Sign off month", exact: true }).click();
+  await expect(admin.getByText(new RegExp(`${period} signed off by`))).toBeVisible();
+  await expect(admin.getByRole("button", { name: "Sign off month", exact: true })).toHaveCount(0);
+});

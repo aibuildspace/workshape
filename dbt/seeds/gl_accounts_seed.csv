@@ -1,0 +1,9 @@
+account_code,account_name,account_type,normal_balance
+1000,Cash,asset,debit
+1100,Accounts receivable,asset,debit
+2000,Accounts payable,liability,credit
+2100,Accrued expenses,liability,credit
+3000,Contributed capital,equity,credit
+4000,Service revenue,revenue,credit
+5100,Rent expense,expense,debit
+5200,Utilities expense,expense,debit

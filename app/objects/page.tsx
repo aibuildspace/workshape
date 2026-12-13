@@ -7,6 +7,7 @@ import { listAgents } from "@/lib/agents";
 import { LibraryNav } from "@/components/library-nav";
 import { financeObjectCatalog } from "@/lib/finance";
 import { teamToolCatalog } from "@/lib/team-tools";
+import { recruitmentDepartments } from "@/lib/recruitment";
 
 export default async function ObjectsPage() {
   const actor = await requireActor();
@@ -19,9 +20,8 @@ export default async function ObjectsPage() {
     !teamTools.some((other) => other.domainId === tool.domainId && other.objectId === tool.objectId &&
       other.id === "document-registry"));
   return <Shell actor={actor} section="objects">
-    <header className="workspace-heading"><div><h1>Library</h1><p>Reusable records, tools, and starting points for your work.</p></div></header>
+    <header className="workspace-heading catalog-heading"><h1>Objects</h1></header>
     <LibraryNav section="objects" />
-    <div className="library-section-heading"><h2>Objects</h2><p>Records that tools and agents use.</p></div>
     <div className="object-tool-grid">{objects.map((object) => <article className="panel object-tool-card" key={object.id}>
       <span className="object-tool-type">Object</span><h2>{object.name}</h2><p>{object.description}</p>
       <p className="object-tool-source">Shown in departments: {modules.filter((module) => module.objectIds.includes(object.id)).length ?
@@ -43,6 +43,10 @@ export default async function ObjectsPage() {
     {financeObjects.length > 0 && <div className="object-tool-grid">{financeObjects.map((object) => <article className="panel object-tool-card" key={`${object.domain.id}:${object.id}`}>
       <span className="object-tool-type">{object.domain.name}</span><h2>{object.name}</h2><p>{object.description}</p>
       <Link className="button button-primary" href={`/finance/${object.domain.id}?view=${object.view}`}>Open object</Link>
+    </article>)}</div>}
+    {recruitmentDepartments(actor).length > 0 && <div className="object-tool-grid">{recruitmentDepartments(actor).map((department) => <article className="panel object-tool-card" key={department.id}>
+      <span className="object-tool-type">{department.name}</span><h2>Candidates</h2><p>Private profiles, applications, recruitment stages, and recorded conversations.</p>
+      <Link className="button button-primary" href={`/recruitment/${department.id}`}>Open candidates</Link>
     </article>)}</div>}
     {teamObjects.length > 0 && <div className="object-tool-grid">{teamObjects.map((tool) => <article className="panel object-tool-card" key={`${tool.domainId}:${tool.id}`}>
       <span className="object-tool-type">{tool.domainName}</span><h2>{tool.objectName}</h2>

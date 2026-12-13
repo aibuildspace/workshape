@@ -4,8 +4,9 @@ import type { ChatChecks } from "./ai-activity-types";
 import { aiEvaluationGroups, aiLearningEnabled, feedbackWindowMs, summarizeFeedback, type FeedbackSignal } from "./ai-feedback";
 import { db } from "./db";
 
-export const chatPromptVersion = "chat-v9";
-export const tableChatPromptVersion = "table-chat-v1";
+export const chatPromptVersion = "chat-v11";
+export const tableChatPromptVersion = "table-chat-v3";
+export const fileChatPromptVersion = "file-chat-v1";
 
 const workspaceActionKeys = [
   "createProcessDescription", "createMap", "openAgentBuilderDomainId", "openTemplateSetupDomainId", "departmentRename",
@@ -33,10 +34,12 @@ function recentChatGuidance(actor: Actor, model: string) {
         OR json_extract(chat_checks, '$.workspaceActions') = 'failed') THEN 1 ELSE 0 END AS blockedReference,
       ROW_NUMBER() OVER (PARTITION BY chat_turn_id, CASE WHEN chat_turn_id IS NULL THEN rowid END ORDER BY rowid DESC) AS attempt
     FROM ai_activities WHERE actor_id = ? AND kind = 'chat' AND model = ? AND status = 'succeeded' AND created_at >= ?
-      AND prompt_version IS NOT ?
+      AND COALESCE(prompt_version, '') NOT LIKE 'table-chat-%'
+      AND COALESCE(prompt_version, '') NOT LIKE 'file-chat-%'
+      AND COALESCE(prompt_version, '') NOT LIKE 'finance-analysis-%'
   )
   SELECT traceId, at, score, reason, blockedReference FROM evidence WHERE attempt = 1 AND (score IS NOT NULL OR blockedReference = 1)
-    ORDER BY at DESC, rowid DESC LIMIT 12`).all(chatPromptVersion, actor.id, model, since, tableChatPromptVersion) as FeedbackSignal[];
+    ORDER BY at DESC, rowid DESC LIMIT 12`).all(chatPromptVersion, actor.id, model, since) as FeedbackSignal[];
   return summarizeFeedback(signals);
 }
 

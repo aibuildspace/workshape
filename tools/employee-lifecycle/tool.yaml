@@ -1,0 +1,115 @@
+# Supported implementation references; permissions remain enforced by shared server operations.
+schema_version: 1
+id: employee-lifecycle
+version: 1
+name: Onboarding and offboarding
+kind: employee_lifecycle
+description: Plan employee transitions and track assigned checklists
+template:
+  description: Give HR coordinators employee transition checklists and show each assignee their own tasks.
+  suggested_department: People Operations
+objects:
+  employees:
+    id: employees
+    kind: employee_list
+    name: Employee list
+    description: People, positions, teams, and reporting lines
+table_bindings:
+  adapter: employee-lifecycle.sqlite.v1
+  operational:
+    - users
+    - employee_profile_events
+    - directory_people
+    - directory_person_events
+    - hr_lifecycle_plans
+    - hr_lifecycle_tasks
+    - hr_lifecycle_events
+  dbt_models: []
+  dbt_usage: none
+access_policy: lifecycle.coordinator-assignee.v1
+role_assignment: existing_policy
+access_summary: HR department administrators coordinate plans. Current department members see their assigned
+  tasks and record completion.
+roles:
+  coordinator:
+    name: HR coordinator
+    description: An HR or function-owner account with department administration manages plans or payroll batches.
+  assignee:
+    name: Current assignee
+    description: A current department member completes only assigned work unless department administration also
+      permits the action.
+forms:
+  plan:
+    title: Transition plan
+    implementation: lifecycle.plan
+    contract: lifecycle.plan.v1
+    audience: hr_coordinator
+  task:
+    title: Assigned task
+    implementation: lifecycle.task
+    contract: lifecycle.task.v1
+    audience: coordinator_or_assignee
+views:
+  workspace:
+    title: Workspace
+    implementation: lifecycle.workspace
+    audience: department_member
+  plan:
+    title: Transition plan
+    implementation: lifecycle.plan
+    audience: coordinator_or_assignee
+imports: {}
+skills:
+  checklist:
+    name: Employee transition checklist
+    implementation: lifecycle.checklist.v1
+    input_contract: lifecycle.checklist-input.v1
+    output_contract: lifecycle.checklist-draft.v1
+    prompt_version: lifecycle-checklist-v4
+    review_required: true
+    instructions:
+      - Draft an editable checklist of four to eight practical coordination tasks for an employee transition.
+      - Use the supplied transition type, workplace arrangement, and starter checklist. Negative offsets are
+        days before the target date, and positive offsets are days after.
+      - Keep the purpose of every starter task covered. Adapt its wording and timing to the work arrangement
+        before adding useful coordination tasks.
+      - Standard means the location is unspecified; do not assume an office or remote work. For remote work
+        consider delivery or return logistics and remote contact; for onsite work consider arrival or
+        equipment handover logistics.
+      - Make each task concrete, neutral, and assignable by a person. Return a unique short title and a day
+        offset for each task.
+      - Do not assume any company policy or legal requirements. Do not write employment decisions, names,
+        credentials, commands, or access changes.
+      - Do not invent mandatory training, paperwork, exit interviews, handbooks, or buddy programmes. Any
+        extra step must be a neutral coordination suggestion.
+      - Every access-related step must only confirm that a responsible team completed its approved work. Never
+        ask the assignee to prepare badges, provision or deactivate access, coordinate access changes, or
+        handle credentials, including credential confirmation.
+workflow:
+  implementation: lifecycle.tasks.v1
+  states:
+    open: Open
+    completed: Completed
+    cancelled: Cancelled
+  summary: Draft a checklist, assign tasks, record completion, then finish the plan when all tasks are complete
+    or cancel it with history retained.
+defaults:
+  starter_checklists:
+    onboarding:
+      - title: Confirm start date and first-day contact
+        offset: -7
+      - title: Confirm equipment and account readiness
+        offset: -2
+      - title: Run first-day orientation
+        offset: 0
+      - title: Check in after the first week
+        offset: 7
+    offboarding:
+      - title: Confirm handover owners and dates
+        offset: -5
+      - title: Arrange return of company equipment
+        offset: -2
+      - title: Confirm the responsible team completed access changes
+        offset: 0
+      - title: Confirm the exit checklist is complete
+        offset: 1

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { accountById, type Actor } from "./accounts";
 import { db } from "./db";
-import { activeDbtConfig, dbtProjectDir, tableAccess, tablePoliciesForInspection } from "./dbt-config";
+import { activeDbtConfig, dbtProjectDir, tableAccess, tablePoliciesForInspection, type DbtConfig } from "./dbt-config";
 import { tableIdentifier, tablePageSizes } from "./table-view";
 import { WorkflowError } from "./workflow";
 
@@ -79,6 +79,12 @@ export async function initializeLocalTable() {
   await pythonCommand({ action: "init" });
 }
 
+export async function missingLocalTableColumns(models: DbtConfig["models"]) {
+  const result = await pythonCommand({ action: "check_columns", models: models.map(({ name, columns }) =>
+    ({ name, columns: columns.map((column) => column.name) })) });
+  return z.array(z.string()).parse(result.missing);
+}
+
 const inspectionCounts = z.object({ counts: z.array(z.object({
   visibleRows: z.number().int().nonnegative(), ownRowPresent: z.boolean(),
 })).min(1).max(2) });
@@ -143,6 +149,8 @@ export async function readTableRows(actor: Actor, name: string, query: unknown =
     row_column: access.rowColumn, actor_id: actor.id, check_own_row: access.canInsert,
     row_id: rowId, query: q, sort, descending: direction === "desc", page_size: pageSize, offset: (page - 1) * pageSize });
   if (raw.error === "not_built") throw new WorkflowError("Run dbt build to create the local table first.", 409);
+  if (raw.error === "columns_changed")
+    throw new WorkflowError("Review the local model's SQL and YAML, then run dbt build to match the configured columns.", 409);
   const result = listResult.safeParse(raw);
   if (!result.success) throw new WorkflowError("The local table returned an invalid result.", 503);
   const { ownRowPresent, ...rows } = result.data;

@@ -8,6 +8,9 @@
 
 - [x] Add typed clarification choices, role-checked draft handoffs, and retry that preserves an unsent draft.
 - [x] Add prompt coaching and editable rewrites, reply checks, and thumbs feedback tied to the displayed reply.
+- [x] Add drag-and-drop and file-picker attachments for one-turn, read-only file analysis in chat.
+- [x] Add scoped Finance ledger questions, cited budget and forecast comparisons, prior-month comparisons, and journal drill-down.
+- [x] Carry a cited variance into Month-end review with an editable investigation note and server-verified figures.
 - [x] Route chat across configured models and expose the model, fallback, and prompt version in AI Activity.
 - [x] Run synthetic benchmarks and regression comparisons, record review decisions, and surface personal feedback evidence.
 - [x] Build the opt-in Jev app-link scoring pilot with explained stars and an independently reviewed holdout requirement.

@@ -18,8 +18,9 @@ export default async function EmployeeListPage({ searchParams }: PageProps<"/obj
     withDepartmentContext(`/tools/organisation-chart?module=${department.id}`, context) : "/tools/organisation-chart";
   const selectedId = typeof person === "string" && object.people.some((item) => item.id === person) ? person : object.people[0]?.id;
   const history = object.canManage && selectedId ? employeeRecordHistory(actor, selectedId) : [];
-  return <Shell actor={actor} section="objects">
-    <header className="workspace-heading"><div>{department && <Link className="text-link" href={departmentBackHref(department.id, "library", context)}>← {departmentBackLabel(context, `${department.name} library`)}</Link>}
+  return <Shell actor={actor} section={department ? "modules" : "objects"}>
+    <header className="workspace-heading"><div><Link className="text-link back-link" href={department ? departmentBackHref(department.id, "library", context) : "/objects"}>
+      ← {department ? departmentBackLabel(context, department.name) : "Objects"}</Link>
       <h1>{object.name}</h1><p>{object.description}</p></div></header>
     <p className="object-tool-relationship">Used by <Link href={toolHref}>Organisation chart</Link>. Team labels describe people in the directory and do not assign Workshape department access. Reporting changes affect future requests; existing case assignments stay recorded.</p>
     {object.canManage && <div className="employee-add-options"><details className="panel employee-add-account"><summary>Add a directory person</summary>

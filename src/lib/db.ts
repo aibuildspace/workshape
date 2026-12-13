@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { aiActivityKinds } from "./ai-activity-types";
+import { toolManifests } from "./tool-manifests";
 
 let connection: DatabaseSync | undefined;
 
@@ -223,7 +224,8 @@ export function db() {
       domain_id TEXT NOT NULL REFERENCES domains(id),
       approved_by TEXT NOT NULL REFERENCES users(id),
       proposal_id TEXT REFERENCES setup_proposals(id),
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      operation TEXT NOT NULL DEFAULT 'added' CHECK(operation IN ('added', 'removed'))
     );
     CREATE TABLE IF NOT EXISTS agent_definitions (
       id TEXT PRIMARY KEY,
@@ -593,6 +595,103 @@ export function db() {
       digest TEXT NOT NULL, row_count INTEGER NOT NULL, imported_by TEXT NOT NULL REFERENCES users(id),
       imported_at TEXT NOT NULL, UNIQUE(domain_id, digest)
     );
+    CREATE TABLE IF NOT EXISTS tool_memberships (
+      domain_id TEXT NOT NULL REFERENCES domains(id), tool_id TEXT NOT NULL REFERENCES tools(id), user_id TEXT NOT NULL REFERENCES users(id),
+      role_key TEXT, revision INTEGER NOT NULL DEFAULT 1, assigned_by TEXT NOT NULL REFERENCES users(id), assigned_at TEXT NOT NULL,
+      PRIMARY KEY(domain_id, tool_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS tool_membership_events (
+      id INTEGER PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), tool_id TEXT NOT NULL REFERENCES tools(id),
+      user_id TEXT NOT NULL REFERENCES users(id), role_key TEXT, actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS recruitment_designs (
+      domain_id TEXT PRIMARY KEY REFERENCES domains(id), draft_json TEXT NOT NULL CHECK(json_valid(draft_json)),
+      revision INTEGER NOT NULL, published_json TEXT CHECK(published_json IS NULL OR json_valid(published_json)), published_revision INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS recruitment_design_events (
+      id INTEGER PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), revision INTEGER NOT NULL,
+      definition_json TEXT NOT NULL CHECK(json_valid(definition_json)), published INTEGER NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, UNIQUE(domain_id, revision)
+    );
+    CREATE TABLE IF NOT EXISTS recruitment_roles (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), draft_json TEXT NOT NULL CHECK(json_valid(draft_json)),
+      revision INTEGER NOT NULL DEFAULT 1, published_version INTEGER, accepting INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS recruitment_roles_department ON recruitment_roles(domain_id, accepting);
+    CREATE TABLE IF NOT EXISTS recruitment_role_versions (
+      role_id TEXT NOT NULL REFERENCES recruitment_roles(id), version INTEGER NOT NULL,
+      definition_json TEXT NOT NULL CHECK(json_valid(definition_json)), published_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL, PRIMARY KEY(role_id, version)
+    );
+    CREATE TABLE IF NOT EXISTS recruitment_role_events (
+      id INTEGER PRIMARY KEY, role_id TEXT NOT NULL REFERENCES recruitment_roles(id), action TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS recruitment_candidates (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), role_id TEXT NOT NULL REFERENCES recruitment_roles(id),
+      role_version INTEGER, name TEXT NOT NULL, email TEXT NOT NULL COLLATE NOCASE, headline TEXT NOT NULL, location TEXT NOT NULL,
+      summary TEXT NOT NULL, experience TEXT NOT NULL, stage TEXT NOT NULL DEFAULT 'new' CHECK(stage IN ('new','review','interview','offer','hired','closed')),
+      source TEXT NOT NULL CHECK(source IN ('application','recruiter')), revision INTEGER NOT NULL DEFAULT 1,
+      next_step TEXT NOT NULL DEFAULT '', next_date TEXT NOT NULL DEFAULT '', created_by TEXT REFERENCES users(id),
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, input_hash TEXT NOT NULL, consent_at TEXT, UNIQUE(role_id, email)
+    );
+    CREATE INDEX IF NOT EXISTS recruitment_candidates_department ON recruitment_candidates(domain_id, updated_at);
+    CREATE TABLE IF NOT EXISTS recruitment_candidate_cvs (
+      candidate_id TEXT PRIMARY KEY REFERENCES recruitment_candidates(id), filename TEXT NOT NULL, media_type TEXT NOT NULL,
+      content BLOB NOT NULL, digest TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS recruitment_candidate_events (
+      id INTEGER PRIMARY KEY, candidate_id TEXT NOT NULL REFERENCES recruitment_candidates(id), action TEXT NOT NULL,
+      note TEXT NOT NULL, stage TEXT NOT NULL, actor_id TEXT REFERENCES users(id), created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS recruitment_candidate_history ON recruitment_candidate_events(candidate_id, id);
+    CREATE TABLE IF NOT EXISTS hr_lifecycle_plans (
+      id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id),
+      employee_id TEXT NOT NULL, employee_name TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('onboarding','offboarding')), target_date TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('open','completed','cancelled')) DEFAULT 'open',
+      created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, input_hash TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS hr_lifecycle_open_employee
+      ON hr_lifecycle_plans(domain_id, employee_id, kind) WHERE status = 'open';
+    CREATE INDEX IF NOT EXISTS hr_lifecycle_plans_department ON hr_lifecycle_plans(domain_id, status, target_date);
+    CREATE TABLE IF NOT EXISTS hr_lifecycle_tasks (
+      id TEXT PRIMARY KEY, plan_id TEXT NOT NULL REFERENCES hr_lifecycle_plans(id), position INTEGER NOT NULL,
+      title TEXT NOT NULL, due_date TEXT NOT NULL, assignee_id TEXT NOT NULL REFERENCES users(id),
+      revision INTEGER NOT NULL DEFAULT 1, completed_by TEXT REFERENCES users(id), completed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS hr_lifecycle_tasks_plan ON hr_lifecycle_tasks(plan_id, position);
+    CREATE INDEX IF NOT EXISTS hr_lifecycle_tasks_assignee ON hr_lifecycle_tasks(assignee_id, completed_at, due_date);
+    CREATE TABLE IF NOT EXISTS hr_lifecycle_events (
+      id INTEGER PRIMARY KEY, plan_id TEXT NOT NULL REFERENCES hr_lifecycle_plans(id),
+      task_id TEXT REFERENCES hr_lifecycle_tasks(id),
+      action TEXT NOT NULL CHECK(action IN ('created','assigned','completed','finished','cancelled')),
+      actor_id TEXT NOT NULL REFERENCES users(id), assignee_id TEXT REFERENCES users(id), created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS hr_lifecycle_events_plan ON hr_lifecycle_events(plan_id, id);
+    CREATE TABLE IF NOT EXISTS payroll_connections (
+      payroll_id TEXT PRIMARY KEY REFERENCES domains(id), finance_id TEXT NOT NULL REFERENCES domains(id),
+      reviewer_id TEXT NOT NULL REFERENCES users(id), revision INTEGER NOT NULL DEFAULT 1,
+      connected_by TEXT NOT NULL REFERENCES users(id), connected_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS payroll_batches (
+      id TEXT PRIMARY KEY, payroll_id TEXT NOT NULL REFERENCES domains(id), finance_id TEXT REFERENCES domains(id),
+      reviewer_id TEXT REFERENCES users(id), source_ref TEXT NOT NULL COLLATE NOCASE, pay_date TEXT NOT NULL,
+      payees INTEGER NOT NULL CHECK(payees > 0), net_cents INTEGER NOT NULL CHECK(net_cents > 0),
+      status TEXT NOT NULL CHECK(status IN ('draft','submitted','returned','approved','paid')),
+      revision INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL REFERENCES users(id),
+      edited_by TEXT NOT NULL REFERENCES users(id), submitted_by TEXT REFERENCES users(id),
+      payment_ref TEXT COLLATE NOCASE, paid_date TEXT, updated_at TEXT NOT NULL, UNIQUE(payroll_id, source_ref)
+    );
+    CREATE INDEX IF NOT EXISTS payroll_batch_finance ON payroll_batches(finance_id, status, updated_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS payroll_payment_reference ON payroll_batches(finance_id, payment_ref) WHERE payment_ref IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS payroll_batch_events (
+      id INTEGER PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES payroll_batches(id), action TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES users(id), occurred_at TEXT NOT NULL, pay_date TEXT NOT NULL,
+      payees INTEGER NOT NULL, net_cents INTEGER NOT NULL, note TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS payroll_batch_history ON payroll_batch_events(batch_id, id);
     CREATE TABLE IF NOT EXISTS finance_ledger_entries (
       id INTEGER PRIMARY KEY AUTOINCREMENT, domain_id TEXT NOT NULL REFERENCES domains(id),
       import_id TEXT NOT NULL REFERENCES finance_imports(id), journal TEXT NOT NULL, period TEXT NOT NULL,
@@ -619,7 +718,7 @@ export function db() {
       status TEXT NOT NULL CHECK(status IN ('open','resolved')),
       created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
       assignee_id TEXT REFERENCES users(id), resolved_by TEXT REFERENCES users(id), resolved_at TEXT,
-      resolution_note TEXT
+      resolution_note TEXT, source_snapshot TEXT
     );
     CREATE TABLE IF NOT EXISTS finance_spend (
       id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), title TEXT NOT NULL,
@@ -728,6 +827,12 @@ export function db() {
   `);
   migrateAiActivities(database);
   migrateAiProviders(database);
+  const setupColumns = database.prepare("PRAGMA table_info(setup_events)").all() as { name: string }[];
+  if (!setupColumns.some(({ name }) => name === "operation"))
+    database.exec("ALTER TABLE setup_events ADD COLUMN operation TEXT NOT NULL DEFAULT 'added' CHECK(operation IN ('added', 'removed'))");
+  for (const [column, type] of Object.entries({
+    manifest_version: "INTEGER", manifest_digest: "TEXT",
+  })) if (!setupColumns.some(({ name }) => name === column)) database.exec(`ALTER TABLE setup_events ADD COLUMN ${column} ${type}`);
   database.exec(`CREATE TABLE IF NOT EXISTS ai_chat_evaluation_cases (
     id TEXT PRIMARY KEY,
     actor_id TEXT NOT NULL REFERENCES users(id),
@@ -780,6 +885,17 @@ export function db() {
     database.exec("ALTER TABLE domains ADD COLUMN description TEXT NOT NULL DEFAULT ''");
   if (!domainColumns.some((column) => column.name === "settings_revision"))
     database.exec("ALTER TABLE domains ADD COLUMN settings_revision INTEGER NOT NULL DEFAULT 1");
+  const recruitmentColumns: Record<string, Record<string, string>> = {
+    recruitment_roles: { hiring_manager_id: "TEXT REFERENCES users(id)" },
+    recruitment_candidates: { review_status: "TEXT NOT NULL DEFAULT 'none' CHECK(review_status IN ('none','pending','completed'))",
+      reviewer_id: "TEXT REFERENCES users(id)", review_requested_by: "TEXT REFERENCES users(id)",
+      review_outcome: "TEXT CHECK(review_outcome IN ('advance','hold','decline'))" },
+    recruitment_candidate_events: { assigned_id: "TEXT REFERENCES users(id)" },
+  };
+  for (const [table, fields] of Object.entries(recruitmentColumns)) {
+    const columns = new Set((database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(({ name }) => name));
+    for (const [name, definition] of Object.entries(fields)) if (!columns.has(name)) database.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  }
   const eventColumns = database.prepare("PRAGMA table_info(case_events)").all() as { name: string }[];
   if (!eventColumns.some((column) => column.name === "clarification_reason")) {
     database.exec("ALTER TABLE case_events ADD COLUMN clarification_reason TEXT");
@@ -844,6 +960,8 @@ export function db() {
     database.exec("ALTER TABLE finance_variances ADD COLUMN assignee_id TEXT REFERENCES users(id)");
   if (!varianceColumns.some((column) => column.name === "resolution_note"))
     database.exec("ALTER TABLE finance_variances ADD COLUMN resolution_note TEXT");
+  if (!varianceColumns.some((column) => column.name === "source_snapshot"))
+    database.exec("ALTER TABLE finance_variances ADD COLUMN source_snapshot TEXT");
   const documentColumns = database.prepare("PRAGMA table_info(review_documents)").all() as { name: string }[];
   if (!documentColumns.some((column) => column.name === "reference_code"))
     database.exec("ALTER TABLE review_documents ADD COLUMN reference_code TEXT NOT NULL DEFAULT ''");
@@ -861,43 +979,20 @@ export function db() {
     database.exec("ALTER TABLE review_documents ADD COLUMN archived_at TEXT");
   database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS review_documents_reference
     ON review_documents(domain_id, reference_code COLLATE NOCASE) WHERE reference_code <> ''`);
-  database.prepare(`INSERT OR IGNORE INTO objects (id, kind, name, description) VALUES
-    ('employees', 'employee_list', 'Employee list', 'People, positions, teams, and reporting lines')`).run();
-  database.prepare(`UPDATE objects SET description = 'People, positions, teams, and reporting lines'
-    WHERE id = 'employees' AND description = 'People, positions, departments, and reporting lines'`).run();
-  database.prepare(`INSERT OR IGNORE INTO tools (id, kind, name, description) VALUES
-    ('organisation-chart', 'organisation_chart', 'Organisation chart', 'Explore the reporting structure')`).run();
-  database.prepare(`INSERT OR IGNORE INTO tool_object_links (tool_id, object_id) VALUES
-    ('organisation-chart', 'employees')`).run();
+  for (const tool of toolManifests) {
+    database.prepare(`INSERT INTO tools (id, kind, name, description) VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description`)
+      .run(tool.id, tool.kind, tool.name, tool.description);
+    for (const object of Object.values(tool.objects)) {
+      database.prepare(`INSERT INTO objects (id, kind, name, description) VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description`)
+        .run(object.id, object.kind, object.name, object.description);
+      database.prepare("INSERT OR IGNORE INTO tool_object_links (tool_id, object_id) VALUES (?, ?)").run(tool.id, object.id);
+    }
+  }
   database.prepare(`INSERT OR IGNORE INTO objects (id, kind, name, description) VALUES
     ('contracts', 'contract_documents', 'Contracts', 'Source documents uploaded to contract agents'),
     ('obligations', 'contract_obligations', 'Obligations', 'Approved obligations linked to source contracts')`).run();
-  database.prepare(`INSERT OR IGNORE INTO objects (id, kind, name, description) VALUES
-    ('finance-ledger', 'finance_ledger', 'General ledger', 'Imported, balanced journal lines'),
-    ('finance-budgets', 'finance_budgets', 'Budgets and forecasts', 'Versioned financial plans'),
-    ('finance-spend', 'finance_spend', 'Spend requests', 'Requests and approval decisions'),
-    ('finance-reviews', 'finance_reviews', 'Variance and close records', 'Explanations and month-end sign-offs')`).run();
-  database.prepare(`INSERT OR IGNORE INTO tools (id, kind, name, description) VALUES
-    ('finance-actuals', 'finance_actuals', 'Budget vs actuals', 'Explore ledger actuals against the approved budget'),
-    ('finance-planner', 'finance_planner', 'Budget planner', 'Create and approve budget versions'),
-    ('finance-forecast', 'finance_forecast', 'Reforecast', 'Create and approve forecast versions'),
-    ('finance-spend-tool', 'finance_spend_tool', 'Spend requests', 'Request and approve planned spend'),
-    ('finance-close', 'finance_close', 'Month-end review', 'Resolve variances and sign off a period')`).run();
-  database.prepare(`INSERT OR IGNORE INTO tool_object_links (tool_id, object_id) VALUES
-    ('finance-actuals','finance-ledger'),('finance-actuals','finance-budgets'),
-    ('finance-planner','finance-budgets'),('finance-forecast','finance-budgets'),
-    ('finance-spend-tool','finance-spend'),('finance-spend-tool','finance-budgets'),
-    ('finance-close','finance-ledger'),('finance-close','finance-reviews')`).run();
-  database.prepare(`INSERT OR IGNORE INTO objects (id, kind, name, description) VALUES
-    ('team-actions', 'team_actions', 'Actions', 'Assigned work with due dates and completion evidence'),
-    ('review-documents', 'review_documents', 'Documents', 'Versioned source files, comments, and review decisions')`).run();
-  database.prepare(`INSERT OR IGNORE INTO tools (id, kind, name, description) VALUES
-    ('action-tracker', 'action_tracker', 'Action tracker', 'Assign and track work to completion'),
-    ('document-review', 'document_review', 'Document review', 'Compare, comment on, and approve document versions'),
-    ('document-registry', 'document_registry', 'Document registry', 'Find and manage department documents')`).run();
-  database.prepare(`INSERT OR IGNORE INTO tool_object_links (tool_id, object_id) VALUES
-    ('action-tracker', 'team-actions'), ('document-review', 'review-documents'),
-    ('document-registry', 'review-documents')`).run();
   database.prepare(`INSERT OR IGNORE INTO agent_object_links
     (agent_id, object_id, role, required, added_by, added_at)
     SELECT id, 'contracts', 'input', 1, created_by, updated_at FROM agent_definitions

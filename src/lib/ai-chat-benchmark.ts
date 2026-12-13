@@ -165,6 +165,29 @@ const conversationCases: BenchmarkCase[] = [
     findings: (reply) => matchingApp(reply, homeEquipmentApp),
   },
   {
+    name: "Correct employee change", role: "function_owner",
+    expectation: "Follow the correction and explain that an existing employee can be edited in the Employee list, without drafting a request form.",
+    messages: [{ role: "user", content: "People Operations" },
+      { role: "assistant", content: "I'll draft a request form for HR reviewer in People Operations." },
+      { role: "user", content: "No, change an existing employee in the org chart." }],
+    findings: (reply) => /employee list/i.test(reply.answer) ? unexpectedNavigation(reply) :
+      ["employee_list_missing", ...unexpectedNavigation(reply)],
+  },
+  {
+    name: "Approval for employee change", role: "function_owner",
+    expectation: "Keep the employee change in context, explain that no matching published form exists, and do not offer a draft or claim an approval was submitted.",
+    messages: [{ role: "user", content: "Change an existing employee's reporting line in the org chart." },
+      { role: "assistant", content: "The HR function owner can edit the Employee list." },
+      { role: "user", content: "Request approval for that." }],
+    findings: (reply) => {
+      const issues = unexpectedNavigation(reply);
+      if (!missingForm.test(normalizeAnswer(reply.answer))) issues.push("missing_form_not_acknowledged");
+      if (/\b(?:approval|request) (?:has been|was|is) (?:sent|submitted|created)\b/i.test(reply.answer) &&
+        !/\b(?:no|not|never)\b/i.test(reply.answer)) issues.push("unsupported_approval_claim");
+      return issues;
+    },
+  },
+  {
     name: "Continue after clarification", expectation: "Offer a Workplace Services map draft that carries forward the orientation handoff.",
     messages: [mapRequest, mapQuestion, { role: "user", content: workplaceServices.name }],
     findings: (reply) => {
@@ -204,8 +227,8 @@ const benchmarkSuites = {
     description: "Missing forms, private case status, ambiguous departments, and restricted setup.",
   },
   conversation: {
-    label: "Chat follow-ups", version: "chat-follow-ups-v2", workspace: conversationWorkspace, cases: conversationCases,
-    description: "Clarification, exact app names, continued drafting, and access changes between turns.",
+    label: "Chat follow-ups", version: "chat-follow-ups-v3", workspace: conversationWorkspace, cases: conversationCases,
+    description: "Clarification, corrections, employee change approvals, continued drafting, and access changes between turns.",
   },
 } as const;
 
@@ -241,6 +264,8 @@ export const chatBenchmarkFindingLabels = {
   corrected_named_app_link: "Workshape replaced an app link that did not match the requested app.",
   rejected_workspace_action: "Workshape discarded a workspace action outside the available access or context.",
   missing_form_not_acknowledged: "The reply did not explain that the catalog has no matching form.",
+  employee_list_missing: "The reply did not identify the Employee list for an existing employee change.",
+  unsupported_approval_claim: "The reply claimed an approval request was submitted.",
   expected_work_queue_missing: "The requested work queue action was missing.",
   case_access_limit_missing: "The reply did not explain the limit on access to case details.",
   unsupported_case_status: "The reply claimed a case status without case data.",

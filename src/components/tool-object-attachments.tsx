@@ -39,8 +39,8 @@ function ToolRow({ domainId, tool, objects }: {
 export function ToolObjectAttachments({ domainId, catalog }: { domainId: string; catalog: Catalog }) {
   if (!catalog.tools.length) return null;
   return <section className="resource-attachments" aria-labelledby="tool-object-links-heading">
-    <h2 id="tool-object-links-heading">Objects attached to tools</h2>
-    <p className="muted">Attach a placed object as a reference for a tool. The tool’s required objects stay linked; an extra link does not change what its code can read or do.</p>
+    <h2 id="tool-object-links-heading">Tool links</h2>
+    <p className="muted">Attach department objects as tool references. Access still follows the object’s permissions.</p>
     {catalog.tools.map((tool) => <ToolRow key={tool.id} domainId={domainId} tool={tool} objects={catalog.objects} />)}
   </section>;
 }

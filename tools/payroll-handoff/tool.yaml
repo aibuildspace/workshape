@@ -1,0 +1,76 @@
+# Supported implementation references; permissions remain enforced by shared server operations.
+schema_version: 1
+id: payroll-handoff
+version: 2
+name: Payroll
+kind: payroll_handoff
+description: Review payroll batches and send them to Finance for payment
+template:
+  description: Prepare payroll batches and send totals to a connected Finance department for payment approval
+    and recording.
+  suggested_department: People Operations
+objects:
+  payroll-batches:
+    id: payroll-batches
+    kind: payroll_batches
+    name: Payroll batches
+    description: Batch totals, approvals, and external payment references
+table_bindings:
+  adapter: payroll-handoff.sqlite.v1
+  operational:
+    - payroll_connections
+    - payroll_batches
+    - payroll_batch_events
+  dbt_models: []
+  dbt_usage: none
+access_policy: payroll.coordinator-reviewer.v1
+role_assignment: existing_policy
+access_summary: Only the function owner configures the Finance connection. HR department administrators prepare batches. A recorded Finance administrator reviews them;
+  self-approval and stale updates are rejected. Payment recording stores an external reference and does not
+  transfer money.
+roles:
+  coordinator:
+    name: HR coordinator
+    description: An HR or function-owner account with department administration manages plans or payroll batches.
+  finance_reviewer:
+    name: Assigned Finance reviewer
+    description: The recorded reviewer must retain Finance department administration and cannot approve their own
+      submitted payroll batch.
+forms:
+  connection:
+    title: Finance connection
+    implementation: payroll.connection
+    contract: payroll.connection.v1
+    audience: function_owner
+  batch:
+    title: Payroll batch
+    implementation: payroll.batch
+    contract: payroll.batch.v1
+    audience: hr_coordinator
+  decision:
+    title: Review decision
+    implementation: payroll.decision
+    contract: payroll.decision.v1
+    audience: assigned_finance_reviewer
+views:
+  payroll:
+    title: Payroll workspace
+    implementation: payroll.workspace
+    audience: hr_coordinator
+  payments:
+    title: Finance payments
+    implementation: payroll.payments
+    audience: finance_admin
+imports: {}
+skills: {}
+workflow:
+  implementation: payroll.handoff.v1
+  states:
+    draft: Draft
+    submitted: Awaiting Finance approval
+    returned: Returned to Payroll
+    approved: Approved for payment
+    paid: Payment recorded
+  summary: Prepare, submit, review or return, then record an externally completed payment. Amounts, revisions
+    and the recorded reviewer are checked by the server.
+defaults: {}

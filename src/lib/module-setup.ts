@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Actor } from "./accounts";
 import { db, transaction } from "./db";
+import { canUsePayroll } from "./payroll";
+import { canUseRecruitment } from "./recruitment";
 import { workspaceTemplate } from "./workspace-templates";
+import { installationManifest } from "./tool-manifests";
 import { canManageDomain, canReadDomain, listDomains, listEditableProcesses, listPublishedProcesses, processDomainAssignments, WorkflowError } from "./workflow";
 
 type Proposal = { id: string; actor_id: string; template_id: string; created_at: string; approved_at: string | null };
@@ -48,9 +51,9 @@ export function moduleDetail(actor: Actor, id: string) {
     AND published_version IS NULL AND uninstalled_at IS NULL ORDER BY updated_at DESC`)
     .all(id) as { id: string; draft: string }[]).filter((item) => !editable.has(item.id)) : [];
   return { ...module, canManage: canManageDomain(actor, id), canReadMap: isMember,
-    tools: tools.filter((item) => isMember || !(item.id.startsWith("finance-") ||
+    tools: tools.filter((item) => item.id === "recruitment" ? canUseRecruitment(actor, id) : item.id === "payroll-handoff" ? canUsePayroll(actor, id) : isMember || !(item.id.startsWith("finance-") || item.id === "employee-lifecycle" ||
       item.id === "action-tracker" || item.id === "document-review" || item.id === "document-registry")).map((item) => ({ ...item })),
-    objects: objects.filter((item) => isMember || !(item.id.startsWith("finance-") ||
+    objects: objects.filter((item) => item.id === "recruitment-candidates" ? canUseRecruitment(actor, id) : item.id === "payroll-batches" ? canUsePayroll(actor, id) : isMember || !(item.id.startsWith("finance-") ||
       ["team-actions", "review-documents", "contracts", "obligations"].includes(item.id))).map((item) => ({ ...item })),
     apps: [...apps, ...templateDrafts.map((item) => ({ id: item.id,
       name: (JSON.parse(item.draft) as { name: string }).name, purpose: "", version: null, canEdit: false, dirty: false }))],
@@ -88,6 +91,7 @@ export function saveSetupProposal(actor: Actor, input: {
 const approvalSchema = z.object({
   templateId: z.string().min(1).max(80), domainId: z.uuid().nullable(),
   newDomainName: z.string().trim().max(60), proposalId: z.uuid().nullable(),
+  manifestDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 
 export function approveWorkspaceTemplate(actor: Actor, raw: z.input<typeof approvalSchema>) {
@@ -96,6 +100,9 @@ export function approveWorkspaceTemplate(actor: Actor, raw: z.input<typeof appro
   const input = parsed.data;
   const template = workspaceTemplate(input.templateId);
   if (!template) throw new WorkflowError("Choose a supported template.");
+  const manifest = installationManifest(template.id);
+  if (manifest && input.manifestDigest && input.manifestDigest !== manifest.digest)
+    throw new WorkflowError("The tool definition changed. Reload and review it before adding it.", 409);
   if (Boolean(input.domainId) === Boolean(input.newDomainName))
     throw new WorkflowError("Choose an existing department or name a new one.");
   return transaction(() => {
@@ -137,46 +144,76 @@ export function approveWorkspaceTemplate(actor: Actor, raw: z.input<typeof appro
     if (input.proposalId) db().prepare(`UPDATE setup_proposals SET approved_at = ?, applied_domain_id = ? WHERE id = ?`)
       .run(at, domainId, input.proposalId);
     if (changed) db().prepare(`INSERT INTO setup_events
-      (template_id, domain_id, approved_by, proposal_id, created_at) VALUES (?, ?, ?, ?, ?)`)
-      .run(template.id, domainId, actor.id, input.proposalId, at);
+      (template_id, domain_id, approved_by, proposal_id, created_at, manifest_version, manifest_digest)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(template.id, domainId, actor.id, input.proposalId, at, manifest?.version ?? null,
+        manifest?.digest ?? null);
     return { domainId, changed };
   });
 }
 
-export function setModulePlacement(actor: Actor, input: {
-  domainId: string; kind: "tool" | "object"; resourceId: string; placed: boolean;
-}) {
-  if (!z.uuid().safeParse(input.domainId).success) throw new WorkflowError("Choose a valid department.");
+export function setDepartmentTool(actor: Actor, raw: unknown) {
+  const input = z.object({ domainId: z.uuid(), templateId: z.string(), installed: z.boolean(),
+    manifestDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict().safeParse(raw);
+  const template = input.success && workspaceTemplate(input.data.templateId);
+  if (!input.success || !template) throw new WorkflowError("Choose a supported tool or bundle.");
+  const { domainId, installed } = input.data;
+  if (installed) return approveWorkspaceTemplate(actor, {
+    templateId: template.id, domainId, newDomainName: "", proposalId: null, manifestDigest: input.data.manifestDigest,
+  }).changed;
   return transaction(() => {
-    if (!moduleRow(input.domainId) || !canManageDomain(actor, input.domainId)) throw unavailable();
-    if (input.kind === "tool" && input.resourceId === "organisation-chart") {
-      if (input.placed) {
-        const template = workspaceTemplate("organisation-chart")!;
-        const at = new Date().toISOString();
-        db().prepare(`INSERT INTO module_objects VALUES (?, ?, ?, ?)
-          ON CONFLICT(domain_id, object_id) DO NOTHING`).run(input.domainId, template.objectId, actor.id, at);
-        return db().prepare(`INSERT INTO module_tools VALUES (?, ?, ?, ?)
-          ON CONFLICT(domain_id, tool_id) DO NOTHING`).run(input.domainId, template.toolId, actor.id, at).changes > 0;
-      }
-      if (db().prepare(`SELECT 1 FROM agent_tool_links l JOIN agent_definitions a ON a.id = l.agent_id
-        WHERE a.domain_id = ? AND l.tool_id = ?`).get(input.domainId, input.resourceId))
-        throw new WorkflowError("Detach this tool from agents before removing it from the department.");
-      return db().prepare("DELETE FROM module_tools WHERE domain_id = ? AND tool_id = ?")
-        .run(input.domainId, input.resourceId).changes > 0;
-    }
-    if (input.kind === "object" && input.resourceId === "employees") {
-      if (input.placed) return db().prepare(`INSERT INTO module_objects VALUES (?, ?, ?, ?)
-        ON CONFLICT(domain_id, object_id) DO NOTHING`)
-        .run(input.domainId, input.resourceId, actor.id, new Date().toISOString()).changes > 0;
-      if (db().prepare(`SELECT 1 FROM module_tools mt JOIN tool_object_links link ON link.tool_id = mt.tool_id
-        WHERE mt.domain_id = ? AND link.object_id = ?`).get(input.domainId, input.resourceId))
-        throw new WorkflowError("Remove the linked tool before removing this object from the department.");
-      if (db().prepare(`SELECT 1 FROM agent_object_links l JOIN agent_definitions a ON a.id = l.agent_id
-        WHERE a.domain_id = ? AND l.object_id = ?`).get(input.domainId, input.resourceId))
-        throw new WorkflowError("Detach this object from agents before removing it from the department.");
-      return db().prepare("DELETE FROM module_objects WHERE domain_id = ? AND object_id = ?")
-        .run(input.domainId, input.resourceId).changes > 0;
-    }
-    throw new WorkflowError("Choose a supported tool or object.");
+    if (!moduleRow(domainId) || !canManageDomain(actor, domainId)) throw unavailable();
+    const ids = template.toolIds.map(() => "?").join(", ");
+    const placed = db().prepare(`SELECT 1 FROM module_tools WHERE domain_id = ? AND tool_id IN (${ids})`)
+      .get(domainId, ...template.toolIds);
+    if (!placed) return false;
+    if (db().prepare(`SELECT 1 FROM agent_tool_links l JOIN agent_definitions a ON a.id = l.agent_id
+      WHERE a.domain_id = ? AND l.tool_id IN (${ids})`).get(domainId, ...template.toolIds))
+      throw new WorkflowError("Detach this tool from agents before removing it from the department.");
+    if (db().prepare(`SELECT 1 FROM module_tool_object_links WHERE domain_id = ? AND tool_id IN (${ids})`)
+      .get(domainId, ...template.toolIds))
+      throw new WorkflowError("Detach the extra objects in Tool links before removing this tool.");
+    if ((template.id === "payroll-handoff" || template.id === "finance-suite") &&
+      db().prepare(`SELECT 1 FROM payroll_batches WHERE ${template.id === "payroll-handoff" ? "payroll_id" : "finance_id"} = ?
+        AND status IN ('submitted', 'approved')`).get(domainId))
+      throw new WorkflowError("Resolve the payroll batches awaiting review or payment before removing this tool.");
+    db().prepare(`DELETE FROM module_tools WHERE domain_id = ? AND tool_id IN (${ids})`).run(domainId, ...template.toolIds);
+    db().prepare(`INSERT INTO setup_events (template_id, domain_id, approved_by, created_at, operation)
+      VALUES (?, ?, ?, ?, 'removed')`).run(template.id, domainId, actor.id, new Date().toISOString());
+    return true;
+  });
+}
+
+export function departmentToolHistory(actor: Actor, domainId: string) {
+  if (!moduleRow(domainId) || !canManageDomain(actor, domainId)) throw unavailable();
+  return (db().prepare(`SELECT s.id, s.template_id AS templateId, u.name AS actorName, s.operation, s.created_at AS at,
+    s.manifest_version AS manifestVersion
+    FROM setup_events s JOIN users u ON u.id = s.approved_by WHERE s.domain_id = ?
+    ORDER BY s.id DESC LIMIT 10`).all(domainId) as {
+      id: number; templateId: string; actorName: string; operation: "added" | "removed"; at: string; manifestVersion: number | null;
+    }[]).map(({ templateId, ...row }) => ({ ...row, name: workspaceTemplate(templateId)?.title ?? templateId }));
+}
+
+export function setModulePlacement(actor: Actor, raw: unknown) {
+  const input = z.object({ domainId: z.uuid(), kind: z.enum(["tool", "object"]), resourceId: z.string().min(1).max(100),
+    placed: z.boolean() }).strict().safeParse(raw);
+  if (!input.success) throw new WorkflowError("Choose a valid department and resource.");
+  const { domainId, kind, resourceId, placed } = input.data;
+  if (kind === "tool" && resourceId === "organisation-chart")
+    return setDepartmentTool(actor, { domainId, templateId: resourceId, installed: placed });
+  if (kind !== "object" || (placed && resourceId !== "employees")) throw new WorkflowError("Choose a supported tool or object.");
+  return transaction(() => {
+    if (!moduleRow(domainId) || !canManageDomain(actor, domainId)) throw unavailable();
+    if (placed) return db().prepare(`INSERT INTO module_objects VALUES (?, ?, ?, ?)
+      ON CONFLICT(domain_id, object_id) DO NOTHING`).run(domainId, resourceId, actor.id, new Date().toISOString()).changes > 0;
+    if (db().prepare(`SELECT 1 FROM module_tools mt JOIN tool_object_links link ON link.tool_id = mt.tool_id
+      WHERE mt.domain_id = ? AND link.object_id = ?`).get(domainId, resourceId))
+      throw new WorkflowError("Remove the linked tool before removing this object from the department.");
+    if (db().prepare("SELECT 1 FROM module_tool_object_links WHERE domain_id = ? AND object_id = ?").get(domainId, resourceId))
+      throw new WorkflowError("Detach this object in Tool links before removing it from the department.");
+    if (db().prepare(`SELECT 1 FROM agent_object_links l JOIN agent_definitions a ON a.id = l.agent_id
+      WHERE a.domain_id = ? AND l.object_id = ?`).get(domainId, resourceId))
+      throw new WorkflowError("Detach this object from agents before removing it from the department.");
+    return db().prepare("DELETE FROM module_objects WHERE domain_id = ? AND object_id = ?").run(domainId, resourceId).changes > 0;
   });
 }

@@ -5,6 +5,7 @@ import type { AiActivity } from "@/lib/ai-activity";
 import { aiSpanNames, appDraftChecks, type AiTraceSpan } from "@/lib/ai-activity-types";
 import { duration, number, traceStatus } from "./display";
 import { clipTimelineSpan, spanTimeOutsideChildren, timelinePercent, traceSpanPath, traceTimeline, type TimelineWindow } from "./trace-timeline";
+import { traceValidationMessage } from "./trace-failure";
 
 export type DisplaySpan = (AiTraceSpan | (Omit<AiTraceSpan, "kind"> & { kind: "operation" })) & { label: string };
 export type TraceLayout = "tree" | "waterfall";
@@ -211,6 +212,6 @@ export function TraceHierarchy({ row, spans, selected, onSelect, layout, onLayou
     {!row.hasSpanTiming && <p className="trace-inspector-note">This trace predates span timing.</p>}
     {row.hasSpanTiming && !row.spans.some(({ kind }) => kind === "provider") &&
       <p className="trace-inspector-note">No provider request was recorded.</p>}
-    {row.errorCategory === "validation" && <p className="trace-inspector-note is-error">The result failed Workshape’s output checks.</p>}
+    {row.errorCategory === "validation" && <p className="trace-inspector-note is-error">{traceValidationMessage(row)}</p>}
   </section>;
 }

@@ -1,0 +1,68 @@
+# Supported implementation references; permissions remain enforced by shared server operations.
+schema_version: 1
+id: action-tracker
+version: 1
+name: Action tracker
+kind: action_tracker
+description: Assign and track work to completion
+template:
+  description: Assign, complete, and reopen shared actions with a recorded history.
+  suggested_department: Operations
+objects:
+  team-actions:
+    id: team-actions
+    kind: team_actions
+    name: Actions
+    description: Assigned work with due dates and completion evidence
+table_bindings:
+  adapter: action-tracker.sqlite.v1
+  operational:
+    - team_actions
+    - team_action_events
+  dbt_models: []
+  dbt_usage: none
+access_policy: actions.department-assignee.v1
+role_assignment: existing_policy
+access_summary: Department members create and read actions. The current assignee or an administrator completes
+  an action; administrators reassign or reopen it.
+roles:
+  administrator:
+    name: Department administrator
+    description: Current department administrators manage approvals and administration under the existing server policy.
+  member:
+    name: Department member
+    description: Current department members read records and perform supported member actions in their department.
+  assignee:
+    name: Current assignee
+    description: A current department member completes only assigned work unless department administration also
+      permits the action.
+forms:
+  create:
+    title: Create action
+    implementation: actions.create
+    contract: actions.action.v1
+    audience: department_member
+  update:
+    title: Update action
+    implementation: actions.update
+    contract: actions.update.v1
+    audience: admin_or_assignee
+views:
+  workspace:
+    title: Workspace
+    implementation: actions.workspace
+    audience: department_member
+  detail:
+    title: Action detail
+    implementation: actions.detail
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: actions.transitions.v1
+  states:
+    open: Open
+    done: Complete
+  summary: Create and assign an action, record completion with a note, and allow administrators to reopen or
+    reassign open work.
+defaults: {}

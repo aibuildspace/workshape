@@ -32,10 +32,33 @@ const model = z.object({
 }).strict();
 export const dbtConfigSchema = z.object({ version: z.literal(2), models: z.array(model).max(50) }).strict();
 export type DbtConfig = z.infer<typeof dbtConfigSchema>;
-export const dbtModelDraftSchema = z.object({ version: z.literal(2), models: z.array(z.object({
-  name: identifier, description: description.optional(), columns: z.array(column).min(1).max(100),
-}).strict()).max(50) }).strict();
+const draftModel = z.object({
+  name: identifier, description: description.optional(), columns: z.array(column).max(100),
+}).strict();
+export const dbtModelDraftSchema = z.object({ version: z.literal(2), models: z.array(draftModel).max(50) }).strict();
 export type DbtModelDraft = z.infer<typeof dbtModelDraftSchema>;
+
+// OpenAI requires every output key. Convert nulls back to absent YAML properties.
+const suggestedColumn = column.extend({
+  description: description.nullable(),
+  data_tests: column.shape.data_tests.unwrap().nullable(),
+}).transform(({ name, description, data_tests }) => ({
+  name, description: description ?? undefined, data_tests: data_tests ?? undefined,
+}));
+const suggestedModel = draftModel.extend({
+  description: description.nullable(),
+  columns: z.array(suggestedColumn).max(100).nullable(),
+}).transform(({ name, description, columns }) => ({ name, description: description ?? undefined, columns: columns ?? [] }));
+export const dbtModelSuggestionSchema = dbtModelDraftSchema.extend({ models: z.array(suggestedModel).max(50) });
+export const dbtSecuritySuggestionSchema = dbtSecuritySchema.extend({
+  insert_roles: dbtSecuritySchema.shape.insert_roles.unwrap().nullable(),
+  write_roles: dbtSecuritySchema.shape.write_roles.unwrap().nullable(),
+  row_filter: dbtSecuritySchema.shape.row_filter.unwrap().nullable(),
+  masks: dbtSecuritySchema.shape.masks.unwrap().nullable(),
+  edit_columns: dbtSecuritySchema.shape.edit_columns.unwrap().nullable(),
+}).transform((policy) => Object.fromEntries(Object.entries(policy).filter(([, value]) => value !== null)))
+  .pipe(dbtSecuritySchema);
+
 type Model = DbtConfig["models"][number];
 export function tableAccess(currentRole: Actor["role"], item: Model) {
   const policy = item.meta.workshape_security;
@@ -158,7 +181,16 @@ export function draftModelConfig(current: DbtConfig, proposed: DbtModelDraft): D
   const originalNames = new Set(current.models.map((item) => item.name));
   const retained = current.models.map((item) => {
     const next = offered.get(item.name);
-    return next ? { ...next, meta: { workshape_security: item.meta.workshape_security } } : item;
+    if (!next) return item;
+    const changes = new Map(next.columns.map((field) => [field.name, field]));
+    if (changes.size !== next.columns.length) throw new WorkflowError(`Model ${item.name} has duplicate column suggestions.`, 400);
+    const columns = item.columns.map((field) => {
+      const change = changes.get(field.name);
+      changes.delete(field.name);
+      return change ? { name: field.name, description: change.description ?? field.description,
+        data_tests: change.data_tests ?? field.data_tests } : field;
+    });
+    return { ...item, description: next.description ?? item.description, columns: [...columns, ...changes.values()] };
   });
   const added = proposed.models.filter((item) => !originalNames.has(item.name)).map((item) => ({
     ...item, meta: { workshape_security: { read_roles: ["function_owner" as const], write_roles: [] } },

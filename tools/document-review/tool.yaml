@@ -1,0 +1,83 @@
+# Supported implementation references; permissions remain enforced by shared server operations.
+schema_version: 1
+id: document-review
+version: 1
+name: Document review
+kind: document_review
+description: Compare, comment on, and approve document versions
+template:
+  description: Upload versions, compare extracted text, comment, and record a review decision.
+  suggested_department: Operations
+objects:
+  review-documents:
+    id: review-documents
+    kind: review_documents
+    name: Documents
+    description: Versioned source files, comments, and review decisions
+table_bindings:
+  adapter: document-review.sqlite.v1
+  operational:
+    - review_documents
+    - review_document_versions
+    - review_document_comments
+    - review_document_events
+    - review_document_checks
+  dbt_models: []
+  dbt_usage: none
+access_policy: documents.department.v1
+role_assignment: existing_policy
+access_summary: Department members read and comment. Creators, owners and administrators maintain versions
+  subject to state checks. Only department administrators approve or return a version.
+roles:
+  administrator:
+    name: Department administrator
+    description: Current department administrators manage approvals and administration under the existing server policy.
+  member:
+    name: Department member
+    description: Current department members read records and perform supported member actions in their department.
+  creator_or_owner:
+    name: Document creator or owner
+    description: The current creator, owner or administrator maintains supported document details and versions,
+      subject to review and archive checks.
+forms:
+  upload:
+    title: File intake
+    implementation: documents.upload
+    contract: documents.version.v1
+    audience: department_member
+  comment:
+    title: Document comment
+    implementation: documents.comment
+    contract: documents.comment.v1
+    audience: department_member
+  review:
+    title: Version review
+    implementation: documents.review
+    contract: documents.review.v1
+    audience: department_admin
+views:
+  workspace:
+    title: Workspace
+    implementation: documents.review
+    audience: department_member
+imports:
+  document:
+    title: Document file
+    implementation: documents.file.v1
+    max_bytes: 5242880
+    extensions:
+      - pdf
+      - docx
+      - xlsx
+      - csv
+      - txt
+skills: {}
+workflow:
+  implementation: documents.versions.v1
+  states:
+    pending: Pending
+    approved: Approved
+    returned: Returned
+  summary: Upload a version, discuss it and record an administrator review. Reviewed versions remain in history
+    when a replacement is added.
+defaults: {}

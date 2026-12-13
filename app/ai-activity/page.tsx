@@ -34,29 +34,6 @@ function TraceOverview({ history, summary }: Pick<ActivityWindow, "history" | "s
   const labels = [0, Math.floor((history.length - 1) / 2), history.length - 1];
 
   return <section className="trace-overview" aria-label="Metrics for matching traces">
-    <figure className="trace-volume">
-      <figcaption>
-        <div><h2>Trace volume</h2><p>{history.length} days · 24-hour intervals</p></div>
-        <div className="trace-legend"><span>Succeeded</span><span>Failed</span></div>
-      </figcaption>
-      <div className="trace-volume-plot">
-        <div className="trace-volume-scale trace-mono" aria-hidden="true"><span>{ceiling}</span><span>{ceiling / 2}</span><span>0</span></div>
-        <div className="trace-volume-grid">
-          {!hasHistory && <p className="trace-no-volume">No calls in this period</p>}
-          <ul className="trace-volume-bars">
-            {history.map(({ end, succeeded, failed }) => {
-              const label = `Through ${date(end)} · ${succeeded} succeeded · ${failed} failed`;
-              return <li key={end} title={label}><span className="sr-only">{label}</span>
-                <span className="trace-volume-passed" style={{ height: `${100 * succeeded / ceiling}%` }} />
-                <span className="trace-volume-failed" style={{ height: `${100 * failed / ceiling}%` }} />
-              </li>;
-            })}
-          </ul>
-          <div className="trace-volume-dates" aria-hidden="true">{labels.map((index) =>
-            <span key={index}>{dayFormat.format(new Date(history[index].end))}</span>)}</div>
-        </div>
-      </div>
-    </figure>
     <dl className="ai-trace-summary">
       <div><dt>Success rate</dt><dd>{percent(summary.succeeded, summary.attempts)}
         <small>{number.format(summary.succeeded)} of {number.format(summary.attempts)} calls</small></dd></div>
@@ -66,6 +43,32 @@ function TraceOverview({ history, summary }: Pick<ActivityWindow, "history" | "s
       <div><dt>Reported use</dt><dd>{percent(summary.used, summary.outcomes)}
         <small>{summary.used} of {summary.outcomes} reported outcomes</small></dd></div>
     </dl>
+    <details className="trace-trend">
+      <summary>Trace volume <span>{history.length} days</span></summary>
+      <figure className="trace-volume" aria-label="Trace volume by day">
+        <figcaption>
+          <p>24-hour intervals</p>
+          <div className="trace-legend"><span>Succeeded</span><span>Failed</span></div>
+        </figcaption>
+        <div className="trace-volume-plot">
+          <div className="trace-volume-scale trace-mono" aria-hidden="true"><span>{ceiling}</span><span>{ceiling / 2}</span><span>0</span></div>
+          <div className="trace-volume-grid">
+            {!hasHistory && <p className="trace-no-volume">No calls in this period</p>}
+            <ul className="trace-volume-bars">
+              {history.map(({ end, succeeded, failed }) => {
+                const label = `Through ${date(end)} · ${succeeded} succeeded · ${failed} failed`;
+                return <li key={end} title={label}><span className="sr-only">{label}</span>
+                  <span className="trace-volume-passed" style={{ height: `${100 * succeeded / ceiling}%` }} />
+                  <span className="trace-volume-failed" style={{ height: `${100 * failed / ceiling}%` }} />
+                </li>;
+              })}
+            </ul>
+            <div className="trace-volume-dates" aria-hidden="true">{labels.map((index) =>
+              <span key={index}>{dayFormat.format(new Date(history[index].end))}</span>)}</div>
+          </div>
+        </div>
+      </figure>
+    </details>
   </section>;
 }
 
@@ -82,8 +85,8 @@ function TraceTable({ data, href }: {
     {!rows.length ? <div className="ai-trace-empty">
       <strong>No matching traces</strong>
       <p className="muted">Adjust the filters or run an AI feature to see activity here.</p>
-    </div> : <table className="trace-table">
-      <thead><tr>
+    </div> : <table className="trace-table" role="table">
+      <thead role="rowgroup"><tr role="row">
         <th scope="col">Trace</th><th scope="col">Status</th>
         <th scope="col" className="trace-table-model">Model</th>
         <th scope="col" className="trace-table-finished">Finished <span className="sr-only">Sydney time</span></th>
@@ -91,25 +94,24 @@ function TraceTable({ data, href }: {
         <th scope="col" className="trace-table-score">Evaluation</th>
         <th scope="col" aria-label="Open trace" className="trace-table-open" />
       </tr></thead>
-      <tbody>{rows.map((row) => {
+      <tbody role="rowgroup">{rows.map((row) => {
         const checks = row.chatChecks && chatCheckScore(row.chatChecks);
-        return <tr key={row.id}>
-          <th scope="row"><Link id={`trace-${row.id}`} href={href(page, row.id)} prefetch={false} className="trace-table-link">
+        return <tr key={row.id} role="row">
+          <th scope="row" role="rowheader"><Link id={`trace-${row.id}`} href={href(page, row.id)} prefetch={false} className="trace-table-link">
             <strong>{traceTitle(row)}</strong><code>{row.id.slice(0, 8)}</code>
           </Link></th>
-          <td><span className={`ai-trace-status is-${row.status}`}>{traceStatus(row)}</span>
-            <span className="trace-table-inline-duration trace-mono">{duration(row.durationMs)}</span></td>
-          <td className="trace-table-model"><code>{row.model}</code></td>
-          <td className="trace-table-finished"><time dateTime={row.createdAt} title={date(row.createdAt)}>
+          <td role="cell" className="trace-table-state"><span className={`ai-trace-status is-${row.status}`}>{traceStatus(row)}</span></td>
+          <td role="cell" className="trace-table-model"><code>{row.model}</code></td>
+          <td role="cell" className="trace-table-finished"><time dateTime={row.createdAt} title={date(row.createdAt)}>
             {shortTime.format(new Date(row.createdAt))}</time></td>
-          <td className="trace-table-latency trace-mono">{duration(row.durationMs)}</td>
-          <td className="trace-table-score">
+          <td role="cell" className="trace-table-latency trace-mono">{duration(row.durationMs)}</td>
+          <td role="cell" className="trace-table-score">
             {checks && <div>{checks.passed} of {checks.total} checks</div>}
             {row.reviewScore !== null ?
               <span className="trace-table-rating">{row.reviewScore}/5 review{row.reviewCriteria === null && <small>Earlier rubric</small>}</span> :
               row.status === "succeeded" ? "Awaiting review" : row.chatChecks ? null : "—"}
           </td>
-          <td aria-hidden="true" className="trace-table-open">›</td>
+          <td role="cell" aria-hidden="true" className="trace-table-open">›</td>
         </tr>;
       })}</tbody>
     </table>}
@@ -225,14 +227,22 @@ export default async function AiActivityPage({ searchParams }: PageProps<"/ai-ac
     sort: params.sort === "slowest" ? "slowest" : undefined,
     page: typeof params.page === "string" && /^[1-9]\d{0,8}$/.test(params.page) ? Number(params.page) : 1,
   };
-  function explorerLink(page: number, trace?: string, view?: "evaluations", benchmarkSuite: ChatBenchmarkView = suite) {
+  function filterQuery(current: AiActivityFilters) {
     const query = new URLSearchParams();
-    if (filter.days !== 30) query.set("range", filter.days === 7 ? "7" : "all");
-    if (filter.kind) query.set("kind", filter.kind);
-    if (filter.status) query.set("status", filter.status);
-    if (filter.reviewed) query.set("reviewed", filter.reviewed);
-    if (id && validId) query.set("id", id);
-    if (filter.sort) query.set("sort", filter.sort);
+    if (current.days !== 30) query.set("range", current.days === 7 ? "7" : "all");
+    if (current.kind) query.set("kind", current.kind);
+    if (current.status) query.set("status", current.status);
+    if (current.reviewed) query.set("reviewed", current.reviewed);
+    if (current.id && current.id !== "invalid") query.set("id", current.id);
+    if (current.sort) query.set("sort", current.sort);
+    return query;
+  }
+  function filteredTraceHref(overrides: Partial<AiActivityFilters>) {
+    const query = filterQuery({ ...filter, ...overrides });
+    return `/ai-activity${query.size ? `?${query}` : ""}`;
+  }
+  function explorerLink(page: number, trace?: string, view?: "evaluations", benchmarkSuite: ChatBenchmarkView = suite) {
+    const query = filterQuery(filter);
     if (page > 1) query.set("page", String(page));
     if (view) query.set("view", view);
     if (view === "evaluations" && chatModel !== chatModels[0]) query.set("chatModel", chatModel);
@@ -269,24 +279,41 @@ export default async function AiActivityPage({ searchParams }: PageProps<"/ai-ac
   const chatLearning = evaluations ? chatEvaluation(actor, chatModel) : null;
   const currentPage = data?.page ?? filter.page ?? 1;
   const traceHref = explorerLink(currentPage);
-  const activeFilters = [filter.days !== 30, filter.kind, filter.status, filter.reviewed, filter.sort, id].filter(Boolean).length;
+  const refinements = [
+    filter.days !== 30 && { label: filter.days ? `Last ${filter.days} days` : "All time", remove: { days: 30 as const } },
+    filter.kind && { label: aiActivityKinds[filter.kind], remove: { kind: undefined } },
+    filter.status && { label: filter.status === "failed" ? "Failed" : "Succeeded", remove: { status: undefined } },
+    filter.reviewed && { label: filter.reviewed === "pending" ? "Awaiting review" : "Reviewed", remove: { reviewed: undefined } },
+    filter.sort && { label: "Slowest first", remove: { sort: undefined } },
+    id && { label: validId ? `ID ${id.slice(0, 8)}` : "Invalid trace ID", remove: { id: undefined } },
+  ].filter((item) => !!item);
 
   return <Shell actor={actor} section="ai-activity">
     <div className="ai-trace-workspace">
-      <header className="trace-heading">
-        <h1>AI activity</h1>
-        <p>Monitor AI calls, investigate failures, and review results.</p>
+      <header className="workspace-heading catalog-heading trace-heading">
+        <div><h1>AI activity</h1>
+          <p className="muted">Only you can see your activity.</p></div>
       </header>
-      <nav className="trace-nav" aria-label="AI activity views">
+      <nav className="workspace-view-nav" aria-label="AI activity views">
         <Link href={traceHref} aria-current={evaluations ? undefined : "page"}>Traces</Link>
         <Link href={explorerLink(currentPage, undefined, "evaluations")} aria-current={evaluations ? "page" : undefined}>Evaluations</Link>
       </nav>
       {data ? <>
-        <TraceFilters key={traceHref} active={activeFilters} showError={!validId}>
+        <TraceOverview history={data.history} summary={data.summary} />
+        <TraceFilters key={traceHref} active={refinements.length} showError={!validId} shortcuts={
+          <nav className="trace-status-presets" aria-label="Trace status shortcuts">
+            <Link href={filteredTraceHref({ status: undefined, reviewed: undefined })} scroll={false}
+              aria-current={!filter.status && !filter.reviewed ? "page" : undefined}>All statuses</Link>
+            <Link href={filteredTraceHref({ status: "failed", reviewed: undefined })} scroll={false}
+              aria-current={filter.status === "failed" && !filter.reviewed ? "page" : undefined}>Failures</Link>
+            <Link href={filteredTraceHref({ status: undefined, reviewed: "pending" })} scroll={false}
+              aria-current={!filter.status && filter.reviewed === "pending" ? "page" : undefined}>Awaiting review</Link>
+          </nav>
+        }>
           <form method="get" className="ai-trace-filters" aria-label="Filter traces">
             <div className="ai-trace-search"><label htmlFor="ai-trace-id">Trace ID</label>
               <input id="ai-trace-id" type="search" name="id" maxLength={36} autoComplete="off"
-                placeholder="Find by trace ID" defaultValue={validId ? id : ""} /></div>
+                placeholder="Find by trace ID" defaultValue={id.slice(0, 36)} /></div>
             <div><label htmlFor="ai-trace-range">Time range</label><select id="ai-trace-range" name="range" defaultValue={filter.days ?? "all"}>
               <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="all">All time</option>
             </select></div>
@@ -304,13 +331,15 @@ export default async function AiActivityPage({ searchParams }: PageProps<"/ai-ac
               <option value="">Newest first</option><option value="slowest">Slowest first</option>
             </select></div>
             <button className="trace-control is-primary" type="submit">Apply filters</button>
-            {activeFilters > 0 && <Link className="trace-control" href="/ai-activity">Clear</Link>}
           </form>
         </TraceFilters>
+        {refinements.length > 0 && <div className="trace-refinements" aria-label="Active filters">
+          {refinements.map(({ label, remove }) => <Link key={label} href={filteredTraceHref(remove)} scroll={false}
+            aria-label={`Remove filter ${label}`}>{label}<span aria-hidden="true">×</span></Link>)}
+          <Link href="/ai-activity" scroll={false}>Clear all</Link>
+        </div>}
         {!validId && <p className="notice error" role="alert">Enter a full trace ID to search.</p>}
-        <TraceOverview history={data.history} summary={data.summary} />
         <TraceTable data={data} href={explorerLink} />
-        <p className="ai-trace-privacy">Your traces are private. Workshape stores timing, usage, and review metadata.</p>
       </> : chatLearning && <>
         <LearningEvaluation kind="chat" learning={chatLearning} chatModels={chatModels} suite={suite} />
         <ChatBenchmarkPanel actor={actor} suggested={chatLearning.focus?.reason ?? "accuracy"} suite={suite}

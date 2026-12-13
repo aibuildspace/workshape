@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState, useTransition, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type DragEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { departmentSettingsHref } from "@/lib/department-navigation";
 import { addAppDomain, setAppDomain } from "../../app/actions";
+import { WorkspaceDialog } from "./workspace-dialog";
 
 type Domain = { id: string; name: string };
 const appDragType = "application/x-workshape-app-id";
@@ -76,11 +78,11 @@ export function DomainGroup({ id, name, count, canManage, revealMatches = false,
       title={`${open ? "Collapse" : "Expand"} ${name}`}>
       <span className="app-domain-chevron" aria-hidden="true">⌄</span>
       <span className="app-domain-name">{name}</span>
-      <span className="app-domain-count">{count} {count === 1 ? "app" : "apps"}</span>
-      <span className="app-domain-drop-hint">Drop app here</span>
+      <span className="app-domain-count">{count} {count === 1 ? "form" : "forms"}</span>
+      <span className="app-domain-drop-hint">Drop form here</span>
     </button>
     {id && <Link className="app-domain-settings-link" href={`/modules/${id}`} aria-label={`Open department: ${name}`}>Open department</Link>}
-    {id && canManage && <Link className="app-domain-settings-link" href={`/modules/${id}?settings=general`}
+    {id && canManage && <Link className="app-domain-settings-link" href={departmentSettingsHref(id)}
       aria-label={`Settings for ${name}`}>Settings</Link>}
     {error && <p className="form-error app-domain-drop-error" role="alert">{error}</p>}
     <div id={contentId} hidden={!open}>{children}</div>
@@ -89,7 +91,7 @@ export function DomainGroup({ id, name, count, canManage, revealMatches = false,
 
 export function AddDomain() {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
@@ -100,22 +102,22 @@ export function AddDomain() {
     startTransition(async () => {
       const result = await addAppDomain(name);
       if (result.error) { setError(result.error); return; }
+      dialog.current?.close();
       router.push(`/modules/${result.domain!.id}`);
     });
   }
 
-  return <div className="add-domain">
-    <button className="button button-secondary" type="button" onClick={() => { setOpen(!open); setError(""); }}
-      aria-expanded={open} aria-controls="add-domain-form">+ Add department</button>
-    {open && <form id="add-domain-form" onSubmit={submit} className="add-domain-form">
-      <label htmlFor="new-domain-name">Department name</label>
-      <div><input id="new-domain-name" autoFocus required minLength={2} maxLength={60} value={name}
-        onChange={(event) => setName(event.target.value)} placeholder="e.g. People operations" />
+  return <WorkspaceDialog title="Add department" primaryTrigger dialogRef={dialog}>
+    <form onSubmit={submit} className="department-general-form">
+      <label>Department name<input required minLength={2} maxLength={60} value={name}
+        onChange={(event) => setName(event.target.value)} placeholder="e.g. People operations" /></label>
+      <div className="button-group">
         <button className="button button-primary" type="submit" disabled={pending}>{pending ? "Adding…" : "Add"}</button>
-        <button className="button button-secondary" type="button" onClick={() => setOpen(false)}>Cancel</button></div>
+        <button className="button button-secondary" type="button" onClick={() => dialog.current?.close()}>Cancel</button>
+      </div>
       {error && <p className="form-error" role="alert">{error}</p>}
-    </form>}
-  </div>;
+    </form>
+  </WorkspaceDialog>;
 }
 
 export function AppDomainSelect({ processId, domainId, domains }: {

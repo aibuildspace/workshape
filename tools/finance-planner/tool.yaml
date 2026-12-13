@@ -1,0 +1,69 @@
+# Supported implementation references; permissions remain enforced by shared server operations.
+schema_version: 1
+id: finance-planner
+version: 2
+name: Budget planner
+kind: finance_planner
+description: Create and approve budget versions
+template: null
+objects:
+  finance-budgets:
+    id: finance-budgets
+    kind: finance_budgets
+    name: Budgets and forecasts
+    description: Versioned financial plans
+table_bindings:
+  adapter: finance-planner.sqlite.v1
+  operational:
+    - finance_versions
+    - finance_lines
+    - finance_events
+    - finance_closes
+  dbt_models: []
+  dbt_usage: none
+access_policy: finance.department.v1
+role_assignment: existing_policy
+access_summary: Current department members read and contribute. Department administrators approve plans,
+  decide spend and sign off periods. Record ownership and assignment checks continue to apply.
+roles:
+  administrator:
+    name: Department administrator
+    description: Current department administrators manage approvals and administration under the existing server policy.
+  member:
+    name: Department member
+    description: Current department members read records and perform supported member actions in their department.
+forms:
+  upload:
+    title: File intake
+    implementation: finance.budget-upload
+    contract: finance.plan-file.v1
+    audience: department_member
+  approval:
+    title: Plan approval
+    implementation: finance.plan-approval
+    contract: finance.plan-approval.v1
+    audience: department_admin
+views:
+  budgets:
+    title: Budget planner
+    implementation: finance.budgets
+    audience: department_member
+imports:
+  budget:
+    title: Financial file
+    implementation: finance.plan-file.v1
+    max_bytes: 2000000
+    max_rows: 5000
+    extensions:
+      - csv
+      - tsv
+      - xlsx
+skills: {}
+workflow:
+  implementation: finance.plan.v1
+  states:
+    draft: Draft
+    approved: Approved
+  summary: Create an editable budget draft, submit it for review and have a department administrator approve the
+    version.
+defaults: {}

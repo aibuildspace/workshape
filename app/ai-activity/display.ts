@@ -11,6 +11,9 @@ export const duration = (ms: number | null) => ms === null ? "—" : ms < 1000 ?
 export const number = new Intl.NumberFormat("en-AU");
 
 export function traceTitle(row: AiActivity) {
+  if (row.kind === "setup" && row.promptVersion?.startsWith("recruitment-design-")) return "Recruitment page design";
+  if (row.kind === "setup" && row.promptVersion?.startsWith("lifecycle-checklist-")) return "HR checklist";
+  if (row.kind === "chat" && row.promptVersion?.startsWith("finance-analysis-")) return "Finance analysis";
   const name = aiActivityKinds[row.kind];
   return row.kind === "chat" && row.chatTurn !== null ? `${name} · Turn ${row.chatTurn}` : name;
 }

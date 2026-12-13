@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { answerProcessQuestion } from "../../app/actions";
 
-export function AssignedQuestionForm({ question }: { question: {
+export function AssignedQuestionForm({ question, backHref }: { backHref: string; question: {
   id: number; processId: string; questionIndex: number; revision: number;
   fields: { key: string; label: string }[];
 } }) {
@@ -30,7 +30,7 @@ export function AssignedQuestionForm({ question }: { question: {
         setError(result.error ?? "Could not record the answer.");
         return;
       }
-      router.push("/work");
+      router.push(backHref);
       router.refresh();
     } catch {
       setError("Could not record the answer. Try again.");

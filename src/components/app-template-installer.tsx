@@ -28,13 +28,13 @@ export function AppTemplateInstaller({ departments, installations, department, c
         processId: current?.id || null, expectedRevision: current?.revision || null });
       if (result.error) { setError(result.error); setBusyId(""); return; }
       setNotice(installed ? result.saved!.version === null ?
-        "Draft installed. Open it to review and publish." : "App restored for new requests." :
-        "App uninstalled. Existing cases and history remain available.");
+        "Draft added. Open it to review and publish." : "Form restored for new requests." :
+        "New requests are paused. Existing cases and history remain available.");
       setBusyId(""); router.refresh();
     });
   }
   return <div className="app-template-installer">
-    <p className="muted">Install a draft for the HR function owner to review and publish.</p>
+    <p className="muted">Add a form draft to this department for the HR function owner to review and publish.</p>
     {canInstall && !department && departments.length > 0 && <label className="app-template-department">Department<select value={domainId} disabled={pending}
       onChange={(event) => { setDomainId(event.target.value); setError(""); setNotice(""); }}>
       {departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
@@ -44,23 +44,21 @@ export function AppTemplateInstaller({ departments, installations, department, c
       const retired = matches.find((item) => item.uninstalledAt);
       return <li key={template.id} className="template-row"><div><strong>{template.title}</strong>
         <small>{template.description}</small><small>{template.route}</small>
-        {canInstall && domainId && <small>{active ? active.version === null ? "Installed draft · awaiting publication" :
-          `Installed · published version ${active.version}` : retired ? "Uninstalled · can be restored" :
-            `Not installed in ${selectedDepartment?.name || "this department"}`}</small>}
-        {active && <p className="field-hint">{active.version === null ?
-          "The draft needs HR review before requests open." : "Uninstalling stops new requests; existing cases continue."}</p>}</div>
+        {canInstall && domainId && <small>{active ? active.version === null ? "Draft · awaiting publication" :
+          `Published · version ${active.version}` : retired ? "New requests paused" :
+            `Available to add in ${selectedDepartment?.name || "this department"}`}</small>}</div>
         {canInstall && domainId && <div className="button-group">
           {active && <Link className="button button-secondary" href={active.version === null ?
             `/processes/${active.id}/edit` : `/processes/${active.id}/request`}>
-            {active.version === null ? "Edit draft" : "Open app"}</Link>}
+            {active.version === null ? "Edit draft" : "Open form"}</Link>}
           <button type="button" className={active ? "button button-secondary" : "button button-primary"}
             disabled={pending} onClick={() => change(template.id, !active, active || retired)}>
-            {pending && busyId === template.id ? "Saving…" : active ? "Uninstall" : retired ? "Reinstall" : "Install"}</button>
+            {pending && busyId === template.id ? "Saving…" : active ? "Pause requests" : retired ? "Restore form" : "Add draft"}</button>
         </div>}
       </li>;
     })}</ul>
-    {!canInstall && <p className="notice">The HR function owner installs and publishes app templates.</p>}
-    {canInstall && !selectedDepartment && <p className="notice">Create a department before installing an app template.</p>}
+    {!canInstall && <p className="notice">The HR function owner can add and publish request forms.</p>}
+    {canInstall && !selectedDepartment && <p className="notice">Create a department to add a draft from a template.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
   </div>;

@@ -41,6 +41,23 @@ def own_row_exists(connection, actor_id):
     ).fetchone()[0]
 
 
+def check_columns(database, models):
+    missing = []
+    with connect_local(database, read_only=True) as connection:
+        connection.begin()
+        for model in models:
+            name = model["name"]
+            table = identifier(name)
+            try:
+                fields = connection.execute(f"SELECT * FROM main.{table} LIMIT 0").description
+            except (duckdb.CatalogException, duckdb.BinderException):
+                missing.append(name)
+                continue
+            built_columns = {field[0].lower() for field in fields}
+            missing.extend(f"{name}.{column}" for column in model["columns"] if column not in built_columns)
+    return {"missing": missing}
+
+
 def list_rows(database, request):
     model = identifier(request["model"])
     columns = request["columns"]
@@ -84,6 +101,8 @@ def list_rows(database, request):
             fetched = connection.execute(sql, parameters + [size, request["offset"]]).fetchall()
         except duckdb.CatalogException:
             return {"error": "not_built"}
+        except duckdb.BinderException:
+            return {"error": "columns_changed"}
         own_row = request["check_own_row"] and fixture and own_row_exists(connection, request["actor_id"])
     return {"columns": columns, "rows": [
         {"values": list(row[:len(columns)]), "revision": row[-1] if fixture else None}
@@ -132,6 +151,8 @@ def main():
         result = {"ok": True}
     elif action == "list":
         result = list_rows(database, request)
+    elif action == "check_columns":
+        result = check_columns(database, request["models"])
     elif action == "inspect":
         result = inspect_access(database, request)
     elif action in ("update", "create"):

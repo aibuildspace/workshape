@@ -11,3 +11,5 @@ dbt/.user.yml
 dbt/*.duckdb
 dbt/data/*.duckdb
 *.tsbuildinfo
+playwright-report/
+test-results/

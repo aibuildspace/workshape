@@ -11,7 +11,26 @@ export type DepartmentSearch = {
   departmentQuery?: string | string[];
   departmentFilter?: string | string[];
   directoryQuery?: string | string[];
+  directoryScope?: string | string[];
 };
+
+export const departmentSettingsTabs = [
+  { id: "general", label: "General" },
+  { id: "members", label: "Members" },
+  { id: "tools", label: "Tools and objects" },
+  { id: "forms", label: "Request forms" },
+] as const;
+
+export type DepartmentSettingsTab = (typeof departmentSettingsTabs)[number]["id"];
+
+export function departmentSettingsHref(id: string, tab: DepartmentSettingsTab = "general", context: DepartmentSearch = {},
+  options?: { rename?: boolean; fromAgent?: boolean }) {
+  const params = new URLSearchParams();
+  if (tab !== "general") params.set("tab", tab);
+  if (options?.rename) params.set("rename", "1");
+  if (options?.fromAgent) params.set("from", "agent");
+  return withDepartmentContext(`/modules/${id}/settings${params.size ? `?${params}` : ""}`, context);
+}
 
 export function departmentQuery(value: string | string[] | undefined) {
   return typeof value === "string" ? value.trim().slice(0, 100) : "";
@@ -25,9 +44,17 @@ export function catalogSearch(query: string) {
   };
 }
 
-export function departmentDirectoryHref(value: DepartmentSearch["directoryQuery"]) {
+export function departmentDirectoryScope(value: DepartmentSearch["directoryScope"]) {
+  return value === "member" ? value : undefined;
+}
+
+export function departmentDirectoryHref(value: DepartmentSearch["directoryQuery"], scope?: DepartmentSearch["directoryScope"]) {
   const query = departmentQuery(value);
-  return query ? `/modules?${new URLSearchParams({ q: query })}` : "/modules";
+  const search = new URLSearchParams();
+  if (query) search.set("q", query);
+  const directoryScope = departmentDirectoryScope(scope);
+  if (directoryScope) search.set("scope", directoryScope);
+  return search.size ? `/modules?${search}` : "/modules";
 }
 
 export function departmentView(value: string | string[] | undefined): DepartmentView | undefined {
@@ -45,18 +72,21 @@ function searchContext(params: DepartmentSearch) {
 
 export function departmentContext(params: DepartmentSearch) {
   const { query, view, filter } = searchContext(params);
-  return { departmentQuery: query, departmentView: view, departmentFilter: filter, directoryQuery: departmentQuery(params.directoryQuery) };
+  return { departmentQuery: query, departmentView: view, departmentFilter: filter,
+    directoryQuery: departmentQuery(params.directoryQuery), directoryScope: departmentDirectoryScope(params.directoryScope) };
 }
 
 export function withDepartmentContext(href: string, params: DepartmentSearch) {
   const { query, view, filter } = searchContext(params);
   const directoryQuery = departmentQuery(params.directoryQuery);
-  if (!query && !view && !directoryQuery) return href;
+  const directoryScope = departmentDirectoryScope(params.directoryScope);
+  if (!query && !view && !directoryQuery && !directoryScope) return href;
   const target = new URL(href, "http://localhost");
   if (query) target.searchParams.set("departmentQuery", query);
   if (view) target.searchParams.set("departmentView", view);
   if (filter) target.searchParams.set("departmentFilter", filter);
   if (directoryQuery) target.searchParams.set("directoryQuery", directoryQuery);
+  if (directoryScope) target.searchParams.set("directoryScope", directoryScope);
   return target.pathname + target.search + target.hash;
 }
 
@@ -64,11 +94,13 @@ export function departmentBackHref(id: string, defaultView: DepartmentView, para
   const { query, view, filter } = searchContext(params);
   const targetView = view ?? defaultView;
   const search = new URLSearchParams();
-  if (targetView !== "apps") search.set("view", targetView);
+  if (targetView !== "apps" || view === "apps") search.set("view", targetView);
   if (query) search.set("q", query);
   if (filter) search.set("filter", filter);
   const directoryQuery = departmentQuery(params.directoryQuery);
   if (directoryQuery) search.set("directoryQuery", directoryQuery);
+  const directoryScope = departmentDirectoryScope(params.directoryScope);
+  if (directoryScope) search.set("directoryScope", directoryScope);
   const suffix = search.size ? `?${search}` : "";
   return `/modules/${id}${suffix}`;
 }
@@ -76,6 +108,6 @@ export function departmentBackHref(id: string, defaultView: DepartmentView, para
 export function departmentBackLabel(params: DepartmentSearch, fallback: string) {
   const { query, view } = searchContext(params);
   if (query) return "Department search";
-  if (view) return { apps: "Apps", processes: "Process maps", library: "Library", agents: "Agents" }[view];
+  if (view) return { apps: "Request forms", processes: "Process maps", library: "Tools", agents: "Agents" }[view];
   return fallback;
 }

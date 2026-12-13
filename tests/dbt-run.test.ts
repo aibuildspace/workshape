@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -13,9 +13,10 @@ import { db } from "../src/lib/db";
 
 process.env.WORKSHAPE_DB = ":memory:";
 const projectDir = mkdtempSync(join(tmpdir(), "workshape-dbt-run-test-"));
-mkdirSync(join(projectDir, "models"));
-for (const path of ["dbt_project.yml", "profiles.yml", "local_table.py", "models/schema.yml", "models/sources.yml", "models/policy_fixture.sql"])
+for (const path of ["dbt_project.yml", "profiles.yml", "local_table.py"])
   copyFileSync(resolve("dbt", path), join(projectDir, path));
+for (const path of ["models", "seeds", "tests"])
+  cpSync(resolve("dbt", path), join(projectDir, path), { recursive: true });
 process.env.WORKSHAPE_DBT_PROJECT_DIR = projectDir;
 
 test("only the owner can build the local dbt fixture and see the result", async (context) => {
@@ -38,6 +39,8 @@ test("only the owner can build the local dbt fixture and see the result", async 
       ],
     });
     assert.ok(tableChatContext(owner, "policy_fixture").columns.some(({ name }) => name === "answer"));
+    assert.ok(tableChatContext(owner, "gl_journal_lines").columns.some(({ name }) => name === "debit_cents"));
+    assert.throws(() => tableChatContext(member, "gl_journal_lines"), /not found/);
     assert.throws(() => tableChatContext(manager, "policy_fixture"), /not found/);
     assert.throws(() => tableChatContext(member, "missing_table"), /not found/);
   });
@@ -51,10 +54,21 @@ test("only the owner can build the local dbt fixture and see the result", async 
   await assert.rejects(() => runLocalDbtBuild(member), /unavailable/);
   const result = await runLocalDbtBuild(owner);
   assert.ok(["passed", "unavailable"].includes(result.status), result.message);
+  assert.equal(tableConfig(owner).lastBuild?.revision, result.revision);
   if (result.status === "passed") {
-    assert.equal(result.resources.filter((item) => item.status === "pass").length, 3);
     assert.equal(result.resources.some((item) => item.name === "policy_fixture" && item.status === "success"), true);
     assert.equal(result.resources.some((item) => item.name === "not_null_policy_fixture_answer" && item.status === "pass"), true);
+    for (const name of ["gl_journals_balance", "gl_journal_lines_valid"])
+      assert.equal(result.resources.some((item) => item.name === name && item.status === "pass"), true);
+    const journalLines = await readTableRows(owner, "gl_journal_lines");
+    assert.equal(journalLines.count, 17);
+    const december = await readTableRows(owner, "gl_journal_lines", { q: "2026-12", sort: "posting_date", direction: "desc" });
+    assert.equal(december.count, 6);
+    assert.equal(december.rows[0].values[december.columns.indexOf("posting_date")], "2026-12-10");
+    assert.equal((await readTableRows(owner, "gl_journal_lines", { q: "rent expense" })).count, 2);
+    assert.deepEqual(journalLines.editableColumns, []);
+    assert.equal(journalLines.canCreate, false);
+    await assert.rejects(() => readTableRows(member, "gl_journal_lines"), /not found/);
     assert.deepEqual(availableTables(manager), []);
     await assert.rejects(() => readTableRows(manager, "policy_fixture"), /not found/);
     await assert.rejects(() => updateTableCell(manager, { model: "policy_fixture", rowId: "employee_one",
@@ -175,8 +189,24 @@ with duckdb.connect(sys.argv[1]) as connection:
     await assert.rejects(() => readTableRows(owner, "policy_fixture", { size: 101 }), /valid table search/);
     assert.equal((await readTableRows(owner, "policy_fixture", { sort: "requester_id", direction: "desc" }))
       .rows[0].values[0], "page_fixture_104");
+
+    await context.test("build reports columns that were only added to YAML", async () => {
+      const savedConfig = tableConfig(owner);
+      const proposedYaml = savedConfig.yaml.replace("      - name: credit_cents\n",
+        "      - name: proposed_amount\n      - name: credit_cents\n");
+      assert.notEqual(proposedYaml, savedConfig.yaml);
+      saveTableConfig(owner, proposedYaml, savedConfig.revision, savedConfig.fileHash);
+      const failed = await runLocalDbtBuild(owner);
+      assert.equal(failed.status, "failed");
+      assert.ok(failed.resources.some(({ name, status }) => name === "gl_journal_lines.proposed_amount" && status === "fail"));
+      await assert.rejects(() => readTableRows(owner, "gl_journal_lines"), /Review the local model's SQL and YAML/);
+      const reviewed = tableConfig(owner);
+      saveTableConfig(owner, savedConfig.yaml, reviewed.revision, reviewed.fileHash);
+      assert.equal((await runLocalDbtBuild(owner)).status, "passed");
+      assert.equal((await readTableRows(owner, "gl_journal_lines")).count, 17);
+      assert.equal((await readTableRows(owner, "policy_fixture")).count, 108);
+    });
   }
-  assert.equal(tableConfig(owner).lastBuild?.revision, result.revision);
   const schemaPath = join(projectDir, "models", "schema.yml");
   const original = readFileSync(schemaPath, "utf8");
   const widened = original.replace("          - function_owner\n        write_roles:",

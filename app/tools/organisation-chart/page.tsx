@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { departmentBackHref, departmentBackLabel, withDepartmentContext } from "@/lib/department-navigation";
+import { withDepartmentContext } from "@/lib/department-navigation";
 import { OrganisationChart } from "@/components/organisation-chart";
 import { Shell } from "@/components/shell";
 import { modulePlacements } from "@/lib/module-setup";
 import { organisationChart } from "@/lib/organisation";
+import { toolBack } from "@/lib/tool-navigation";
 import { requireActor } from "@/lib/web-auth";
 
 export default async function OrganisationChartPage({ searchParams }: PageProps<"/tools/organisation-chart">) {
@@ -13,8 +14,9 @@ export default async function OrganisationChartPage({ searchParams }: PageProps<
   const { module } = context;
   const department = modulePlacements(actor).find((item) => item.id === module && item.toolIds.includes("organisation-chart"));
   const objectHref = department ? withDepartmentContext(`/objects/employees?module=${department.id}`, context) : "/objects/employees";
-  return <Shell actor={actor} section="tools">
-    <header className="workspace-heading"><div>{department && <Link className="text-link" href={departmentBackHref(department.id, "library", context)}>← {departmentBackLabel(context, `${department.name} library`)}</Link>}
+  const back = toolBack({ ...context, departmentView: context.departmentView ?? "library" }, department);
+  return <Shell actor={actor} section={back.section}>
+    <header className="workspace-heading"><div><Link className="text-link back-link" href={back.href}>← {back.label}</Link>
       <h1>{tool.name}</h1><p>{tool.description}</p></div></header>
     <p className="object-tool-relationship">Linked object: <Link href={objectHref}>{tool.objectName}</Link>. The chart reflects current reporting lines.</p>
     <OrganisationChart people={tool.people} />

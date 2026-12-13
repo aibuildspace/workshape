@@ -5,6 +5,7 @@ import { Shell } from "@/components/shell";
 import { TablePermissions } from "@/components/table-permissions";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { tablePermissions } from "@/lib/dbt-config";
+import { departmentSettingsHref } from "@/lib/department-navigation";
 import { resourcePermissions } from "@/lib/resource-permissions";
 import { currentWebSession } from "@/lib/web-auth";
 import { domainSettings, listAccounts, listManagedDomains, WorkflowError } from "@/lib/workflow";
@@ -66,7 +67,7 @@ export default async function PermissionsPage({ searchParams }: PageProps<"/admi
           <span><strong>{department.name}</strong><small>{members.length} {members.length === 1 ? "member" : "members"}</small></span>
           <div className="permission-department-actions">
             <Link className="text-link" href={`/admin/permissions?view=resources&department=${department.id}`} aria-label={`Review resource access in ${department.name}`}>Review access</Link>
-            <Link className="text-link" href={`/modules/${department.id}?settings=members`} aria-label={`Manage members of ${department.name}`}>Manage members <span aria-hidden="true">→</span></Link>
+            <Link className="text-link" href={departmentSettingsHref(department.id, "members")} aria-label={`Manage members of ${department.name}`}>Manage members <span aria-hidden="true">→</span></Link>
           </div>
         </li>;
       })}</ul> : <p className="permissions-empty muted">No departments yet. <Link className="text-link" href="/modules">Open departments</Link></p>}

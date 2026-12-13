@@ -5,6 +5,8 @@ import { db, transaction } from "./db";
 import { filterDocumentList, type DocumentList } from "./team-views";
 import { canManageDomain, canReadDomain, domainGrant, WorkflowError } from "./workflow";
 
+import { libraryToolManifest } from "./tool-manifests";
+
 type ToolId = "action-tracker" | "document-review" | "document-registry";
 const unavailable = () => new WorkflowError("This tool or record is unavailable or you do not have access.", 404);
 
@@ -90,22 +92,23 @@ function eligibleAssignee(domainId: string, userId: string) {
       WHERE m.domain_id = ? AND m.user_id = u.id))`).get(userId, domainId));
 }
 
-export function actionWorkspace(actor: Actor, domainId: string) {
+export function actionWorkspace(actor: Actor, domainId: string, actionId?: string) {
   const domain = scope(actor, domainId, "action-tracker");
-  const people = db().prepare(`SELECT u.id, u.name FROM users u WHERE u.role = 'function_owner' OR
+  const people = actionId !== undefined && !domain.canManage ? [] : db().prepare(`SELECT u.id, u.name FROM users u WHERE u.role = 'function_owner' OR
     EXISTS (SELECT 1 FROM domain_memberships m WHERE m.domain_id = ? AND m.user_id = u.id)
     ORDER BY u.name`).all(domainId) as { id: string; name: string }[];
   const rows = db().prepare(`SELECT a.id, a.title, a.details, a.assignee_id AS assigneeId, u.name AS assigneeName,
     a.due_date AS dueDate, a.status, a.revision, a.created_at AS createdAt, a.updated_at AS updatedAt
-    FROM team_actions a JOIN users u ON u.id = a.assignee_id WHERE a.domain_id = ?
+    FROM team_actions a JOIN users u ON u.id = a.assignee_id WHERE a.domain_id = ? AND (? IS NULL OR a.id = ?)
     ORDER BY CASE a.status WHEN 'open' THEN 0 ELSE 1 END, a.due_date IS NULL, a.due_date, a.updated_at DESC`)
-    .all(domainId) as { id: string; title: string; details: string; assigneeId: string; assigneeName: string;
+    .all(domainId, actionId ?? null, actionId ?? null) as { id: string; title: string; details: string; assigneeId: string; assigneeName: string;
       dueDate: string | null; status: "open" | "done"; revision: number; createdAt: string; updatedAt: string }[];
+  if (actionId !== undefined && !rows.length) throw unavailable();
   const events = db().prepare(`SELECT e.action_id AS actionId, e.kind, e.note, e.created_at AS createdAt,
     u.name AS actorName, assignee.name AS assigneeName FROM team_action_events e
     JOIN team_actions a ON a.id = e.action_id JOIN users u ON u.id = e.actor_id
-    LEFT JOIN users assignee ON assignee.id = e.assignee_id WHERE a.domain_id = ? ORDER BY e.id`)
-    .all(domainId) as { actionId: string; kind: string; note: string; createdAt: string;
+    LEFT JOIN users assignee ON assignee.id = e.assignee_id WHERE a.domain_id = ? AND (? IS NULL OR a.id = ?) ORDER BY e.id`)
+    .all(domainId, actionId ?? null, actionId ?? null) as { actionId: string; kind: string; note: string; createdAt: string;
       actorName: string; assigneeName: string | null }[];
   return { domain, people, today: workDate(), actions: rows.map((row) => ({
     ...row, isMine: row.assigneeId === actor.id, canComplete: domain.canManage || row.assigneeId === actor.id,
@@ -246,7 +249,7 @@ export function addDocumentVersion(actor: Actor, domainId: string, raw: { docume
     title: z.string().trim().min(2).max(160), filename: z.string().trim().min(1).max(180),
     mediaType: z.string().min(1).max(120), text: z.string().min(1).max(60_000) }).safeParse(raw);
   const metadata = registryMetadata.safeParse(raw);
-  if (!parsed.success || !raw.bytes.length || raw.bytes.length > 5 * 1024 * 1024)
+  if (!parsed.success || !raw.bytes.length || raw.bytes.length > libraryToolManifest("document-review").imports.document.max_bytes)
     throw new WorkflowError("Choose a nonempty file under 5 MB and enter a title.");
   if (!metadata.success) throw new WorkflowError("Check the document reference, category, owner, and review date.");
   return transaction(() => {

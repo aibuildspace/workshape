@@ -1,5 +1,8 @@
 import { accountById, requestManagerId, type Actor } from "./accounts";
+import { isLifecycleCoordinator } from "./hr-lifecycle";
 import { moduleDetail } from "./module-setup";
+import { canUsePayroll } from "./payroll";
+import { recruitmentAccessRole } from "./tool-roles";
 import { processTitle } from "./process";
 import { domainGrant, domainSettings, listAccounts, listEditableProcesses, WorkflowError } from "./workflow";
 
@@ -110,6 +113,15 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
 
   const tools = new Set(catalog.tools.map((tool) => tool.id));
   const objects = new Set(catalog.objects.map((object) => object.id));
+  if (tools.has("recruitment")) resources.push({
+    id: "recruitment", name: "Recruitment and candidates", kind: "Library", href: `/recruitment/${departmentId}`,
+    checks: [check("Import and screen candidates; edit role and design drafts", ["administrator", "recruiter"].includes(recruitmentAccessRole(subject, departmentId) ?? ""),
+      "Granted by the Administrator or Recruiter tool role.", "Requires the Administrator or Recruiter tool role."),
+      conditional("Read assigned candidates and CVs; record manager feedback", recruitmentAccessRole(subject, departmentId) === "hiring_manager",
+        "Only candidates sent to this account are readable. Only a pending assigned review accepts feedback.", "Requires the Hiring manager tool role and a recorded candidate assignment."),
+      check("Manage Recruitment team access", recruitmentAccessRole(subject, departmentId) === "administrator", "Granted by the Administrator tool role.", "Requires the Administrator tool role."),
+      owner("Publish careers designs and roles, or close applications")],
+  });
 
   if (tools.has("action-tracker")) resources.push({
     id: "action-tracker", name: "Action tracker", kind: "Library", href: `/team/${departmentId}?view=actions`,
@@ -144,6 +156,33 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
       manage("Import ledger data, approve plans, decide spend, and sign off periods"),
     ],
   });
+
+  if (tools.has("finance-actuals")) resources.push({
+    id: "payroll-payments", name: "Payroll payments", kind: "Library", href: `/finance/${departmentId}/payroll`,
+    checks: [manage("Read payroll batches sent to this Finance department"),
+      conditional("Approve or record a payroll payment", canManage,
+        "Finance administrators can act on an eligible batch they did not create, last edit, or send.", adminRequired)],
+  });
+
+  if (tools.has("payroll-handoff")) resources.push({
+    id: "payroll-handoff", name: "Payroll", kind: "Library", href: `/payroll/${departmentId}`,
+    checks: [check("Read, prepare, and send payroll batches", canUsePayroll(subject, departmentId),
+      "Granted by Payroll access.", "Requires a function owner or an HR department administrator."),
+      owner("Choose the Finance destination and reviewer")],
+  });
+
+  if (tools.has("employee-lifecycle")) {
+    const coordinator = isLifecycleCoordinator(subject, grant);
+    resources.push({
+      id: "employee-lifecycle", name: "Onboarding and offboarding", kind: "Library", href: `/hr/${departmentId}`,
+      checks: [
+        check("Read, create, and manage transition plans", coordinator, "Granted by HR coordination access.",
+          "Requires the HR function owner or an HR account with department admin access."),
+        conditional("Open and complete an assigned transition task", canRead,
+          "A current assignee can open their own task and complete it while the plan is open."),
+      ],
+    });
+  }
 
   if (objects.has("employees") || tools.has("organisation-chart")) resources.push({
     id: "directory", name: "Employee directory", kind: "Library",

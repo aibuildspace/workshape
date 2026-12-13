@@ -3,7 +3,8 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
-  serverExternalPackages: ["mcp-handler", "@modelcontextprotocol/server"],
+  // Keep PDF worker and native canvas resolution intact in production builds.
+  serverExternalPackages: ["mcp-handler", "@modelcontextprotocol/server", "pdf-parse", "@napi-rs/canvas"],
 };
 
 export default config;

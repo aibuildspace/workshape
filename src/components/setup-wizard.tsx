@@ -4,6 +4,8 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { approveTemplateSetup } from "../../app/actions";
 import { workspaceTemplates } from "@/lib/workspace-templates";
+import { installationManifest } from "@/lib/tool-manifests";
+import { ToolManifestSummary } from "./tool-manifest-summary";
 
 type Module = { id: string; name: string };
 type Suggestion = { match: boolean; proposalId?: string; templateId?: string;
@@ -12,7 +14,7 @@ type Suggestion = { match: boolean; proposalId?: string; templateId?: string;
 
 export function SetupWizard({ modules, canCreateModule, aiAvailable, department, initialTemplateId, returnHref, onApplied }: {
   modules: Module[]; canCreateModule: boolean; aiAvailable: boolean; department?: Module;
-  initialTemplateId?: string; returnHref?: string; onApplied: () => void;
+  initialTemplateId?: string; returnHref?: string; onApplied?: () => void;
 }) {
   const router = useRouter();
   const [templateId, setTemplateId] = useState(initialTemplateId ?? workspaceTemplates[0].id);
@@ -52,9 +54,10 @@ export function SetupWizard({ modules, canCreateModule, aiAvailable, department,
     startTransition(async () => {
       const result = await approveTemplateSetup({ templateId, domainId: domainChoice === "new" ? null : domainChoice,
         newDomainName: domainChoice === "new" ? newDomainName : "",
+        manifestDigest: installationManifest(templateId)?.digest,
         proposalId: suggestion?.match && suggestion.templateId === templateId ? suggestion.proposalId ?? null : null });
       if (result.error) { setError(result.error); return; }
-      onApplied();
+      onApplied?.();
       router.push(returnHref ?? `/modules/${result.applied!.domainId}?view=library`);
       router.refresh();
     });
@@ -83,7 +86,9 @@ export function SetupWizard({ modules, canCreateModule, aiAvailable, department,
       <div className="setup-outcome"><strong>On approval</strong><p>{domainChoice === "new" ?
         `Workshape will create the ${newDomainName.trim() || "named"} department and add ${chosenTemplate.toolNames} with ${chosenTemplate.objectNames}.` :
         `Workshape will add ${chosenTemplate.toolNames} with ${chosenTemplate.objectNames} to ${chosenModule?.name || "the selected department"}.`}</p>
-        <p>Department members can use records in these tools. Placement does not change employee record or case access.</p></div>
+        {chosenTemplate.id === "employee-lifecycle" && <p>HR coordinators manage plans. Department members can open their assigned tasks.</p>}
+        <p>Record access follows each tool’s permissions.</p></div>
+      <ToolManifestSummary toolId={chosenTemplate.id} />
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="button button-primary" type="submit" disabled={pending || !validModule}>
         {pending ? "Applying…" : "Approve and add to department"}</button>

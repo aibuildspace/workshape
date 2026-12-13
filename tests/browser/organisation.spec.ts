@@ -1,0 +1,32 @@
+import { test, expect } from "./fixtures";
+
+test("directory ownership governs editing and chart changes without exposing account emails", async ({ workspace: w, signIn }) => {
+  const owner = await signIn(w.owner), reader = await signIn(w.outsider);
+  await owner.goto("/objects/employees");
+  await owner.getByText("Add a directory person", { exact: true }).click();
+  const add = owner.locator("form").filter({ has: owner.getByRole("button", { name: "Add directory person", exact: true }) });
+  const name = `Fictional directory person ${w.suffix}`;
+  await add.getByLabel("Name", { exact: true }).fill(name);
+  await add.getByLabel("Job title", { exact: true }).fill("Operations coordinator");
+  await add.getByLabel("Team", { exact: true }).fill(w.ops.name);
+  await add.getByRole("combobox", { name: "Reports to", exact: true }).selectOption(w.manager.id);
+  await add.getByRole("button", { name: "Add directory person", exact: true }).click();
+  await expect(owner.getByRole("heading", { name, exact: true })).toBeVisible();
+  const personURL = owner.url();
+  await owner.getByRole("button", { name: "Archive person", exact: true }).click();
+  await expect(owner.getByRole("button", { name: "Restore person", exact: true })).toBeVisible();
+  await owner.getByRole("button", { name: "Restore person", exact: true }).click();
+  await expect(owner.getByRole("button", { name: "Archive person", exact: true })).toBeVisible();
+  await owner.getByRole("link", { name: "Organisation chart", exact: true }).click();
+  await expect(owner.getByRole("heading", { name: "Organisation chart", level: 1, exact: true })).toBeVisible();
+  await owner.getByLabel("Search people", { exact: true }).fill(name);
+  await expect(owner.getByRole("heading", { name, exact: true })).toBeVisible();
+  await reader.goto(personURL);
+  await expect(reader.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(reader.getByRole("button", { name: "Archive person", exact: true })).toHaveCount(0);
+  await expect(reader.getByText("Add a directory person", { exact: true })).toHaveCount(0);
+  await reader.goto(`/objects/employees?person=${w.owner.id}`);
+  await expect(reader.getByRole("heading", { name: w.owner.name, exact: true })).toBeVisible();
+  await expect(reader.getByText(w.owner.email, { exact: false })).toHaveCount(0);
+  await expect(reader.getByText(w.manager.email, { exact: false })).toHaveCount(0);
+});

@@ -5,7 +5,7 @@ import { accountByEmail, createAccount, roles, type Actor } from "../src/lib/acc
 import { db } from "../src/lib/db";
 import { retainRequestAnswers, type EditorInput } from "../src/lib/process";
 import { assignProcessQuestion, assignedProcessQuestion, caseDetail, decideCase, editableProcess, listAssignedProcessQuestions,
-  listAccounts, listCases, listNotifications, ownershipHistory, processQuestionAssignments, processQuestionHistory,
+  latestOpenRequestsByProcess, listAccounts, listCases, listNotifications, ownershipHistory, processQuestionAssignments, processQuestionHistory,
   provisionAccount, publishedProcess, readNotification, requestStatus, resolveProcessQuestion,
   RequestFormVersionError, revokeProcessQuestionAssignment, saveDefinition, submitRequest } from "../src/lib/workflow";
 
@@ -42,6 +42,9 @@ test("published routes, case permissions, idempotent submissions, and pinned ver
 
   const intake = { processId: id, version: 1, requestKey: randomUUID(), answers: { location: "Domestic" } };
   const routine = submitRequest(employee, intake);
+  assert.deepEqual(latestOpenRequestsByProcess(employee).get(id), { id: routine.id, status: "manager_review" });
+  assert.equal(latestOpenRequestsByProcess(manager).size, 0);
+  assert.equal(latestOpenRequestsByProcess(unrelated).size, 0);
   assert.equal(listNotifications(manager).at(0)?.kind, "New request assigned to you");
   assert.equal(listNotifications(unrelated).length, 0);
   const alertId = listNotifications(manager).at(0)!.id;
@@ -54,8 +57,14 @@ test("published routes, case permissions, idempotent submissions, and pinned ver
   assert.throws(() => requestStatus(hr, routine.id), /unavailable/);
   assert.equal(caseDetail(manager, routine.id).canReview, true);
   assert.equal(caseDetail(employee, routine.id).canReview, false);
-  decideCase(manager, routine.id, caseDetail(manager, routine.id).events.at(-1)!.id, "approve", "");
+  const approval = decideCase(manager, routine.id, caseDetail(manager, routine.id).events.at(-1)!.id, "approve", "");
   assert.equal(requestStatus(employee, routine.id).status, "approved");
+  const managerCopy = caseDetail(manager, routine.id);
+  assert.equal(managerCopy.events.at(-1)?.id, approval.eventId);
+  assert.equal(managerCopy.latestEventIsYours, true);
+  assert.equal(caseDetail(employee, routine.id).latestEventIsYours, false);
+  assert.equal(Object.hasOwn(managerCopy.events.at(-1)!, "actor_id"), false);
+  assert.equal(latestOpenRequestsByProcess(employee).has(id), false);
 
   const exception = submitRequest(employee, { ...intake, requestKey: randomUUID(), answers: { location: "International" } });
   const managerEvent = caseDetail(manager, exception.id).events.at(-1)!.id;
@@ -66,6 +75,7 @@ test("published routes, case permissions, idempotent submissions, and pinned ver
   decideCase(manager, exception.id, managerEvent, "request_information", "Confirm the location.",
     undefined, "confirm_answer");
   assert.equal(requestStatus(employee, exception.id).status, "needs_information");
+  assert.deepEqual(latestOpenRequestsByProcess(employee).get(id), { id: exception.id, status: "needs_information" });
   assert.equal(caseDetail(employee, exception.id).events.at(-1)?.clarificationReason, "Confirm or correct an answer");
   decideCase(employee, exception.id, caseDetail(employee, exception.id).events.at(-1)!.id, "respond", "Confirmed.", { location: "International" });
   assert.throws(() => decideCase(manager, exception.id, managerEvent, "approve", ""), /changed/);

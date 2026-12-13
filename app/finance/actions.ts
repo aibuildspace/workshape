@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireActor } from "@/lib/web-auth";
 import { WorkflowError } from "@/lib/workflow";
-import { addVariance, approveFinanceVersion, assignVariance, createFinanceVersion, decideSpend, importLedger,
+import { addLedgerVariance, addVariance, approveFinanceVersion, assignVariance, createFinanceVersion, decideSpend, importLedger,
   installFinance, reconcileSpend, requestSpend, resolveVariance, signClose, submitFinanceVersion } from "@/lib/finance";
 
 export type FinanceOperation = "import" | "version" | "submit-version" | "approve-version" | "variance" | "assign-variance" | "resolve-variance" |
@@ -17,6 +17,17 @@ export async function installFinanceTools(domainId: string) {
     revalidatePath("/tools");
     return { success: result.changed ? "Finance tools added to this department." : "Finance tools are already here." };
   } catch (error) { return { error: error instanceof WorkflowError ? error.message : "Finance setup could not be completed." }; }
+}
+
+export async function saveLedgerVariance(domainId: string, input: unknown): Promise<{ id: string } | { error: string }> {
+  const actor = await requireActor();
+  try {
+    const id = addLedgerVariance(actor, domainId, input);
+    revalidatePath(`/finance/${domainId}`);
+    return { id };
+  } catch (error) {
+    return { error: error instanceof WorkflowError ? error.message : "The variance review could not be saved. Try again." };
+  }
 }
 
 export async function financeMutation(domainId: string, operation: FinanceOperation, data: Record<string, string>) {

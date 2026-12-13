@@ -8,6 +8,7 @@ export const appRegisterFilters = [
 
 type AppFilter = (typeof appRegisterFilters)[number]["id"];
 export type AppRegisterSelection = { query: string; filter: AppFilter };
+export type AppRegisterOrigin = "app-register" | "app-manage" | "app-map";
 type Params = Record<string, string | string[] | undefined>;
 
 export function appRegisterFiltersFrom(params: Params): AppRegisterSelection {
@@ -15,10 +16,10 @@ export function appRegisterFiltersFrom(params: Params): AppRegisterSelection {
   return { query: departmentQuery(params.q), filter };
 }
 
-export function appRegisterHref({ query, filter }: AppRegisterSelection, map?: { processId?: string }) {
+export function appRegisterHref({ query, filter }: AppRegisterSelection, options?: { view: "manage" | "map"; processId?: string }) {
   const params = new URLSearchParams();
-  if (map) params.set("view", "map");
-  if (map?.processId) params.set("process", map.processId);
+  if (options) params.set("view", options.view);
+  if (options?.view === "map" && options.processId) params.set("process", options.processId);
   if (query) params.set("q", query);
   if (filter !== "all") params.set("status", filter);
   return params.size ? `/processes?${params}` : "/processes";
@@ -26,7 +27,7 @@ export function appRegisterHref({ query, filter }: AppRegisterSelection, map?: {
 
 export const publishedAppRegisterHref = appRegisterHref({ query: "", filter: "published" });
 
-export function appRegisterResourceHref(href: string, { query, filter }: AppRegisterSelection, from: "app-register" | "app-map" = "app-register") {
+export function appRegisterResourceHref(href: string, { query, filter }: AppRegisterSelection, from: AppRegisterOrigin = "app-register") {
   const target = new URL(href, "http://localhost");
   target.searchParams.set("from", from);
   if (query) target.searchParams.set("appQuery", query);
@@ -36,9 +37,9 @@ export function appRegisterResourceHref(href: string, { query, filter }: AppRegi
 
 export function appRegisterReturn(context: Params, processId?: string) {
   const from = context.from;
-  if (from !== "app-register" && from !== "app-map") return;
+  if (from !== "app-register" && from !== "app-map" && from !== "app-manage") return;
   const filters = appRegisterFiltersFrom({ q: context.appQuery, status: context.appStatus });
-  const map = from === "app-map";
-  return { href: appRegisterHref(filters, map ? { processId } : undefined), label: map ? "App map" : "App register",
-    filters, from } as const;
+  if (from === "app-map") return { href: appRegisterHref(filters, { view: "map", processId }), label: "Form map", filters, from } as const;
+  if (from === "app-manage") return { href: appRegisterHref(filters, { view: "manage" }), label: "Manage forms", filters, from } as const;
+  return { href: appRegisterHref(filters), label: "Request forms", filters, from } as const;
 }

@@ -1,9 +1,15 @@
 import type { Actor } from "./accounts";
 import { listPendingAgentReviews, listReturnedAgentFeedback } from "./agents";
 import { caseFilters, caseRowsForView, type CaseFilters } from "./case-table";
+import { assignedFinanceVariances } from "./finance";
+import { assignedLifecycleWork } from "./hr-lifecycle";
+import { lifecycleLabels } from "./hr-lifecycle-fields";
+import { assignedPayrollWork } from "./payroll";
+import { assignedRecruitmentWork } from "./recruitment";
 import { processTitle } from "./process";
 import { listTeamWork, workDate } from "./team-tools";
 import { teamActionHref } from "./team-views";
+import type { WorkOrigin } from "./work-navigation";
 import { assignedCaseDepartments, listAssignedProcessQuestions, type listCases } from "./workflow";
 
 type Case = ReturnType<typeof listCases>[number];
@@ -14,6 +20,10 @@ export const workKinds = {
   agent: "Agent proposals",
   action: "Team actions",
   document: "Documents",
+  finance: "Finance variances",
+  lifecycle: "Employee transitions",
+  payroll: "Payroll payments",
+  recruitment: "Recruitment reviews",
 } as const;
 
 export const dueFilters = {
@@ -63,6 +73,32 @@ export function workFilterParams(filters: WorkFilters) {
   return params;
 }
 
+export function workQueueHref(filters: WorkFilters) {
+  const params = workFilterParams(filters);
+  return params.size ? `/work?${params}` : "/work";
+}
+
+export function workReturn(query: { from?: string | string[]; return?: string | string[] }):
+  { href: string; label: string; origin: WorkOrigin } | undefined {
+  const view = query.from;
+  if (view === "home") return { href: "/", label: "Home", origin: { from: "home" } };
+  if (view !== "assigned" && view !== "mine" && view !== "history") return undefined;
+  const input = typeof query.return === "string" && query.return.length <= 1400
+    ? Object.fromEntries(new URLSearchParams(query.return)) : {};
+  const filters = workFilters({ ...input, view }, true);
+  const origin: WorkOrigin = { from: view, return: workFilterParams(filters).toString() || undefined };
+  return { href: workQueueHref(filters), label: view === "mine" ? "My requests" : view === "history" ? "Review cases" : "Work queue", origin };
+}
+
+export function workDeadline(due: string | undefined, today: string) {
+  if (!due) return "undated";
+  if (due < today) return "overdue";
+  if (due === today) return "today";
+  const end = new Date(`${today}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + 6);
+  return due <= end.toISOString().slice(0, 10) ? "upcoming" : "later";
+}
+
 export function caseRowsForWork(actor: Actor, cases: Case[], filters: WorkFilters) {
   const rows = caseRowsForView(cases, filters);
   if (filters.view !== "assigned") return rows;
@@ -103,6 +139,20 @@ export function listAssignedWork(actor: Actor, cases: Case[]) {
       detail: item.status === "returned" ? "Upload a replacement version" : "Confirm document is current",
       href: `/team/${item.domainId}?view=registry&document=${item.id}#document-details`, due: item.reviewDueDate,
     })),
+    ...assignedFinanceVariances(actor).map((item) => ({
+      id: `variance-${item.id}`, kind: "finance" as const, departmentId: item.domainId,
+      title: `${item.account} / ${item.costCenter}`, detail: `Review variance · ${item.period}`, waitingSince: item.createdAt,
+      href: `/finance/${item.domainId}?view=close&period=${item.period}&variance=${item.id}#variance-${item.id}`,
+    })),
+    ...assignedLifecycleWork(actor).map((item) => ({
+      id: `lifecycle-${item.id}`, kind: "lifecycle" as const, departmentId: item.domainId,
+      title: item.title, detail: lifecycleLabels[item.kind], due: item.due,
+      href: `/hr/${item.domainId}?task=${item.id}`,
+    })),
+    ...assignedPayrollWork(actor).map(({ domainId, ...item }) => ({
+      ...item, id: `payroll-${item.id}`, kind: "payroll" as const, departmentId: domainId,
+    })),
+    ...assignedRecruitmentWork(actor).map(({ domainId, ...item }) => ({ ...item, id: `recruitment-${item.id}`, kind: "recruitment" as const, departmentId: domainId })),
     ...listPendingAgentReviews(actor).map((agent) => ({
       id: `review-${agent.id}`, kind: "agent" as const, departmentId: agent.domainId,
       title: agent.name, detail: `Review ${agent.pendingCount} ${agent.pendingCount === 1 ? "proposal" : "proposals"}`,
@@ -121,18 +171,16 @@ export function listAssignedWork(actor: Actor, cases: Case[]) {
 export function filterAssignedWork(items: WorkItem[], filters: WorkFilters, caseRows: Case[],
   departments: ReadonlyMap<string, string>, today = workDate()) {
   const caseIds = new Set(caseRows.map((row) => row.id));
-  const weekEnd = new Date(`${today}T00:00:00Z`);
-  weekEnd.setUTCDate(weekEnd.getUTCDate() + 6);
-  const lastDay = weekEnd.toISOString().slice(0, 10);
   const query = filters.query.toLocaleLowerCase();
 
   return items.filter((item) => {
     if (item.kind === "case") return caseIds.has(item.id);
     if (filters.status !== "all" || filters.kind !== "all" && item.kind !== filters.kind) return false;
     if (filters.department && item.departmentId !== filters.department) return false;
-    if (filters.due === "overdue" && (!item.due || item.due >= today)) return false;
-    if (filters.due === "upcoming" && (!item.due || item.due < today || item.due > lastDay)) return false;
-    if (filters.due === "undated" && item.due) return false;
+    if (filters.due !== "all") {
+      const deadline = workDeadline(item.due, today);
+      if (deadline !== filters.due && !(deadline === "today" && filters.due === "upcoming")) return false;
+    }
     return !query || [item.title, item.detail, departments.get(item.departmentId ?? "") ?? ""]
       .some((value) => value.toLocaleLowerCase().includes(query));
   });

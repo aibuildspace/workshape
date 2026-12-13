@@ -1,0 +1,74 @@
+# Supported implementation references; permissions remain enforced by shared server operations.
+schema_version: 1
+id: finance-close
+version: 1
+name: Month-end review
+kind: finance_close
+description: Resolve variances and sign off a period
+template: null
+objects:
+  finance-ledger:
+    id: finance-ledger
+    kind: finance_ledger
+    name: General ledger
+    description: Imported, balanced journal lines
+  finance-reviews:
+    id: finance-reviews
+    kind: finance_reviews
+    name: Variance and close records
+    description: Explanations and month-end sign-offs
+table_bindings:
+  adapter: finance-close.sqlite.v1
+  operational:
+    - finance_closes
+    - finance_variances
+    - finance_ledger_entries
+    - finance_versions
+    - finance_lines
+    - finance_events
+  dbt_models:
+    - gl_accounts
+    - gl_cost_centres
+    - gl_journals
+    - gl_journal_lines
+  dbt_usage: catalog_reference
+access_policy: finance.department.v1
+role_assignment: existing_policy
+access_summary: Current department members read and contribute. Department administrators approve plans,
+  decide spend and sign off periods. Record ownership and assignment checks continue to apply.
+roles:
+  administrator:
+    name: Department administrator
+    description: Current department administrators manage approvals and administration under the existing server policy.
+  member:
+    name: Department member
+    description: Current department members read records and perform supported member actions in their department.
+  variance_assignee:
+    name: Variance assignee
+    description: The assigned department member or a department administrator resolves an open variance with evidence.
+forms:
+  variance:
+    title: Variance investigation
+    implementation: finance.variance
+    contract: finance.variance.v1
+    audience: department_member
+  signoff:
+    title: Month-end sign-off
+    implementation: finance.close
+    contract: finance.close.v1
+    audience: department_admin
+views:
+  close:
+    title: Month-end review
+    implementation: finance.close
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: finance.close.v1
+  states:
+    open: Open
+    signed: Signed
+  summary: Review the period, resolve open variances and have a department administrator record the month-end
+    sign-off.
+defaults: {}

@@ -9,7 +9,7 @@ import { getAiActivity, listAiActivities, rateChatReply, reviewAiActivity, runTr
 import { chatRegressionSavedCaseLimit, getChatRegression, latestChatBenchmark, latestChatRegression, previousComparableRegression,
   recentChatEvaluationRuns, runChatBenchmark, type ChatBenchmarkCaseResult } from "../src/lib/ai-chat-benchmark";
 import { benchmarkModelsMatch, compareRegressionCases } from "../src/lib/ai-chat-regression-comparison";
-import { chatEvaluation, chatGuidanceForRun, chatPromptVersion, checkChatReferences } from "../src/lib/ai-chat-evals";
+import { chatEvaluation, chatGuidanceForRun, chatPromptVersion, checkChatReferences, tableChatPromptVersion } from "../src/lib/ai-chat-evals";
 import { chatEvaluationCaseForTrace, createChatEvaluationCase, getChatEvaluationCase,
   listChatEvaluationCases } from "../src/lib/ai-chat-evaluation-case";
 import { chatRegressionReviews, listChatRegressionRuns, reviewChatRegression } from "../src/lib/ai-chat-regression-review";
@@ -311,6 +311,12 @@ test("chat checks and reviews guide later calls only for the opted-in caller and
   assert.deepEqual(chatEvaluation(learner).evidence.map(({ traceId, review, blockedReference }) => ({ traceId, review, blockedReference })), [
     { traceId: first.traceId, review: { score: 2, reason: "accuracy" }, blockedReference: true },
   ]);
+  for (const promptVersion of ["table-chat-v1", tableChatPromptVersion]) {
+    const tableTrace = await runTracedAi(learner, "chat", null, async () => passed,
+      { evaluation: { promptVersion, check: (result) => result } });
+    reviewAiActivity(learner, tableTrace.traceId!, { score: 2, reason: "accuracy", outcome: null, criteria: {} });
+  }
+  assert.deepEqual(chatEvaluation(learner).evidence.map(({ traceId }) => traceId), [first.traceId]);
   setAiLearning(learner, "app_draft", true);
 
   const second = await record(learner, passed);
@@ -482,7 +488,7 @@ test("a saved conversation replays both arms and checks the expected clarificati
       clarification: { reason: guided ? "department" : "scope", choices: [] } };
     return Response.json({ id: "response_fixture", created_at: 1, model: body.model, status: "completed",
       output: [{ id: "message_fixture", type: "message", role: "assistant", status: "completed",
-        content: [{ type: "output_text", text: JSON.stringify(output), annotations: [] }] }],
+        content: [{ type: "output_text", text: JSON.stringify({ conversationContext: null, ...output }), annotations: [] }] }],
       usage: { input_tokens: 30, output_tokens: 20, total_tokens: 50 } });
   });
   await runChatBenchmark(actor, "completeness", { caseId: saved.id });

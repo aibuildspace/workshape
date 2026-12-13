@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { createAccount, accountById, type Role } from "./accounts";
+import { createAccount, accountById, type Actor, type Role } from "./accounts";
 import { db, transaction } from "./db";
 
 export const devProfiles = [
@@ -9,12 +9,18 @@ export const devProfiles = [
   { key: "employee", name: "Emery Example", role: "employee", label: "Employee" },
 ] as const satisfies readonly { key: string; name: string; role: Role; label: string }[];
 
-export function devLauncherAllowed(headers: Headers) {
-  return process.env.NODE_ENV === "development" && process.env.WORKSHAPE_DEV_LAUNCHER === "1" &&
-    !process.env.WORKSHAPE_PUBLIC_URL &&
+export function devLauncherAllowed(headers: Headers, env = process.env) {
+  return env.NODE_ENV === "development" && env.WORKSHAPE_DEV_LAUNCHER === "1" &&
+    !env.WORKSHAPE_PUBLIC_URL && !headers.get("forwarded") &&
     /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(headers.get("host") ?? "") &&
     (!headers.get("x-forwarded-host") || headers.get("x-forwarded-host") === headers.get("host")) &&
     /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(headers.get("x-forwarded-for") ?? "127.0.0.1");
+}
+
+export function activeDevProfile(actor: Actor) {
+  if (!db().prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'dev_profiles'").get()) return;
+  const row = db().prepare("SELECT profile_key FROM dev_profiles WHERE user_id = ?").get(actor.id) as { profile_key: string } | undefined;
+  return devProfiles.find((profile) => profile.key === row?.profile_key && profile.role === actor.role);
 }
 
 export function devProfile(key: string) {
@@ -32,7 +38,7 @@ export function devProfile(key: string) {
     }
     const row = db().prepare("SELECT user_id FROM dev_profiles WHERE profile_key = ?").get(key) as { user_id: string };
     const actor = accountById(row.user_id);
-    if (!actor) throw new Error("Development profile unavailable.");
+    if (!actor || !activeDevProfile(actor)) throw new Error("Development profile unavailable.");
     return actor;
   });
 }

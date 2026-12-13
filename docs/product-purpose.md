@@ -4,7 +4,7 @@ Give the people who own business processes a way to define, run, and improve the
 
 ## The product idea
 
-The platform gives employees one place to submit requests and gives reviewers one place to act on them. Teams define their own processes using shared controls for ownership, approvals, and case history. Systems such as Salesforce or NetSuite can supply data or record an official transaction when a process calls for it.
+Employees use Request forms to submit and track requests, Tools to work with shared records, and Work to handle assignments. Departments bring a team's forms, tools, and agents together. Teams define their own processes using shared controls for ownership, approvals, and case history. Systems such as Salesforce or NetSuite can supply data or record an official transaction when a process calls for it.
 
 ## The first workflow
 
