@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChevronRight, Inbox, Plus } from "lucide-react";
 import { openNotification } from "../actions";
 import { formatDate, Status } from "@/components/case-display";
 import { Shell } from "@/components/shell";
@@ -49,7 +50,7 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
     {query.notice === "delegated" && <p className="notice success" role="status">Your delegated review decision was recorded. The case is no longer assigned to you.</p>}
     <header className="workspace-heading catalog-heading">
       <h1>Work queue</h1>
-      <Link href={publishedAppRegisterHref} className="button button-primary">{canStartRequest ? "Start a request" : "Browse forms"}</Link>
+      <Link href={publishedAppRegisterHref} className="button button-primary">{canStartRequest && <Plus size={16} />}{canStartRequest ? "Start a request" : "Browse forms"}</Link>
     </header>
     <nav className="workspace-view-nav work-view-nav" aria-label="Work views">
       <Link href="/work" aria-current={filters.view === "assigned" ? "page" : undefined}>Needs action
@@ -64,14 +65,16 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
       </form></li>)}</ul>
     </details>}
     <section className="work-list-panel" aria-label={filters.view === "assigned" ? "Assigned work" : "Requests"}>
-      {filters.view === "assigned" && <nav className="work-date-shortcuts" aria-label="Due date shortcuts">
-        {(["all", "overdue", "upcoming"] as const).map((due) => <Link key={due} scroll={false}
-          href={workQueueHref({ ...filters, due })} aria-current={filters.due === due ? "page" : undefined}>
-          {due === "all" ? "Any due date" : dueFilters[due]}</Link>)}
-      </nav>}
-      <div className="work-filters">
-        <WorkQueueFilters key={returnParams} filters={filters} kinds={Object.entries(workKinds)}
-          departments={availableDepartments} dueDates={Object.entries(dueFilters)} statuses={Object.entries(statuses)} />
+      <div className="queue-toolbar">
+        {filters.view === "assigned" && <nav className="work-date-shortcuts" aria-label="Due date shortcuts">
+          {(["all", "overdue", "upcoming"] as const).map((due) => <Link key={due} scroll={false}
+            href={workQueueHref({ ...filters, due })} aria-current={filters.due === due ? "page" : undefined}>
+            {due === "all" ? "Any due date" : dueFilters[due]}</Link>)}
+        </nav>}
+        <div className="work-filters">
+          <WorkQueueFilters key={returnParams} clearSearchHref={workQueueHref({ ...filters, query: "" })} filters={filters} kinds={Object.entries(workKinds)}
+            departments={availableDepartments} dueDates={Object.entries(dueFilters)} statuses={Object.entries(statuses)} />
+        </div>
       </div>
       {filtered && <div className="work-active-filters" role="group" aria-label="Active filters">
         {filtersInUse.map(({ label, reset }) => <Link key={Object.keys(reset)[0]} scroll={false}
@@ -79,7 +82,7 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
         <Link href={clearHref} scroll={false}>Clear all</Link>
       </div>}
       <div className="work-results">
-        <div className="work-result-heading">
+        <div className="work-result-heading" data-count-only={filters.view === "assigned" && !visibleCases.length && !filtered}>
           <p role="status">{filters.view === "assigned"
             ? `${visibleWork.length} ${visibleWork.length === 1 ? "item" : "items"}`
             : `${visibleCases.length} ${visibleCases.length === 1 ? "case" : "cases"}`}</p>
@@ -103,11 +106,12 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
                     {item.caseRow && <Status value={item.caseRow.status} />}
                     {waiting && <span className="assigned-work-overdue">Waiting on you for 2+ days</span>}
                   </div>
-                  <span className="assigned-work-arrow" aria-hidden="true">→</span>
+                  <ChevronRight className="assigned-work-arrow" aria-hidden="true" size={16} />
                 </Link>
               </li>;
             })}
           </ul> : <div className="empty">
+            <Inbox aria-hidden="true" size={26} />
             <h2>{filtered ? "No work matches these filters" : "Nothing needs your attention"}</h2>
             <p>{filtered ? "Try a broader search or remove the filters to see your assigned work." :
               "New assignments will appear here. You can still check the progress of requests you’ve submitted."}</p>
@@ -130,6 +134,7 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
               <td><time dateTime={item.updatedAt}>{formatDate(item.updatedAt)}</time></td>
             </tr>)}</tbody>
           </table></div> : <div className="empty">
+            <Inbox aria-hidden="true" size={26} />
             <h2>{filtered ? "No cases match these filters" : filters.view === "mine" ? "You haven’t submitted any requests" : "No other review cases"}</h2>
             <p>{filtered ? "Try a broader search or remove the filters." : filters.view === "mine" ?
               "Requests you submit will appear here with their current status and reviewer." :

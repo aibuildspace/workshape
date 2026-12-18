@@ -1,12 +1,15 @@
 "use client";
 
 import Form from "next/form";
+import { SlidersHorizontal } from "lucide-react";
+import { SearchBox } from "./catalog-search";
 import { useState } from "react";
 import type { WorkFilters } from "@/lib/work-queue";
 
 type Options = [value: string, label: string][];
 
-export function WorkQueueFilters({ filters, kinds, departments, dueDates, statuses }: {
+export function WorkQueueFilters({ clearSearchHref, filters, kinds, departments, dueDates, statuses }: {
+  clearSearchHref: string;
   filters: WorkFilters;
   kinds: Options;
   departments: Options;
@@ -20,14 +23,10 @@ export function WorkQueueFilters({ filters, kinds, departments, dueDates, status
   return <Form action="/work" scroll={false} className="work-search-form" role="search"
     aria-label={assigned ? "Search assigned work" : "Search cases"}>
     {!assigned && <input type="hidden" name="view" value={filters.view} />}
-    <div className="work-search-row">
-      <label className="sr-only" htmlFor="work-search">{assigned ? "Search work" : "Search cases"}</label>
-      <input id="work-search" type="search" name="q" defaultValue={filters.query}
-        placeholder={assigned ? "Find work" : "Find cases"} maxLength={100} />
-      <button className="button button-secondary" type="submit">Search</button>
-    </div>
+    <SearchBox label={assigned ? "Search work" : "Search cases"} query={filters.query}
+      placeholder={assigned ? "Search assigned work" : "Search cases"} clearHref={clearSearchHref} />
     <details className="work-filter-details">
-      <summary>Filters</summary>
+      <summary><SlidersHorizontal size={15} /> Filters</summary>
       <div className="work-filter-fields">
         {assigned && <>
           <div className="work-filter-field">

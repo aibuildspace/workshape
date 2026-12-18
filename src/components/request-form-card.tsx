@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArrowRight, FileText } from "lucide-react";
 import type { statuses } from "@/lib/workflow";
 import { Status } from "./case-display";
 
@@ -10,7 +11,7 @@ export function RequestFormCard({ name, purpose, primary, edit, note, open }: {
 }) {
   const needsInformation = open?.status === "needs_information";
   return <li className="panel request-catalog-card">
-    <h3>{name}</h3>
+    <h3><FileText className="catalog-symbol" aria-hidden="true" />{name}</h3>
     {purpose && <p>{purpose}</p>}
     {note && <small className="muted">{note}</small>}
     {open && <div className="request-open-shortcut">
@@ -21,7 +22,7 @@ export function RequestFormCard({ name, purpose, primary, edit, note, open }: {
     </div>}
     {(primary || edit) && <div className="button-group">
       {primary && <Link className={`button ${open ? "button-secondary" : "button-primary"}`} href={primary.href}
-        aria-label={`${primary.label} for ${name}`}>{primary.label}</Link>}
+        aria-label={`${primary.label} for ${name}`}>{primary.label} <ArrowRight size={14} aria-hidden="true" /></Link>}
       {edit && <Link className="button button-secondary" href={edit.href} aria-label={`${edit.label} for ${name}`}>{edit.label}</Link>}
     </div>}
   </li>;

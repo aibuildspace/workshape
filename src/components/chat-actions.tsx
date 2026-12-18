@@ -31,9 +31,10 @@ export function ChatActions({ message, actorId }: { message: ChatMessage; actorI
       </MapDraftLink>
     </div>}
     {actions.map((action) => <article className="chat-action-card" key={`${action.href}:${action.title}`}>
-    <span className="chat-action-state">Suggested next step</span>
-    <strong>{action.title}</strong><p>{action.description}</p><small>{action.review}</small>
-    <Link href={action.href} onClick={action.prepare}>{action.title} <span aria-hidden="true">→</span></Link>
-    <span className="chat-action-footnote">No change or request has been submitted from this chat.</span>
-  </article>)}</div>;
+      <span className="chat-action-state">Suggested next step</span>
+      <Link href={action.href} onClick={action.prepare}>{action.title} <span aria-hidden="true">→</span></Link>
+      <p>{action.description}</p><small>{action.review}</small>
+      <span className="chat-action-footnote">No change or request has been submitted from this chat.</span>
+    </article>)}
+  </div>;
 }

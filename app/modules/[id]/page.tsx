@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { AgentBuilderDialog } from "@/components/agent-builder";
 import { DepartmentResourceRow } from "@/components/department-resource-row";
 import { formatDate } from "@/components/case-display";
-import { DepartmentSearchForm } from "@/components/department-search-form";
+import { CatalogSearch } from "@/components/catalog-search";
 import { RequestFormCard } from "@/components/request-form-card";
 import { Shell } from "@/components/shell";
 import { requestManagerId } from "@/lib/accounts";
@@ -13,11 +13,10 @@ import { listAgents } from "@/lib/agents";
 import { listDepartmentMaps } from "@/lib/department-process-maps";
 import { catalogSearch, departmentBackHref, departmentDirectoryHref, departmentDirectoryScope, departmentQuery, departmentSettingsHref, departmentView,
   withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
-import { financeObjectCatalog, financeToolCatalog } from "@/lib/finance";
+import { agentObjectLinks, departmentLibraryLinks } from "@/lib/department-library";
 import { moduleDetail } from "@/lib/module-setup";
 import { processTitle } from "@/lib/process";
 import { toolObjectCatalog } from "@/lib/resource-links";
-import { teamToolCatalog } from "@/lib/team-tools";
 import { requireActor } from "@/lib/web-auth";
 import { latestOpenRequestsByProcess, WorkflowError } from "@/lib/workflow";
 
@@ -97,8 +96,8 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
               aria-current={section === item.id ? "page" : undefined}>{item.label}</Link>)}
           </nav>}
         <div className="department-toolbar">
-          <DepartmentSearchForm action={href} label="Search this department"
-            placeholder="Search this department" query={query} clearHref={viewHref} compact
+          <CatalogSearch action={href} label="Search this department"
+            placeholder="Search this department" query={query} clearHref={viewHref}
             filters={{ view: section, filter, ...directory }} />
           {!query && <div className="button-group department-resource-actions">
             {section === "apps" && <Link className="button button-secondary" href="/work?view=mine">My requests</Link>}
@@ -161,7 +160,7 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
               "Tools and shared objects available to you will appear here."}</p>
             {department.canManage && <Link className="button button-primary" href={departmentSettingsHref(id, "tools", context)}>Add tools</Link>}
           </section> : (query ? (!filter || filter === "library") && counts.library > 0 : section === "library") &&
-            <DepartmentLibrary id={id} department={department} actor={actor} tools={tools} objects={objects}
+            <DepartmentLibrary id={id} actor={actor} tools={tools} objects={objects}
               context={context} />}
           {(query ? (!filter || filter === "agents") && counts.agents > 0 : section === "agents") &&
             <section aria-labelledby="department-agents-title">
@@ -180,24 +179,16 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
   </Shell>;
 }
 
-function DepartmentLibrary({ id, department, actor, tools, objects, context }: {
-  id: string; department: ReturnType<typeof moduleDetail>; actor: Awaited<ReturnType<typeof requireActor>>;
-  tools: typeof department.tools; objects: typeof department.objects; context: DepartmentSearch;
-}) {
-  const financeTools = financeToolCatalog(actor).filter((item) => item.domain.id === id);
-  const financeObjects = financeObjectCatalog(actor).filter((item) => item.domain.id === id);
-  const teamTools = teamToolCatalog(actor).filter((item) => item.domainId === id);
-  const teamView = (toolId: string) => toolId === "action-tracker" ? "actions" : toolId === "document-registry" ? "registry" : "documents";
-
+function DepartmentLibrary({ id, actor, tools, objects, context }: {
+  id: string; actor: Awaited<ReturnType<typeof requireActor>>;
+  context: DepartmentSearch;
+} & Pick<ReturnType<typeof moduleDetail>, "tools" | "objects">) {
+  const links = departmentLibraryLinks(actor, id);
   return <>
     {tools.length > 0 && <section aria-labelledby="department-tools-title">
       <h2 id="department-tools-title" className="department-group-title">Tools</h2>
       <ul className="module-resource-list department-resource-list">{tools.map((tool) => {
-        const finance = financeTools.find((item) => item.id === tool.id);
-        const team = teamTools.find((item) => item.id === tool.id);
-        const href = tool.id === "organisation-chart" ? `/tools/organisation-chart?module=${id}` :
-          tool.id === "recruitment" ? `/recruitment/${id}` : tool.id === "employee-lifecycle" ? `/hr/${id}` : tool.id === "payroll-handoff" ? `/payroll/${id}` :
-          finance ? `/finance/${id}?view=${finance.view}` : team ? `/team/${id}?view=${teamView(team.id)}` : undefined;
+        const href = links.get(`tool:${tool.id}`);
         return <DepartmentResourceRow key={tool.id} name={tool.name} description={tool.description}
           href={href && withDepartmentContext(href, context)} />;
       })}</ul>
@@ -205,15 +196,10 @@ function DepartmentLibrary({ id, department, actor, tools, objects, context }: {
     {objects.length > 0 && <section aria-labelledby="department-objects-title">
       <h2 id="department-objects-title" className="department-group-title">Objects</h2>
       <ul className="module-resource-list department-resource-list">{objects.map((object) => {
-        const finance = financeObjects.find((item) => item.id === object.id);
-        const team = teamTools.find((item) => item.objectId === object.id && item.id === "document-registry") ??
-          teamTools.find((item) => item.objectId === object.id);
-        const href = object.id === "recruitment-candidates" ? `/recruitment/${id}` : object.id === "employees" ? `/objects/employees?module=${id}` : object.id === "payroll-batches" ? `/payroll/${id}` :
-          finance ? `/finance/${id}?view=${finance.view}` : team ? `/team/${id}?view=${teamView(team.id)}` : undefined;
-        const agentAnchor = object.id === "contracts" ? "agent-upload" : object.id === "obligations" ? "agent-output" : null;
-        const sources = agentAnchor ? department.agents.map((agent) => ({
-          ...agent, href: withDepartmentContext(`/agents/${agent.id}#${agentAnchor}`, context),
-        })) : [];
+        const href = links.get(`object:${object.id}`);
+        const sources = agentObjectLinks(actor, id, object.id).map((agent) => ({
+          ...agent, href: withDepartmentContext(agent.href, context),
+        }));
         return <DepartmentResourceRow key={object.id} name={object.name} description={object.description}
           href={href ? withDepartmentContext(href, context) : sources.length === 1 ? sources[0].href : undefined}>
           {sources.length === 1 && <p className="department-resource-description">Opens {object.id === "contracts" ? "source contracts" : "saved obligations"} in {sources[0].name}.</p>}

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { FirstPaint } from "./first-paint";
 
 const sidebarPreferenceKey = "workshape-sidebar-expanded:v2";
 
@@ -9,7 +10,7 @@ export function WorkspaceNavigation({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(true);
   const toggle = useRef<HTMLButtonElement>(null);
   const navigation = useRef<HTMLElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let preference: string | null = null;
     try { preference = localStorage.getItem(sidebarPreferenceKey); }
     catch { /* A tab preference can still be available. */ }
@@ -43,17 +44,7 @@ export function WorkspaceNavigation({ children }: { children: ReactNode }) {
       aria-controls="workspace-navigation" onClick={() => setOpen(!open)} onKeyDown={(event) => {
         if (event.key === "Escape" && open) { event.preventDefault(); setOpen(false); }
       }}>Menu</button>
-    <button type="button" className="workspace-collapse-toggle" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-      aria-expanded={!collapsed} aria-controls="workspace-navigation" onClick={toggleSidebar}>
-      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
-        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="16" rx="3" />
-        <path d="M9 4v16" />
-        <path d={collapsed ? "m13 9 3 3-3 3" : "m16 9-3 3 3 3"} />
-      </svg>
-      <span className="workspace-collapse-tooltip" aria-hidden="true">{collapsed ? "Expand sidebar" : "Collapse sidebar"}</span>
-    </button>
-    <nav ref={navigation} id="workspace-navigation" aria-label="Main navigation" data-expanded={open} data-collapsed={collapsed}
+    <nav ref={navigation} id="workspace-navigation" aria-label="Main navigation" data-expanded={open} data-collapsed={collapsed} suppressHydrationWarning
       onClick={(event) => {
         if (event.target instanceof Element && event.target.closest("a")) setOpen(false);
       }}
@@ -62,7 +53,18 @@ export function WorkspaceNavigation({ children }: { children: ReactNode }) {
         setOpen(false);
         if (toggle.current?.getClientRects().length) toggle.current.focus();
       }}>
+      <FirstPaint layout="sidebar" storageKey={sidebarPreferenceKey} />
       {children}
     </nav>
+    <button type="button" className="workspace-collapse-toggle" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+      aria-expanded={!collapsed} aria-controls="workspace-navigation" onClick={toggleSidebar}>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="3" />
+        <path d="M9 4v16" />
+        <path d="m13 9 3 3-3 3" />
+      </svg>
+      <span className="workspace-collapse-tooltip" aria-hidden="true">{collapsed ? "Expand sidebar" : "Collapse sidebar"}</span>
+    </button>
   </>;
 }

@@ -24,9 +24,11 @@ Fixtures create fictional accounts, departments, memberships and template instal
 | Journey | Coverage |
 | --- | --- |
 | Account menu | Signed-in identity and role, keyboard dismissal, and absence of development impersonation in production |
+| Navigation | Sidebar preference, keyboard search, queue filters, template review permissions and phone layout |
+| Refresh | First paint with delayed client scripts, saved sidebar and form preferences, restored assistant, process files and phone layouts |
 | Processes | Multi-turn map chat, quoted answers, failure recovery, preview and apply, chat handoff with AI offline, account change detection, form-to-step navigation, permission-filtered return links, mobile step focus, outline creation, step focus and editing, keyboard link editing, parallel decision paths, link removal and undo, keyboard save, Markdown export and reimport, phone layout, department approval, stale downloads and outsider denial |
 | Organisation chart | Directory person, reporting manager, archive/restore, ordinary reader and hidden account emails |
-| Onboarding | HR creates default checklist, assignee completes through Work, outsider denied, membership revoked and restored |
+| Onboarding | HR creates default checklist, assignee opens the queue from Home and completes through Work, outsider denied, membership revoked and restored |
 | Payroll | HR draft, Finance return, HR correction, approval, wrong payment total rejected with input preserved, recording and queue completion |
 | Recruitment | Published vacancy, anonymous application, CSV import, PDF and Word CV extraction, original CV download, recorded manager feedback, stage gate and revoked recruiter access |
 | Finance | TSV budget and balanced journal, duplicate journal rejection, XLSX forecast, approval roles, spend approval and reconciliation, variance evidence and month-end blocker |

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type DragEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useTransition, type DragEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { departmentSettingsHref } from "@/lib/department-navigation";
 import { addAppDomain, setAppDomain } from "../../app/actions";
+import { FirstPaint } from "./first-paint";
 import { WorkspaceDialog } from "./workspace-dialog";
 
 type Domain = { id: string; name: string };
@@ -27,17 +28,20 @@ export function DomainGroup({ id, name, count, canManage, revealMatches = false,
   id: string; name: string; count: number; canManage?: boolean; revealMatches?: boolean; children: ReactNode;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(count > 0);
   const [over, setOver] = useState(false);
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
   const storageKey = `workshape-domain-open:${id || "unassigned"}`;
   const contentId = `domain-content-${id || "unassigned"}`;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (revealMatches) return;
-    try { setOpen(localStorage.getItem(storageKey) !== "closed"); }
-    catch { /* Keep the group open when storage is unavailable. */ }
+    try {
+      const preference = localStorage.getItem(storageKey);
+      if (preference === "open" || preference === "closed") setOpen(preference === "open");
+    }
+    catch { /* Keep the default when storage is unavailable. */ }
   }, [storageKey, revealMatches]);
 
   function toggle() {
@@ -74,7 +78,7 @@ export function DomainGroup({ id, name, count, canManage, revealMatches = false,
     onDragOver={acceptDrag} onDragLeave={(event) => {
       if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setOver(false);
     }} onDrop={drop}>
-    <button type="button" className="app-domain-group-heading" onClick={toggle} aria-expanded={open} aria-controls={contentId}
+    <button type="button" className="app-domain-group-heading" onClick={toggle} suppressHydrationWarning aria-expanded={open} aria-controls={contentId}
       title={`${open ? "Collapse" : "Expand"} ${name}`}>
       <span className="app-domain-chevron" aria-hidden="true">⌄</span>
       <span className="app-domain-name">{name}</span>
@@ -85,7 +89,10 @@ export function DomainGroup({ id, name, count, canManage, revealMatches = false,
     {id && canManage && <Link className="app-domain-settings-link" href={departmentSettingsHref(id)}
       aria-label={`Settings for ${name}`}>Settings</Link>}
     {error && <p className="form-error app-domain-drop-error" role="alert">{error}</p>}
-    <div id={contentId} hidden={!open}>{children}</div>
+    <div id={contentId} hidden={!open} suppressHydrationWarning>
+      {!revealMatches && <FirstPaint layout="group" storageKey={storageKey} />}
+      {children}
+    </div>
   </section>;
 }
 

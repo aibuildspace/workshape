@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { AppDomainSelect, AppDragHandle, DomainGroup } from "@/components/app-domains";
+import { CatalogSearch } from "@/components/catalog-search";
 import { RequestFormCard } from "@/components/request-form-card";
 import { ProcessMap } from "@/components/process-map";
 import { Shell } from "@/components/shell";
@@ -14,17 +15,9 @@ import { canManageDomain, canOrganizeDomain, latestOpenRequestsByProcess, listDo
 
 function FormSearch({ filters, manage = false }: { filters: AppRegisterSelection; manage?: boolean }) {
   const { query, filter } = filters;
-  return <form action="/processes" className="process-register-search" role="search" aria-label="Find request forms">
-    {manage && <input type="hidden" name="view" value="manage" />}
-    {filter !== "all" && <input type="hidden" name="status" value={filter} />}
-    <label htmlFor="process-search">Search forms</label>
-    <div>
-      <input key={query} id="process-search" type="search" name="q" defaultValue={query} maxLength={100}
-        placeholder="Search by name or department" />
-      <button className="button button-secondary" type="submit">Search</button>
-      {query && <Link className="text-link" href={appRegisterHref({ ...filters, query: "" }, manage ? { view: "manage" } : undefined)}>Clear</Link>}
-    </div>
-  </form>;
+  return <CatalogSearch action="/processes" label="Search forms" placeholder="Search forms or departments"
+    query={query} filters={{ view: manage ? "manage" : undefined, status: filter !== "all" ? filter : undefined }}
+    clearHref={appRegisterHref({ ...filters, query: "" }, manage ? { view: "manage" } : undefined)} />;
 }
 
 export default async function ProcessesPage({ searchParams }: PageProps<"/processes">) {
@@ -72,13 +65,14 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
   const groups = [...domains.map((domain) => ({ ...domain, apps: rows.filter((item) => assignments.get(item.id) === domain.id) })),
     { id: "", name: "Unassigned", apps: rows.filter((item) => !assignments.get(item.id)) }];
   const visibleGroups = groups.filter((group) => group.apps.length || (manage && !filtered &&
-    (canDrag || organizedIds.has(group.id))));
+    (canDrag || organizedIds.has(group.id))))
+    .sort((a, b) => Number(!a.apps.length) - Number(!b.apps.length));
   const publishedIds = new Set(published.map((item) => item.id));
   const selectedId = typeof selectedProcess === "string" && publishedIds.has(selectedProcess) ? selectedProcess : undefined;
   const openRequests = !map && !manage && rows.length > 0 ? latestOpenRequestsByProcess(actor) : undefined;
   return <Shell actor={actor} section="processes">
     <header className="workspace-heading catalog-heading">
-      <div><Link className="text-link back-link" href="/modules">← Departments</Link><h1>Request forms</h1></div>
+      <h1>Request forms</h1>
       {manage && canCreate && <Link href={appRegisterResourceHref("/processes/new", filters, "app-manage")}
         className="button button-primary">New request form</Link>}
       {!map && !manage && <Link className="button button-secondary" href="/work?view=mine">My requests</Link>}
@@ -95,15 +89,15 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
         processes={published.map(({ id, name, purpose, ownerName, version, canEdit }) => ({ id, name, purpose, ownerName, version, canEdit }))}
         links={listProcessLinks().filter(({ sourceId, targetId }) => publishedIds.has(sourceId) && publishedIds.has(targetId))} />
     </section> : manage ? <section className="panel workspace-surface process-register" aria-label="Manage request forms">
-      <div className="process-register-top"><FormSearch filters={filters} manage /></div>
       <div className="process-register-tools">
+        <FormSearch filters={filters} manage />
         <nav className="workspace-views" aria-label="Filter forms">
           {appRegisterFilters.map(({ id, label }) => <Link href={appRegisterHref({ query, filter: id }, { view: "manage" })} key={id}
             aria-current={filter === id ? "page" : undefined} scroll={false}>{label}</Link>)}
         </nav>
         <p role="status">{rows.length} {rows.length === 1 ? "form" : "forms"}</p>
       </div>
-      {canDrag && <p className="app-domain-help">To move a form, use its Department menu or drag it to a department.</p>}
+      {canDrag && <p className="app-domain-help">Drag a form or use its Department menu to move it.</p>}
       {visibleGroups.length ? <div className="app-domain-groups">{visibleGroups.map((group) => <DomainGroup id={group.id} name={group.name} count={group.apps.length}
         canManage={Boolean(group.id && canManageDomain(actor, group.id))} revealMatches={filtered}
         key={`${group.id}:${query}:${filter}`}>
@@ -137,7 +131,7 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
     </section> : <section className="request-catalog" aria-label="Published request forms">
       {published.length > 0 && <div className="request-catalog-toolbar">
         <FormSearch filters={browseFilters} />
-        {query && <p className="muted" role="status">{rows.length} {rows.length === 1 ? "form" : "forms"} found</p>}
+        <p className="muted" role="status">{rows.length} {rows.length === 1 ? "form" : "forms"}</p>
       </div>}
       {visibleGroups.length > 0 ? visibleGroups.map((group) => <section key={group.id} className="request-catalog-group"
         aria-labelledby={`catalog-${group.id || "unassigned"}`}>

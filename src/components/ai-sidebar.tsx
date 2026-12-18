@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { MessageSquare, Plus, Workflow } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { FileText, MessageSquare, Plus, Workflow, Wrench } from "lucide-react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { FirstPaint } from "./first-paint";
 import { MapDraftLink } from "./map-draft-link";
+import { Greeting } from "./greeting";
 import { ChatActions } from "./chat-actions";
 import { ChatHistory } from "./chat-history";
 import { ChatFind } from "./chat-find";
 import { chatMessageMatches, chatSearchParts } from "@/lib/chat-search";
-import { ChatContextPanel } from "./chat-context-panel";
 import { ChatMessageControls } from "./chat-message-controls";
 import { chatFileError, chatFileExtensions } from "@/lib/chat-file-limits";
 import { chatResponseError, interruptedChatError } from "@/lib/chat-error";
@@ -91,13 +92,13 @@ export function useChatTurnMessages(turnId: string | null) {
   return turnId ? assistant?.getTurnMessages(turnId) ?? [] : [];
 }
 
-export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, chatScoringAvailable, home = false, children }: {
+export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, chatScoringAvailable, home = false, firstName, homeWork, children }: {
   actorId: string; canCreate: boolean; canConfigureAi: boolean; aiAvailable: boolean;
-  chatScoringAvailable: boolean; home?: boolean; children: ReactNode;
+  chatScoringAvailable: boolean; home?: boolean; firstName: string; homeWork: ReactNode; children: ReactNode;
 }) {
   const chat = getWorkshapeChat(actorId);
-  const { messages, draft, draftInFlight, sent, files, pending, error, table, questionTurnId, assessReplies, context, conversations, conversationId, title, storageError } =
-    useSyncExternalStore(chat.subscribe, chat.getSnapshot, getServerChatSnapshot);
+  const snapshot = useSyncExternalStore(chat.subscribe, chat.getSnapshot, getServerChatSnapshot);
+  const { messages, draft, draftInFlight, sent, files, pending, error, table, questionTurnId, assessReplies, conversations, conversationId, title, storageError } = snapshot;
   const [showLatest, setShowLatest] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [findState, setFindState] = useState<{ conversationId: string; query: string; selected: number } | null>(null);
@@ -121,15 +122,20 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
   const findOpen = !historyOpen && findState?.conversationId === conversationId;
   const findQuery = findOpen ? findState.query : "";
   const findMatches = chatMessageMatches(conversation, findQuery);
+  const empty = aiAvailable && !conversation.length && !table && !historyOpen && !findOpen;
   const selectedMatch = Math.min(findState?.selected ?? 0, Math.max(0, findMatches.length - 1));
   const matchingMessage = findOpen ? findMatches[selectedMatch] : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     setOpen(home || (chat.getSnapshot().open && window.matchMedia("(min-width: 1100px)").matches));
   }, [chat, home]);
-  useEffect(() => {
-    if (home && aiAvailable) inputRef.current?.focus({ preventScroll: true });
-  }, [home, aiAvailable]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel?.dataset.restoring || snapshot === getServerChatSnapshot()) return;
+    delete panel.dataset.restoring;
+    panel.dataset.empty = String(empty);
+    if (!open) panel.close();
+  }, [empty, open, snapshot]);
+  useLayoutEffect(() => {
     if (home) return;
     const panel = panelRef.current;
     if (!panel || !open) return;
@@ -162,7 +168,11 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
       if (!panel || !viewport) return;
       panel.style.setProperty("--assistant-height", `${viewport.height}px`);
       panel.style.setProperty("--assistant-top", `${viewport.offsetTop}px`);
-      if (home) panel.style.setProperty("--chat-home-height", `${Math.max(180, viewport.height - Math.max(0, panel.getBoundingClientRect().top - viewport.offsetTop) - 8)}px`);
+      // Only override the CSS height for a smaller visual viewport, such as an on-screen keyboard.
+      if (home && viewport.height < window.innerHeight) {
+        const top = Math.max(0, panel.getBoundingClientRect().top - viewport.offsetTop);
+        panel.style.setProperty("--chat-home-height", `${Math.max(180, viewport.height - top - 8)}px`);
+      } else panel.style.removeProperty("--chat-home-height");
     }
     syncViewport();
     window.visualViewport?.addEventListener("resize", syncViewport);
@@ -174,7 +184,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
       window.removeEventListener("resize", syncViewport);
     };
   }, [open, home]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const transcript = messagesRef.current;
     if (!open || !transcript || historyOpen || findOpen && findQuery.trim()) return;
     if (followLatest.current) {
@@ -200,7 +210,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     turn?.scrollIntoView({ block: "nearest" });
   }, [open, highlightedTurn]);
   useEffect(() => { if (editingIndex !== null) editConfirmationRef.current?.focus({ preventScroll: true }); }, [editingIndex]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const input = inputRef.current;
     if (!open || !input) return;
     input.style.height = "auto";
@@ -411,7 +421,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
   const queuedFiles = table || (pending && sent?.files === files) ? noChatFiles : files;
 
   const panel = <dialog ref={panelRef} id="ai-sidebar" className={`ai-sidebar${home ? " ai-home" : ""}`} open={home || undefined} aria-labelledby="ai-sidebar-title"
-      data-empty={aiAvailable && !conversation.length && !historyOpen && !findOpen}
+      data-empty={empty} suppressHydrationWarning
       onCancel={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); dismissWithEscape(); } }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.target instanceof Element && event.target.closest("dialog") === event.currentTarget) {
@@ -445,29 +455,30 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         if (panelRef.current?.matches(":modal") && event.target instanceof Element && event.target.closest("a[href]") &&
             !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) dismiss(false);
       }}>
+      <FirstPaint layout="chat" storageKey={`workshape-ai-sidebar:${actorId}`} />
       <div className="ai-sidebar-header"><div className="ai-chat-identity">
         <span className="ai-chat-identity-mark" aria-hidden="true"><AssistantMark /></span>
         <div><h2 id="ai-sidebar-title">Ask Workshape</h2><small title={title}>{aiAvailable ? title === "New conversation" ? "New chat" : title : "AI setup required"}</small></div>
       </div>
         <div className="ai-sidebar-header-actions">
-          <button ref={findButtonRef} type="button" aria-label="Find in conversation" title="Find in conversation" aria-expanded={findOpen} aria-controls="chat-find-panel"
-            disabled={!conversation.length} onClick={() => {
-              if (findOpen) closeFind();
-              else { setHistoryOpen(false); setFindState({ conversationId, query: "", selected: 0 }); }
-            }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
-          </button>
-          <button ref={historyButtonRef} type="button" className="chat-history-toggle" title="Conversation history" aria-label="Conversation history" aria-expanded={historyOpen} disabled={pending}
-            onClick={() => { setFindState(null); chat.refreshHistory(); setHistoryOpen(!historyOpen); }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 3v6h6M12 7v5l3 2" /></svg><span>History</span>
-          </button>
-          <button type="button" className="ai-chat-new" aria-label="New chat" title={pending ? "Wait for the reply to finish before starting a new chat" : "New chat"} disabled={pending}
+          {(!home || !!conversation.length || !!draft || !!files.length || historyOpen || table) && <button type="button" className="ai-chat-new" aria-label="New chat" title={pending ? "Wait for the reply to finish before starting a new chat" : "New chat"} disabled={pending}
             onClick={startNewChat}>
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7" />
               <path d="m13 11 7.5-7.5a2.12 2.12 0 0 1 3 3L16 14l-4 1 1-4Z" />
             </svg>
             <span aria-hidden="true">New chat</span>
+          </button>}
+          {conversation.length > 0 && <button ref={findButtonRef} type="button" aria-label="Find in conversation" title="Find in conversation" aria-expanded={findOpen} aria-controls="chat-find-panel"
+            onClick={() => {
+              if (findOpen) closeFind();
+              else { setHistoryOpen(false); setFindState({ conversationId, query: "", selected: 0 }); }
+            }}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+          </button>}
+          <button ref={historyButtonRef} type="button" className="chat-history-toggle" title="Conversation history" aria-label="Conversation history" aria-expanded={historyOpen} disabled={pending}
+            onClick={() => { setFindState(null); chat.refreshHistory(); setHistoryOpen(!historyOpen); }}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 3v6h6M12 7v5l3 2" /></svg><span>History</span>
           </button>
           {!home && <button ref={closeRef} type="button" aria-label="Close AI chat" title="Close AI chat" onClick={() => dismiss()}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -481,7 +492,6 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         onChange={(query) => setFindState({ conversationId, query, selected: 0 })} onStep={(step) => {
           if (findMatches.length) setFindState({ conversationId, query: findQuery, selected: (selectedMatch + step + findMatches.length) % findMatches.length });
         }} onClose={closeFind} />}
-      {!historyOpen && !findOpen && <ChatContextPanel context={context} disabled={pending} onChange={(value) => chat.update({ context: value })} />}
       {editingIndex !== null && <div ref={editConfirmationRef} tabIndex={-1} className="ai-sidebar-confirm" role="group" aria-label="Edit message">
         <strong>Edit and resend in a new conversation?</strong>
         <p>The original conversation and later replies stay in history. Review the edited message before sending. Attach files again if needed.</p>
@@ -522,42 +532,45 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
                       </div>}
                     <ChatActions message={message} actorId={actorId} />
                   </div>
-                  <ChatMessageControls key={`${conversationId}:${message.turnId ?? index}:${message.role}`} content={message.content} user={message.role === "user"}
-                    disabled={pending} onEdit={message.role === "user" && (message !== sent || error) ? () => setEditingIndex(index) : undefined} />
-                  {message.role === "assistant" && (message.replyTraceId || message.checks || message.assessment) && <div className="ai-chat-reply-tools">
-                    {message.replyTraceId && <ChatReplyReview key={message.replyTraceId} id={message.replyTraceId} active={open} />}
-                    {chatScoringAvailable && message.assessment && (message.assessment !== "pending" && message.assessment.score !== null
-                      ? <ChatAssessmentScore title="AI app link fit" label="AI link fit" score={message.assessment.score}
-                        reason={message.assessment.reason ?? appLinkJudgeRubric.criteria[message.assessment.score - 1]} />
-                      : <span className="ai-chat-score-status" role="status">{message.assessment === "pending" ? "Checking app link fit…" :
-                        message.assessment.status === "unavailable" ? "AI score unavailable" : "AI score inconclusive"}</span>)}
-                    {message.checks && (message.checks.appLinks !== "skipped" || message.checks.workspaceActions !== "skipped" ||
-                      message.checks.reply === "failed") && <details>
-                        <summary>Reply checks</summary>
-                        <ul>
-                          {message.checks.reply === "failed" && <li>Some reply options could not be verified.</li>}
-                          {message.checks.appLinks !== "skipped" && <li>{message.checks.appLinks === "passed" ?
-                            "Published app links verified." : message.namedAppLinkCorrected ?
-                              "Workshape replaced an app link that didn’t match your request." : "An unavailable app link was removed."}</li>}
-                          {message.checks.workspaceActions !== "skipped" && <li>{message.checks.workspaceActions === "passed" ?
-                            "Suggested workspace actions verified." : "An unavailable workspace action was removed."}</li>}
-                        </ul>
-                      </details>}
-                  </div>}
+                  <div className="ai-chat-reply-tools">
+                    <ChatMessageControls key={`${conversationId}:${message.turnId ?? index}:${message.role}`} content={message.content} user={message.role === "user"}
+                      disabled={pending} onEdit={message.role === "user" && (message !== sent || error) ? () => setEditingIndex(index) : undefined} />
+                    {message.role === "assistant" && <>
+                      {message.replyTraceId && <ChatReplyReview key={message.replyTraceId} id={message.replyTraceId} active={open} />}
+                      {chatScoringAvailable && message.assessment && (message.assessment !== "pending" && message.assessment.score !== null
+                        ? <ChatAssessmentScore title="AI app link fit" label="AI link fit" score={message.assessment.score}
+                          reason={message.assessment.reason ?? appLinkJudgeRubric.criteria[message.assessment.score - 1]} />
+                        : <span className="ai-chat-score-status" role="status">{message.assessment === "pending" ? "Checking app link fit…" :
+                          message.assessment.status === "unavailable" ? "AI score unavailable" : "AI score inconclusive"}</span>)}
+                      {message.checks && (message.checks.appLinks !== "skipped" || message.checks.workspaceActions !== "skipped" ||
+                        message.checks.reply === "failed") && <details>
+                          <summary>Reply checks</summary>
+                          <ul>
+                            {message.checks.reply === "failed" && <li>Some reply options could not be verified.</li>}
+                            {message.checks.appLinks !== "skipped" && <li>{message.checks.appLinks === "passed" ?
+                              "Published app links verified." : message.namedAppLinkCorrected ?
+                                "Workshape replaced an app link that didn’t match your request." : "An unavailable app link was removed."}</li>}
+                            {message.checks.workspaceActions !== "skipped" && <li>{message.checks.workspaceActions === "passed" ?
+                              "Suggested workspace actions verified." : "An unavailable workspace action was removed."}</li>}
+                          </ul>
+                        </details>}
+                    </>}
+                  </div>
                 </div>
               </li>)}
           </ol>
         </div>
         {!aiAvailable && <div className="ai-sidebar-welcome">
-          <strong>AI provider setup required</strong>
+          {home ? <h1>Welcome, {firstName}.</h1> : <strong>AI provider setup required</strong>}
           <p>{canConfigureAi ? "Add an OpenAI API key in Administration to enable chat." : "Ask your HR function owner to connect an AI provider."}</p>
           <div className="ai-sidebar-starters" aria-label="Available actions">
             {home && <Link href="/maps">Map a process <span aria-hidden="true">→</span></Link>}
-            {canConfigureAi && <Link href="/admin#admin-ai-title">Configure AI provider <span aria-hidden="true">→</span></Link>}
             <Link href="/processes">Browse request forms <span aria-hidden="true">→</span></Link>
             <Link href="/work">View my work <span aria-hidden="true">→</span></Link>
             <Link href="/tools">Browse tools <span aria-hidden="true">→</span></Link>
+            {canConfigureAi && <Link href="/admin#admin-ai-title">Configure AI provider <span aria-hidden="true">→</span></Link>}
           </div>
+          {home && homeWork}
         </div>}
         {error && <div className="chat-recovery" role="group" aria-label="Reply recovery">
           <div role="alert"><strong>{error.title}</strong><p>{error.message}</p></div>
@@ -584,6 +597,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
       }}>Latest message <span aria-hidden="true">↓</span></button></div>}
       {aiAvailable && <div className="ai-sidebar-bottom" hidden={historyOpen || findOpen}>
+        {home && !conversation.length && !table && <div className="home-intro"><Greeting name={firstName} /><h1>What would you like to <span>work on?</span></h1></div>}
         {chatScoringAvailable && !table && !files.length && <label className="ai-chat-score-control">
           <input type="checkbox" checked={assessReplies} onChange={(event) => chat.update({ assessReplies: event.target.checked })} />
           <span>Score app links with Jev <small>Named app lookups only. Jev sees generic link labels.</small></span>
@@ -609,12 +623,12 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         </>}
         <form onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}>
           <label className="sr-only" htmlFor="ai-sidebar-input">Message Workshape</label>
-          <textarea id="ai-sidebar-input" ref={inputRef} rows={1} maxLength={1000} value={draftInFlight ? "" : draft}
+          <textarea id="ai-sidebar-input" ref={inputRef} autoFocus={home} rows={1} maxLength={1000} value={draftInFlight ? "" : draft}
             aria-describedby="ai-sidebar-hint"
             onChange={(event) => chat.update({ draft: event.target.value, draftInFlight: false })}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault(); event.currentTarget.form?.requestSubmit();
-            } }} placeholder={pending ? "Write your next message…" : table ? "Ask about this table…" : "Message Workshape…"} required={!queuedFiles.length} />
+            } }} placeholder={pending ? "Write your next message…" : table ? "Ask about this table…" : home && !conversation.length ? "Ask a question, find a form, or describe a process…" : "Message Workshape…"} required={!queuedFiles.length} />
           {!table && <>
             <input ref={fileInputRef} type="file" accept={chatFileExtensions.join(",")} multiple hidden onChange={(event) => {
               if (event.currentTarget.files) attachFiles(event.currentTarget.files);
@@ -629,6 +643,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
               </svg>
             </button>
           </>}
+          {canCreate && !table && !files.length && !pending && draft.trim() && <ChatPromptCoach key={draft} draft={draft} apply={suggest} />}
           <small className="sr-only" id="ai-sidebar-hint">Enter to send. Shift and Enter for a new line.</small>
           <small className="ai-chat-compose-hint" aria-hidden="true">{pending ? "Send when the reply is ready" : "Shift + Enter for a new line"}</small>
           <button type="submit" disabled={pending || (!draft.trim() && !queuedFiles.length)} aria-label="Send message" title="Send message">
@@ -637,8 +652,10 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         </form>
         {home && !conversation.length && !table && <div className="home-shortcuts">
           <MapDraftLink actorId={actorId} brief={{ description: draft, files: queuedFiles }}><Workflow size={16} /> Map a process</MapDraftLink>
+          <Link href="/processes"><FileText size={16} /> Browse request forms</Link>
+          <Link href="/tools"><Wrench size={16} /> Find a tool</Link>
         </div>}
-        {canCreate && !table && !files.length && !pending && draft.trim() && <ChatPromptCoach key={draft} draft={draft} apply={suggest} />}
+        {home && !conversation.length && !table && homeWork}
       </div>}
       {draggingFiles && <div className="ai-chat-drop-overlay" aria-hidden="true">
         <strong>Drop files to attach</strong>

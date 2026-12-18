@@ -15,7 +15,10 @@ test("onboarding goes from HR setup to assigned Work and completion; revoked acc
   const planURL = hr.url();
   await outsider.goto(planURL);
   await expect(outsider.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
-  await worker.goto("/work");
+  await worker.goto("/");
+  const homeWork = worker.getByRole("region", { name: "Assigned work" });
+  await expect(homeWork.getByRole("listitem")).toHaveCount(2);
+  await homeWork.getByRole("link", { name: "Work queue" }).click();
   const task = worker.getByRole("link", { name: new RegExp(`Employee transitions.*${w.people.name}`) }).first();
   const taskURL = await task.getAttribute("href");
   expect(taskURL).toBeTruthy();

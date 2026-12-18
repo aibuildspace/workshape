@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { LibraryNav } from "@/components/library-nav";
 import { Shell } from "@/components/shell";
-import { TemplateDialog } from "@/components/template-dialog";
+import { TemplateCatalog } from "@/components/template-catalog";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { departmentSettingsHref } from "@/lib/department-navigation";
 import { listModules } from "@/lib/module-setup";
@@ -17,16 +17,14 @@ export default async function TemplatesPage({ searchParams }: PageProps<"/templa
   if (department) redirect(departmentSettingsHref(department.id, from === "library" ? "tools" : "forms"));
 
   const initialCategory = from === "library" ? "library" : "apps";
-  return <Shell actor={actor} section={from === "library" ? "tools" : "templates"}>
+  return <Shell actor={actor} section="tools">
     <header className="workspace-heading catalog-heading">
-      <h1>{from === "library" ? "Templates" : "Departments"}</h1>
-      <div className="button-group">
-        <Link className="button button-secondary" href="/modules">Browse departments</Link>
-        <TemplateDialog departments={departments.map(({ id, name }) => ({ id, name }))}
-          installations={appTemplateInstallations(actor)} canInstall={actor.role === "function_owner"}
-          aiAvailable={aiProviderAvailable()} initialCategory={initialCategory} initiallyOpen />
-      </div>
+      <h1>Templates</h1>
+      <Link className="button button-secondary" href="/modules">Browse departments</Link>
     </header>
-    {from === "library" && <LibraryNav section="templates" />}
+    <LibraryNav section="templates" />
+    <TemplateCatalog departments={departments.map(({ id, name }) => ({ id, name }))}
+      installations={appTemplateInstallations(actor)} canInstall={actor.role === "function_owner"}
+      aiAvailable={aiProviderAvailable()} initialCategory={initialCategory} />
   </Shell>;
 }

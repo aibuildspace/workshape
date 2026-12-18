@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { ArrowLeft, List, Network, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { processLandscape } from "@/lib/process-landscape";
 
 type Landscape = ReturnType<typeof processLandscape>;
@@ -14,7 +15,7 @@ export function ProcessLandscape({ initial, aiAvailable }: { initial: Landscape;
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [department, setDepartment] = useState("");
-  const [view, setView] = useState<"map" | "list">("map");
+  const [view, setView] = useState<"map" | "list" | "auto">("auto");
   const [selectedId, setSelectedId] = useState(initial.links[0]?.sourceMapId ?? initial.maps[0]?.id ?? "");
   const [editing, setEditing] = useState<LinkItem | "new" | null>(null);
   const [targetId, setTargetId] = useState("");
@@ -26,8 +27,8 @@ export function ProcessLandscape({ initial, aiAvailable }: { initial: Landscape;
   const [paths, setPaths] = useState<Path[]>([]);
   const boardRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (window.matchMedia("(max-width: 640px)").matches) setView("list");
+  useLayoutEffect(() => {
+    setView(window.matchMedia("(max-width: 640px)").matches ? "list" : "map");
   }, []);
   const firstSourceDomain = initial.maps.find((map) => map.id === initial.links[0]?.sourceMapId)?.domainId;
   const departments = initial.departments.map((item) => [item.id, item.name] as const)
@@ -58,7 +59,7 @@ export function ProcessLandscape({ initial, aiAvailable }: { initial: Landscape;
     if (!editing && dialog.open) dialog.close();
   }, [editing]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const board = boardRef.current;
     if (!board || view !== "map" || !selected) { setPaths([]); return; }
     function measure() {
@@ -79,11 +80,11 @@ export function ProcessLandscape({ initial, aiAvailable }: { initial: Landscape;
         return [{ id: link.id, d: `M ${x1} ${y1} H ${bend} V ${y2} H ${x2}` }];
       }));
     }
-    const frame = requestAnimationFrame(measure);
+    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(board);
     window.addEventListener("resize", measure);
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); window.removeEventListener("resize", measure); };
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
   }, [initial.links, selected?.id, view, visibleKey]);
 
   function openNew() {
@@ -136,17 +137,17 @@ export function ProcessLandscape({ initial, aiAvailable }: { initial: Landscape;
     finally { setBusy(false); }
   }
 
-  return <div className="landscape-page">
-    <header className="landscape-heading"><div><p className="landscape-eyebrow">Organisation</p>
+  return <div className="landscape-page" data-view={view}>
+    <header className="landscape-heading"><div><Link className="department-breadcrumb" href="/maps"><ArrowLeft size={14} /> Processes</Link>
       <h1>Process landscape</h1><p>See how work moves between departments.</p></div></header>
-    <div className="landscape-controls"><label className="landscape-search"><span className="sr-only">Search processes or departments</span>
+    <div className="landscape-controls"><label className="landscape-search"><Search size={16} /><span className="sr-only">Search processes or departments</span>
       <input type="search" placeholder="Search processes or departments" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <label className="landscape-filter"><span className="sr-only">Department</span><select value={department}
         onChange={(event) => setDepartment(event.target.value)}><option value="">All departments</option>
         {departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
       <div className="landscape-view" role="group" aria-label="Landscape view">
-        <button type="button" aria-pressed={view === "map"} onClick={() => setView("map")}>Map</button>
-        <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")}>List</button>
+        <button type="button" aria-pressed={view === "map"} onClick={() => setView("map")}><Network size={15} /> Map</button>
+        <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")}><List size={15} /> List</button>
       </div></div>
     {!visible.length ? <div className="landscape-empty">{initial.maps.length ? <>
       <strong>No processes match these filters</strong>
@@ -155,7 +156,7 @@ export function ProcessLandscape({ initial, aiAvailable }: { initial: Landscape;
         <strong>No process maps yet</strong><p>Create a process in a department to start mapping handoffs.</p>
         <ul>{initial.departments.map((item) => <li key={item.id}><Link href={`/modules/${item.id}?view=processes`}>{item.name} processes</Link></li>)}</ul>
       </> : "No departments are available to you yet."}</div> : <>
-      {view === "map" ? <>
+      {view !== "list" && <>
         <p className="landscape-scroll-hint muted">Scroll sideways to see the full map.</p>
         <div className="landscape-board-scroll" role="region" aria-label="Process map by department" tabIndex={0}>
         <div className="landscape-board" ref={boardRef} aria-describedby="landscape-explanation">
@@ -178,7 +179,8 @@ export function ProcessLandscape({ initial, aiAvailable }: { initial: Landscape;
                   onClick={() => setSelectedId(map.id)}>{map.name}</button></div>;
             })}</div>
           </section>;
-        })}</div></div></> : <div className="landscape-list" role="region" aria-label="Processes by department">
+        })}</div></div></>}
+      {view !== "map" && <div className="landscape-list" role="region" aria-label="Processes by department">
         {departments.filter(([id]) => visible.some((map) => map.domainId === id)).map(([id, name]) =>
           <section key={id}><h2>{name}</h2><ul>{visible.filter((map) => map.domainId === id).map((map) =>
             <li key={map.id}><div><button type="button" aria-pressed={selected?.id === map.id}

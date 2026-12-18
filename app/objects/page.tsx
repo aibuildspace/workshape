@@ -1,58 +1,62 @@
 import Link from "next/link";
+import { Database, Files, ListChecks, UserSearch, Users } from "lucide-react";
 import { Shell } from "@/components/shell";
-import { requireActor } from "@/lib/web-auth";
-import { listObjects } from "@/lib/organisation";
-import { modulePlacements } from "@/lib/module-setup";
-import { listAgents } from "@/lib/agents";
+import { LibraryDirectory, type LibraryItem } from "@/components/library-directory";
 import { LibraryNav } from "@/components/library-nav";
+import { listAgents } from "@/lib/agents";
+import { departmentQuery } from "@/lib/department-navigation";
 import { financeObjectCatalog } from "@/lib/finance";
-import { teamToolCatalog } from "@/lib/team-tools";
+import { modulePlacements } from "@/lib/module-setup";
+import { listObjects } from "@/lib/organisation";
 import { recruitmentDepartments } from "@/lib/recruitment";
+import { teamToolCatalog } from "@/lib/team-tools";
+import { requireActor } from "@/lib/web-auth";
 
-export default async function ObjectsPage() {
+export default async function ObjectsPage({ searchParams }: PageProps<"/objects">) {
   const actor = await requireActor();
-  const objects = listObjects(actor);
+  const query = departmentQuery((await searchParams).q);
   const modules = modulePlacements(actor);
   const agents = listAgents(actor);
-  const financeObjects = financeObjectCatalog(actor);
   const teamTools = teamToolCatalog(actor);
+  // Review and registry share one set of files. Prefer the registry when available.
   const teamObjects = teamTools.filter((tool) => tool.id === "document-registry" ||
     !teamTools.some((other) => other.domainId === tool.domainId && other.objectId === tool.objectId &&
       other.id === "document-registry"));
+  const items: LibraryItem[] = [
+    ...listObjects(actor).map((object) => {
+      const placements = modules.filter((module) => module.objectIds.includes(object.id));
+      return {
+        ...object, icon: Users, searchTerms: placements.map((module) => module.name),
+        related: <>{placements.map((module) => <Link className="text-link" href={module.href} key={module.id}>{module.name}</Link>)}
+          <Link className="text-link" href="/templates?from=library">Add to a department</Link></>,
+      };
+    }),
+    ...financeObjectCatalog(actor).map(({ id, name, description, domain, view }) => ({
+      id, name, description, icon: Database, department: domain, href: `/finance/${domain.id}?view=${view}`,
+    })),
+    ...recruitmentDepartments(actor).map((department) => ({
+      id: "candidates", name: "Candidates", icon: UserSearch, department, href: `/recruitment/${department.id}`,
+      description: "Private profiles, applications, recruitment stages, and recorded conversations.",
+    })),
+    ...teamObjects.map((tool) => ({
+      id: tool.objectId, name: tool.objectName, department: { id: tool.domainId, name: tool.domainName },
+      icon: tool.id === "action-tracker" ? ListChecks : Files,
+      description: tool.id === "action-tracker" ? "Assigned actions and completion history." : "Versioned files, comments, and review decisions.",
+      href: `/team/${tool.domainId}?view=${tool.id === "action-tracker" ? "actions" : tool.id === "document-registry" ? "registry" : "documents"}`,
+    })),
+  ];
+  if (agents.length) {
+    const related = agents.map((agent) => <Link key={agent.id} className="text-link" href={`/agents/${agent.id}`}>
+      {agent.name} · {agent.moduleName}</Link>);
+    const searchTerms = agents.flatMap((agent) => [agent.name, agent.moduleName]);
+    items.push(
+      { id: "contracts", name: "Contracts", description: "Uploaded source files for contract agents", icon: Files, related, searchTerms },
+      { id: "obligations", name: "Obligations", description: "Human-approved records linked to source files", icon: ListChecks, related, searchTerms },
+    );
+  }
   return <Shell actor={actor} section="objects">
     <header className="workspace-heading catalog-heading"><h1>Objects</h1></header>
     <LibraryNav section="objects" />
-    <div className="object-tool-grid">{objects.map((object) => <article className="panel object-tool-card" key={object.id}>
-      <span className="object-tool-type">Object</span><h2>{object.name}</h2><p>{object.description}</p>
-      <p className="object-tool-source">Shown in departments: {modules.filter((module) => module.objectIds.includes(object.id)).length ?
-        modules.filter((module) => module.objectIds.includes(object.id)).map((module, index) => <span key={module.id}>
-          {index > 0 ? ", " : ""}<Link href={module.href}>{module.name}</Link></span>) : "None yet"}</p>
-      <Link className="button button-primary" href={object.href}>Open employee list</Link>
-      <Link className="text-link" href="/templates">Add to a department</Link>
-    </article>)}</div>
-    {agents.length > 0 && <div className="object-tool-grid">{[
-      { id: "contracts", name: "Contracts", description: "Uploaded source files for contract agents" },
-      { id: "obligations", name: "Obligations", description: "Human-approved records linked to source files" },
-    ].map((object) => <article className="panel object-tool-card" key={object.id}>
-      <span className="object-tool-type">Object</span><h2>{object.name}</h2><p>{object.description}</p>
-      <p className="object-tool-source">Available in: {Array.from(new Set(agents.map((agent) => agent.moduleName))).join(", ")}</p>
-      <ul className="module-resource-list">{agents.map((agent) => <li key={agent.id}>
-        <Link className="text-link" href={`/agents/${agent.id}`}>{agent.name}</Link><small>{agent.moduleName}</small>
-      </li>)}</ul>
-    </article>)}</div>}
-    {financeObjects.length > 0 && <div className="object-tool-grid">{financeObjects.map((object) => <article className="panel object-tool-card" key={`${object.domain.id}:${object.id}`}>
-      <span className="object-tool-type">{object.domain.name}</span><h2>{object.name}</h2><p>{object.description}</p>
-      <Link className="button button-primary" href={`/finance/${object.domain.id}?view=${object.view}`}>Open object</Link>
-    </article>)}</div>}
-    {recruitmentDepartments(actor).length > 0 && <div className="object-tool-grid">{recruitmentDepartments(actor).map((department) => <article className="panel object-tool-card" key={department.id}>
-      <span className="object-tool-type">{department.name}</span><h2>Candidates</h2><p>Private profiles, applications, recruitment stages, and recorded conversations.</p>
-      <Link className="button button-primary" href={`/recruitment/${department.id}`}>Open candidates</Link>
-    </article>)}</div>}
-    {teamObjects.length > 0 && <div className="object-tool-grid">{teamObjects.map((tool) => <article className="panel object-tool-card" key={`${tool.domainId}:${tool.id}`}>
-      <span className="object-tool-type">{tool.domainName}</span><h2>{tool.objectName}</h2>
-      <p>{tool.id === "action-tracker" ? "Assigned actions and completion history." : "Versioned files, comments, and review decisions."}</p>
-      <Link className="button button-primary" href={`/team/${tool.domainId}?view=${tool.id === "action-tracker" ? "actions" :
-        tool.id === "document-registry" ? "registry" : "documents"}`}>Open object</Link>
-    </article>)}</div>}
+    <LibraryDirectory kind="objects" query={query} items={items} />
   </Shell>;
 }
