@@ -14,7 +14,7 @@ import { chatModelRoutes, chatModelTier, liveChatRoutingVersion, runRoutedAi } f
 import { chatEventsType, type ChatReplyEvent } from "@/lib/chat-reply-events";
 import { tableChatContext } from "@/lib/dbt-tables";
 import { tableIdentifier } from "@/lib/table-view";
-import { processLandscape } from "@/lib/process-landscape";
+import { mapDepartments } from "@/lib/process-landscape";
 import { processTitle } from "@/lib/process";
 import { currentActor } from "@/lib/web-auth";
 import { allowsWebMutation } from "@/lib/web-origin";
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
       const workspace = table || upload ? { apps: [], departments: [], manageableDepartments: [] } : await traceAiSpan("load_catalog", () => {
         const apps = listPublishedProcesses().map((item) => ({ id: item.id,
           name: processTitle(item.definition.name), purpose: item.definition.purpose }));
-        const departments = processLandscape(actor).departments;
+        const departments = mapDepartments(actor);
         const manageableDepartments = departments.filter((department) => canManageDomain(actor, department.id));
         return { apps, departments, manageableDepartments };
       });

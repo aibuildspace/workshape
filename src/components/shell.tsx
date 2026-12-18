@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BriefcaseBusiness, Building2, Ellipsis, FileText, House, Workflow, Wrench } from "lucide-react";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { loginAsDevProfile, logout, returnToTestOwner, switchTestProfile } from "../../app/actions";
@@ -16,11 +17,10 @@ import { WorkspaceNavigation } from "./workspace-navigation";
 import { MenuDisclosure } from "./menu-disclosure";
 import { TestProfilePicker } from "./test-profile-picker";
 
-function NavIcon({ name }: { name: "home" | "work" | "forms" | "tools" | "departments" | "more" }) {
-  const paths = { home: "M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z", work: "M4 6h16v14H4z M8 6V4h8v2 M4 11h16",
-    forms: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7", tools: "M14 5a4 4 0 0 0-4 5L4 16l4 4 6-6a4 4 0 0 0 5-5l-3 3-3-3z",
-    departments: "M4 20V6h7v14 M11 10h9v10 M7 9h1 M7 13h1 M14 13h3 M14 16h3", more: "M5 12h.01 M12 12h.01 M19 12h.01" };
-  return <svg className="workspace-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
+const navIcons = { home: House, maps: Workflow, work: BriefcaseBusiness, forms: FileText, tools: Wrench, departments: Building2, more: Ellipsis };
+function NavIcon({ name }: { name: keyof typeof navIcons }) {
+  const Icon = navIcons[name];
+  return <Icon className="workspace-nav-icon" strokeWidth={1.7} aria-hidden="true" />;
 }
 
 function WorkspaceActions({ attentionCount, showAssistant, mobile = false }: {
@@ -36,7 +36,7 @@ function WorkspaceActions({ attentionCount, showAssistant, mobile = false }: {
   </div>;
 }
 
-export async function Shell({ actor, section, children }: { actor: Actor; section: "home" | "work" | "processes" | "objects" | "tools" | "agents" | "modules" | "landscape" | "templates" | "manage" | "accounts" | "account" | "ai-activity" | "admin" | "tables" | "permissions"; children: ReactNode }) {
+export async function Shell({ actor, section, children }: { actor: Actor; section: "home" | "maps" | "work" | "processes" | "objects" | "tools" | "agents" | "modules" | "landscape" | "templates" | "manage" | "accounts" | "account" | "ai-activity" | "admin" | "tables" | "permissions"; children: ReactNode }) {
   const session = await currentWebSession();
   const profiles = session?.canUseTestProfiles
     ? testProfiles.filter(({ key }) => testProfileActor(key)) : [];
@@ -52,7 +52,7 @@ export async function Shell({ actor, section, children }: { actor: Actor; sectio
   const showManagement = process.env.WORKSHAPE_SHOW_MANAGEMENT === "1" && ["function_owner", "hr"].includes(actor.role);
   const chatScoringAvailable = Boolean(await chatScoringPilot());
   const attentionCount = listAssignedWork(actor, listCases(actor)).length;
-  return <div className="workspace">
+  return <div className="workspace" data-section={section}>
     <AiWorkspace key={actor.id} actorId={actor.id} canCreate={actor.role === "function_owner"}
       canConfigureAi={canAdminister} aiAvailable={aiProviderAvailable()}
       chatScoringAvailable={chatScoringAvailable} home={section === "home"}>
@@ -63,6 +63,7 @@ export async function Shell({ actor, section, children }: { actor: Actor; sectio
         <WorkspaceActions attentionCount={attentionCount} showAssistant={section !== "home"} mobile />
         <WorkspaceNavigation key={section}>
           <Link href="/" aria-label="Home" aria-current={section === "home" ? "page" : undefined}><NavIcon name="home" /><span className="workspace-nav-label">Home</span></Link>
+          <Link href="/maps" aria-label="Processes" aria-current={section === "maps" ? "page" : undefined}><NavIcon name="maps" /><span className="workspace-nav-label">Processes</span></Link>
           <Link href="/work" aria-label="Work" aria-current={section === "work" ? "page" : undefined}><NavIcon name="work" /><span className="workspace-nav-label">Work</span></Link>
           <Link href="/processes" aria-label="Request forms" aria-current={section === "processes" ? "location" : undefined}><NavIcon name="forms" /><span className="workspace-nav-label">Request forms</span></Link>
           <Link href="/tools" aria-label="Tools" aria-current={section === "tools" || section === "objects" ? "location" : undefined}><NavIcon name="tools" /><span className="workspace-nav-label">Tools</span></Link>

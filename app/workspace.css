@@ -1,0 +1,5 @@
+.workspace, .login-screen {
+  --ink: #1c202a; --muted: #616878; --line: #e1e5ec; --primary: #076e76; --primary-dark: #095960;
+  --paper: #f8f9fc; --tint: #eceff5; --focus: #3459d1;
+  background-color: var(--paper); color: var(--ink);
+}

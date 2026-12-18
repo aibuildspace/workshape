@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./styles.css";
+import "./workspace.css";
+import "./maps.css";
 
 export const metadata: Metadata = {
   title: { default: "Workshape", template: "%s | Workshape" },

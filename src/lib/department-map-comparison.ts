@@ -77,16 +77,19 @@ export function compareDepartmentMaps(current: DepartmentMap, proposed: Departme
   const links = compareLinks(current.connections, proposed.connections);
   const sameLinks = !links.added.length && !links.changed.length && !links.removed.length;
   const questionsChanged = !equalItems(current.questions, proposed.questions);
+  const nameChanged = current.name !== proposed.name;
+  const purposeChanged = current.purpose !== proposed.purpose;
+  const notesChanged = (current.notes ?? "") !== (proposed.notes ?? "");
+  const boxOrderChanged = !equalItems(currentOrder, proposedOrder);
+  const linkOrderChanged = sameLinks && current.connections.some((link, index) => {
+    const next = proposed.connections[index];
+    return link.from !== next.from || link.to !== next.to || link.label !== next.label;
+  });
 
   return {
-    nameChanged: current.name !== proposed.name,
-    purposeChanged: current.purpose !== proposed.purpose,
-    boxOrderChanged: !equalItems(currentOrder, proposedOrder),
-    linkOrderChanged: sameLinks && current.connections.some((link, index) => {
-      const next = proposed.connections[index];
-      return link.from !== next.from || link.to !== next.to || link.label !== next.label;
-    }),
-    questionsChanged,
+    nameChanged, purposeChanged, notesChanged, boxOrderChanged, linkOrderChanged, questionsChanged,
+    hasChanges: nameChanged || purposeChanged || notesChanged || questionsChanged || boxOrderChanged || linkOrderChanged ||
+      !sameLinks || !!(boxes.added.length || boxes.changed.length || boxes.removed.length),
     questionOrderChanged: questionsChanged && !removedQuestions.length && !remainingQuestions.length,
     removedQuestions,
     boxes,

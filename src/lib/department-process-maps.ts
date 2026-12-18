@@ -1,51 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import type { Actor } from "./accounts";
 import { db, transaction } from "./db";
+import { departmentMapSchema } from "./department-map-schema";
 import { canManageDomain, canReadDomain, WorkflowError } from "./workflow";
+import { writeMapFiles } from "./map-files";
+import { mapMarkdown, mapOrder, type MapFile } from "./map-markdown";
+import { agentObjectLinks, departmentLibraryLinks } from "./department-library";
+import { processTitle } from "./process";
 import { mapReviewIssues } from "./department-map-review";
 
-const stepId = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
-const stepSchema = z.object({
-  id: stepId,
-  kind: z.enum(["start", "action", "decision", "end"]),
-  label: z.string().trim().min(2, "Give every box a label of at least 2 characters.").max(100),
-  owner: z.string().trim().max(100),
-  detail: z.string().trim().max(500),
-  sourceIds: z.array(z.string().max(100)).max(5),
-  position: z.object({ x: z.number().finite().min(-10000).max(10000),
-    y: z.number().finite().min(-10000).max(10000) }).strict().optional(),
-}).strict();
-const connectionSchema = z.object({
-  from: stepId, to: stepId, label: z.string().trim().max(100),
-}).strict();
-
-export const departmentMapSchema = z.object({
-  name: z.string().trim().min(2, "Give the process a name of at least 2 characters.").max(100),
-  purpose: z.string().trim().max(1000),
-  steps: z.array(stepSchema).max(30),
-  connections: z.array(connectionSchema).max(60),
-  questions: z.array(z.string().trim().min(1).max(300)).max(8),
-}).strict().superRefine((map, ctx) => {
-  const ids = new Set<string>();
-  for (const [index, step] of map.steps.entries()) {
-    if (ids.has(step.id)) ctx.addIssue({ code: "custom", path: ["steps", index, "id"], message: "Step IDs must be unique." });
-    ids.add(step.id);
-  }
-  const edges = new Set<string>();
-  for (const [index, edge] of map.connections.entries()) {
-    if (!ids.has(edge.from) || !ids.has(edge.to) || edge.from === edge.to)
-      ctx.addIssue({ code: "custom", path: ["connections", index], message: "Connect two different existing steps." });
-    const key = `${edge.from}:${edge.to}:${edge.label}`;
-    if (edges.has(key)) ctx.addIssue({ code: "custom", path: ["connections", index], message: "This connection already exists." });
-    edges.add(key);
-  }
-});
-
-export const aiDepartmentMapSchema = z.object({
-  map: departmentMapSchema,
-}).strict();
-export type DepartmentMap = z.infer<typeof departmentMapSchema>;
+export { aiDepartmentMapSchema, departmentMapSchema, type DepartmentMap } from "./department-map-schema";
 
 type MapRow = { id: string; domain_id: string; draft: string; revision: number;
   approved_version: number | null; approved_revision: number | null; updated_at: string };
@@ -62,27 +26,71 @@ function mapRow(domainId: string, mapId: string) {
     FROM department_flow_maps WHERE domain_id = ? AND id = ?`).get(domainId, mapId) as MapRow | undefined;
 }
 
-export function mapSources(actor: Actor, domainId: string) {
+const appReference = (id: string, version: number) => `app:${id}:v${version}`;
+
+// Link to the current saved map that members actually open. A published
+// form alone grants no map access. Never infer a step from a similar title.
+export function requestFormMaps(actor: Actor, processId: string, version: number) {
+  const app = db().prepare(`SELECT domain_id AS domainId FROM processes WHERE id = ?
+    AND published_version = ? AND uninstalled_at IS NULL`).get(processId, version) as { domainId: string | null } | undefined;
+  if (!app?.domainId || !canReadDomain(actor, app.domainId)) return [];
+  const source = appReference(processId, version);
+  const rows = db().prepare(`SELECT id, draft, revision, approved_revision FROM department_flow_maps
+    WHERE domain_id = ? AND json_valid(draft) AND EXISTS (
+      SELECT 1 FROM json_each(draft, '$.steps') step, json_each(step.value, '$.sourceIds') link WHERE link.value = ?
+    ) ORDER BY updated_at DESC, id`).all(app.domainId, source) as Pick<MapRow, "id" | "draft" | "revision" | "approved_revision">[];
+  return rows.flatMap((row) => {
+    // An unreadable map must not block a published request form.
+    const parsed = departmentMapSchema.safeParse(JSON.parse(row.draft));
+    if (!parsed.success) return [];
+    const map = parsed.data;
+    const { boxes, visited } = mapOrder(map);
+    const steps = [...visited].flatMap((id, index) => {
+      const step = boxes.get(id)!;
+      return step.sourceIds.includes(source) ? [{ id, number: index + 1, label: step.label }] : [];
+    });
+    return { id: row.id, name: map.name, draft: row.revision !== row.approved_revision,
+      href: `/modules/${app.domainId}/maps/${row.id}`, steps };
+  });
+}
+
+type SourceUse = "context" | "editor" | "files";
+export function mapSources(actor: Actor, domainId: string, use: SourceUse = "context") {
   const department = domain(actor, domainId);
-  const apps = db().prepare(`SELECT p.id, p.published_version AS version, v.definition
+  // Keep the model's catalog bounded. Linked forms remain navigable even
+  // when more than 30 other forms have been published in the department.
+  const limit = use === "context" ? 30 : -1;
+  const apps = db().prepare(`SELECT p.id, p.published_version AS version,
+      json_extract(v.definition, '$.name') AS name, json_extract(v.definition, '$.purpose') AS purpose
     FROM processes p JOIN process_versions v ON v.process_id = p.id AND v.version = p.published_version
-    WHERE p.domain_id = ? AND p.uninstalled_at IS NULL ORDER BY p.updated_at DESC LIMIT 30`)
-    .all(domainId) as { id: string; version: number; definition: string }[];
+    WHERE p.domain_id = ? AND p.uninstalled_at IS NULL ORDER BY p.updated_at DESC LIMIT ?`)
+    .all(domainId, limit) as { id: string; version: number; name: string; purpose: string }[];
   const tools = db().prepare(`SELECT t.id, t.name, t.description FROM module_tools m
-    JOIN tools t ON t.id = m.tool_id WHERE m.domain_id = ? ORDER BY t.name LIMIT 30`)
-    .all(domainId) as { id: string; name: string; description: string }[];
+    JOIN tools t ON t.id = m.tool_id WHERE m.domain_id = ? ORDER BY t.name LIMIT ?`)
+    .all(domainId, limit) as { id: string; name: string; description: string }[];
   const objects = db().prepare(`SELECT o.id, o.name, o.description FROM module_objects m
-    JOIN objects o ON o.id = m.object_id WHERE m.domain_id = ? ORDER BY o.name LIMIT 30`)
-    .all(domainId) as { id: string; name: string; description: string }[];
+    JOIN objects o ON o.id = m.object_id WHERE m.domain_id = ? ORDER BY o.name LIMIT ?`)
+    .all(domainId, limit) as { id: string; name: string; description: string }[];
+  const links = use === "editor" ? departmentLibraryLinks(actor, domainId) : null;
+  function resource(item: typeof tools[number], kind: "Tool" | "Object") {
+    const id = `${kind.toLowerCase()}:${item.id}`;
+    const source = { id, kind, name: item.name, description: item.description };
+    if (!links) return source;
+    const agents = kind === "Object" ? agentObjectLinks(actor, domainId, item.id) : [];
+    const href = links.get(id) ?? (agents.length === 1 ? agents[0].href :
+      agents.length ? `/modules/${domainId}?view=library&q=${encodeURIComponent(item.name)}` : undefined);
+    return { ...source, href };
+  }
   return {
     department: { name: department.name, description: department.description },
     sources: [
-      ...apps.map((app) => {
-        const definition = JSON.parse(app.definition) as { name: string; purpose: string };
-        return { id: `app:${app.id}:v${app.version}`, kind: "Published app", name: definition.name, description: definition.purpose };
-      }),
-      ...tools.map((tool) => ({ id: `tool:${tool.id}`, kind: "Tool", name: tool.name, description: tool.description })),
-      ...objects.map((object) => ({ id: `object:${object.id}`, kind: "Object", name: object.name, description: object.description })),
+      ...apps.map((app) => ({
+        id: appReference(app.id, app.version), kind: "Published app",
+        name: use === "context" ? app.name : processTitle(app.name), description: app.purpose,
+        ...(links ? { href: `/processes/${app.id}/request` } : {}),
+      })),
+      ...tools.map((item) => resource(item, "Tool")),
+      ...objects.map((item) => resource(item, "Object")),
     ],
   };
 }
@@ -99,8 +107,8 @@ export function listDepartmentMaps(actor: Actor, domainId: string) {
   });
 }
 
-export function readDepartmentMap(actor: Actor, domainId: string, mapId: string) {
-  const context = mapSources(actor, domainId);
+export function readDepartmentMap(actor: Actor, domainId: string, mapId: string, use: SourceUse = "context") {
+  const context = mapSources(actor, domainId, use);
   const row = mapRow(domainId, mapId);
   if (!row) throw new WorkflowError("This process map is unavailable or you do not have access.", 404);
   return { ...context, id: row.id, map: departmentMapSchema.parse(JSON.parse(row.draft)),
@@ -108,8 +116,8 @@ export function readDepartmentMap(actor: Actor, domainId: string, mapId: string)
     approvedRevision: row.approved_revision, canApprove: canManageDomain(actor, domainId) };
 }
 
-export function newDepartmentMap(actor: Actor, domainId: string) {
-  const context = mapSources(actor, domainId);
+export function newDepartmentMap(actor: Actor, domainId: string, use: SourceUse = "context") {
+  const context = mapSources(actor, domainId, use);
   return { ...context, id: null, map: null, revision: 0, approvedVersion: null,
     approvedRevision: null, canApprove: canManageDomain(actor, domainId) };
 }
@@ -118,7 +126,7 @@ export function saveDepartmentMap(actor: Actor, domainId: string, mapId: string 
   const parsed = departmentMapSchema.safeParse(raw);
   if (!parsed.success) throw new WorkflowError(parsed.error.issues[0]?.message ?? "Review the process map.");
   return transaction(() => {
-    const context = mapSources(actor, domainId);
+    const context = mapSources(actor, domainId, "files");
     const row = mapId ? mapRow(domainId, mapId) : undefined;
     if (mapId && !row) throw new WorkflowError("This process map is unavailable or you do not have access.", 404);
     if (!Number.isInteger(expectedRevision) || expectedRevision !== (row?.revision ?? 0))
@@ -129,7 +137,12 @@ export function saveDepartmentMap(actor: Actor, domainId: string, mapId: string 
       if (!knownSources.has(sourceId) && !prior?.steps.some((item) => item.sourceIds.includes(sourceId)))
         throw new WorkflowError("A map source is unavailable. Remove it and try again.", 409);
     }
-    if (row && JSON.stringify(parsed.data) === JSON.stringify(prior)) return { id: row.id, revision: row.revision };
+    const mirror = (id: string, revision: number) => {
+      try { writeMapFiles(id, parsed.data, context.sources); }
+      catch { return { id, revision, fileError: "Draft saved. Could not write the Markdown files on the server. Check folder permissions and save again." }; }
+      return { id, revision };
+    };
+    if (row && JSON.stringify(parsed.data) === JSON.stringify(prior)) return mirror(row.id, row.revision);
     const revision = (row?.revision ?? 0) + 1;
     const at = new Date().toISOString();
     const id = row?.id ?? randomUUID();
@@ -138,8 +151,14 @@ export function saveDepartmentMap(actor: Actor, domainId: string, mapId: string 
     else db().prepare(`INSERT INTO department_flow_maps
       (id, domain_id, draft, revision, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(id, domainId, JSON.stringify(parsed.data), revision, actor.id, at);
-    return { id, revision };
+    return mirror(id, revision);
   });
+}
+
+export function downloadMapFile(actor: Actor, domainId: string, mapId: string, revision: number, name: MapFile) {
+  const detail = readDepartmentMap(actor, domainId, mapId, "files");
+  if (detail.revision !== revision) throw new WorkflowError("The map changed. Reload it to download the latest draft.", 409);
+  return mapMarkdown(detail.map, detail.sources)[name];
 }
 
 export function approveDepartmentMap(actor: Actor, domainId: string, mapId: string, expectedRevision: number) {

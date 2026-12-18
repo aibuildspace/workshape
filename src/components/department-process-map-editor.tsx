@@ -1,8 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type SetStateAction } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { arrangeMap, freePosition, mapColumn, mapOrder, mapRow, placeMissingSteps } from "@/lib/map-layout";
+import { mapEdges, mapEdgeTypes } from "./process-map-edges";
+import { ChevronLeft, ChevronRight, Files, LayoutGrid, Link2, ListChecks, ListOrdered, Maximize, MessagesSquare, Minus, MoreHorizontal, Pencil, Plus, Redo2, Sparkles, Undo2, Unlink, Workflow, X } from "lucide-react";
+import { MapDocuments } from "./map-documents";
+import type { MapSuggestion } from "./map-attachments";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import {
-  Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState, useReactFlow,
+  Background, ControlButton, Controls, Handle, Position, ReactFlow, useNodesInitialized, useNodesState, useReactFlow, useViewport,
   type Connection, type Edge, type Node, type NodeProps, type Viewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -10,18 +17,19 @@ import type { DepartmentMap } from "@/lib/department-process-maps";
 import { mapReviewFindings, type MapReviewTarget } from "@/lib/department-map-review";
 import { changeMapHistory, initialMapHistory } from "@/lib/department-map-history";
 import { AdjacentBoxControl, type AddAdjacentBox, type AdjacentKind, type Side } from "./process-map-adjacent-box";
-import { ProcessMapProposal } from "./process-map-proposal";
-import { ProcessMapSteps } from "./process-map-steps";
+import { ProcessMapChat, useProcessMapChat } from "./process-map-chat";
+import { ProcessMapSteps, StepResources, type StepResource } from "./process-map-steps";
 import { useUnsavedDraftWarning } from "./use-unsaved-draft-warning";
 
 type Step = DepartmentMap["steps"][number];
 type MapView = "text" | "canvas";
 type SettingsField = "label" | "type" | "next";
-type Source = { id: string; kind: string; name: string; description: string };
-type Detail = { id: string | null; department: { name: string; description: string }; sources: Source[];
+type Source = { id: string; kind: string; name: string; description: string; href?: string };
+export type MapDetail = { id: string | null; department: { name: string; description: string }; sources: Source[];
   map: DepartmentMap | null; revision: number; approvedVersion: number | null;
   approvedRevision: number | null; canApprove: boolean };
-type ProcessNode = Node<{ step: Step; active: boolean; canAdd: boolean; focusLabel: boolean;
+type CardData = { step: Step; number: number };
+type ProcessNode = Node<CardData & { linkCount: number; active: boolean; canAdd: boolean; focusLabel: boolean;
   addAdjacent: AddAdjacentBox;
   labelFocused: () => void;
   select: (id: string) => void; update: (id: string, patch: Partial<Step>, group?: string) => void;
@@ -36,11 +44,35 @@ function newStepLabel(steps: Step[], kind: Step["kind"]) {
   return label;
 }
 
+function StepCard({ step, number, active, arrows, actions, children }: CardData & {
+  active: boolean; arrows?: ReactNode; actions?: ReactNode; children: ReactNode;
+}) {
+  return <div className={"process-board-box kind-" + step.kind + (active ? " is-selected" : "")}>
+    <Handle type="target" position={Position.Left} isConnectable={!!actions && step.kind !== "start"} aria-hidden="true" />
+    {arrows}
+    <div className="process-board-box-body">
+      <div className="process-board-box-top">
+        <small><b>{number}</b>{step.kind}</small>
+        {actions}
+      </div>
+      {children}
+      {step.owner && <span className="process-board-owner" title={step.owner}>{step.owner}</span>}
+    </div>
+    <Handle type="source" position={Position.Right} isConnectable={!!actions && step.kind !== "end"} aria-hidden="true" />
+  </div>;
+}
+
+function PreviewBox({ data, selected }: NodeProps<Node<CardData>>) {
+  return <StepCard {...data} active={selected}>
+    <strong className="process-board-label" title={data.step.label}>{data.step.label}</strong>
+  </StepCard>;
+}
+
 function ProcessBox({ data, positionAbsoluteX, positionAbsoluteY, width, height }: NodeProps<ProcessNode>) {
   const { step, active, canAdd, focusLabel, labelFocused, addAdjacent, select, update, endGroup, openSettings } = data;
   const flow = useReactFlow<ProcessNode>();
   const [label, setLabel] = useState(step.label);
-  const labelRef = useRef<HTMLInputElement>(null);
+  const labelRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (document.activeElement !== labelRef.current) setLabel(step.label);
   }, [step.label]);
@@ -52,7 +84,7 @@ function ProcessBox({ data, positionAbsoluteX, positionAbsoluteY, width, height 
       const canvas = input?.closest(".process-board-canvas")?.getBoundingClientRect();
       if (!input || !box || !canvas) return;
       const zoom = flow.getZoom();
-      const editingZoom = canvas.width < 560 ? Math.max(0.8, zoom) : zoom;
+      const editingZoom = Math.max(0.85, zoom);
       if (editingZoom !== zoom || box.left < canvas.left + 32 || box.right > canvas.right - 32 ||
         box.top < canvas.top + 12 || box.bottom > canvas.bottom - 12) {
         void flow.setCenter(positionAbsoluteX + width / 2, positionAbsoluteY + height / 2, { zoom: editingZoom });
@@ -63,44 +95,158 @@ function ProcessBox({ data, positionAbsoluteX, positionAbsoluteY, width, height 
     });
     return () => window.cancelAnimationFrame(frame);
   }, [flow, focusLabel, labelFocused, positionAbsoluteX, positionAbsoluteY, width, height]);
-  return <div className={"process-board-box kind-" + step.kind + (active ? " is-selected" : "")}>
-    <Handle type="target" position={Position.Left} aria-hidden="true" />
-    {step.kind !== "start" && <AdjacentBoxControl step={step} side="before" disabled={!canAdd} onAdd={addAdjacent} />}
-    {step.kind !== "end" && <AdjacentBoxControl step={step} side="after" disabled={!canAdd} onAdd={addAdjacent} />}
-    <div className="process-board-box-body">
-      <div className="process-board-box-top"><small>{step.kind}</small>
+  return <StepCard step={step} number={data.number} active={active}
+    arrows={<>
+      {step.kind !== "start" && <AdjacentBoxControl step={step} side="before" disabled={!canAdd} onAdd={addAdjacent} />}
+      {step.kind !== "end" && <AdjacentBoxControl step={step} side="after" disabled={!canAdd} onAdd={addAdjacent} />}
+    </>}
+    actions={<>
+        {data.linkCount > 0 && <button className="map-box-links nodrag nopan" type="button"
+          title="Linked resources" aria-label={`Show resources for ${step.label}`} aria-expanded={active}
+          onClick={(event) => {
+            event.stopPropagation();
+            select(step.id);
+            const canvas = event.currentTarget.closest(".process-board-canvas");
+            requestAnimationFrame(() => canvas?.querySelector<HTMLAnchorElement>(".map-step-resources a")?.focus({ preventScroll: true }));
+          }}><Link2 />{data.linkCount}</button>}
         <button type="button" className="process-board-settings-button nodrag nopan"
           aria-label={"Settings for " + step.label} title="Box settings"
-          onClick={(event) => { event.stopPropagation(); openSettings(step.id); }}>···</button></div>
-      <input ref={labelRef} className="process-board-label nodrag nopan"
+          onClick={(event) => { event.stopPropagation(); openSettings(step.id); }}><MoreHorizontal /></button>
+    </>}>
+      <textarea rows={2} title={step.label} ref={labelRef} className="process-board-label nodrag nopan"
         aria-label={"Label for " + (step.label || "untitled box")} value={label} maxLength={100}
         onFocus={() => select(step.id)}
-        onKeyDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur(); }
+        }}
         onChange={(event) => { setLabel(event.target.value); update(step.id, { label: event.target.value }, "step:" + step.id + ":label"); }}
         onBlur={endGroup} />
-      {step.owner && <span className="process-board-owner">{step.owner}</span>}
-    </div>
-    <Handle type="source" position={Position.Right} aria-hidden="true" />
+  </StepCard>;
+}
+const nodeTypes = { process: ProcessBox, preview: PreviewBox };
+const fitOptions = { padding: { x: 36, y: 76 }, maxZoom: 1 };
+const fitStep = (id: string) => ({ nodes: [{ id }], padding: 24, minZoom: .8, maxZoom: 1 });
+
+function StepPicker({ map, activeId, jump }: { map: DepartmentMap; activeId?: string; jump: (id: string) => void }) {
+  const { visited, boxes } = mapOrder(map);
+  const steps = [...visited];
+  const index = activeId ? steps.indexOf(activeId) : -1;
+  return <div className="map-step-picker" role="group" aria-label="Navigate process steps">
+    <button className="map-icon" type="button" aria-label="Previous step in outline" disabled={index <= 0}
+      onClick={() => jump(steps[index - 1])}><ChevronLeft /></button>
+    <label><ListOrdered />
+      <select aria-label="Jump to step" value="" onChange={(event) => jump(event.target.value)}>
+        <option value="" disabled>{index === -1 ? "Jump to step" : `Step ${index + 1} of ${steps.length}`}</option>
+        {steps.map((id, i) => <option value={id} key={id}>{i + 1}. {boxes.get(id)?.label || "Untitled box"}</option>)}
+      </select>
+    </label>
+    <button className="map-icon" type="button" aria-label="Next step in outline" disabled={index >= steps.length - 1}
+      onClick={() => jump(steps[index + 1])}><ChevronRight /></button>
   </div>;
 }
-const nodeTypes = { process: ProcessBox };
 
-function ProcessCanvas({ nodes, edges, validConnection, onConnect, onMove, onSelectStep, onSelectConnection, onPaneClick,
-  viewport, onViewportChange }: {
-  nodes: ProcessNode[]; edges: Edge[]; validConnection: (value: Connection | Edge) => boolean;
+function MapControls() {
+  const { zoom } = useViewport();
+  const flow = useReactFlow();
+  return <Controls position="bottom-right" orientation="horizontal" showZoom={false} showFitView={false} showInteractive={false}>
+    <ControlButton title="Zoom out" aria-label="Zoom out" disabled={zoom <= .05}
+      onClick={() => void flow.zoomOut()}><Minus /></ControlButton>
+    <ControlButton className="map-zoom" title="Reset to 100%" aria-label="Reset to 100%"
+      onClick={() => void flow.zoomTo(1)}>{Math.round(zoom * 100)}%</ControlButton>
+    <ControlButton title="Zoom in" aria-label="Zoom in" disabled={zoom >= 2}
+      onClick={() => void flow.zoomIn()}><Plus /></ControlButton>
+    <ControlButton title="Fit map" aria-label="Fit map" onClick={() => void flow.fitView(fitOptions)}><Maximize /></ControlButton>
+  </Controls>;
+}
+
+// The canvas may be hidden while the file pane occupies a narrow screen.
+// Fit only after the nodes and the visible canvas both have dimensions.
+type CanvasFocus = { jump?: { id: string; instant?: boolean }; onJumpDone?: () => void };
+function FitCanvas({ restored = false, jump, onJumpDone }: CanvasFocus & { restored?: boolean }) {
+  const { fitView } = useReactFlow();
+  const ready = useNodesInitialized();
+  const marker = useRef<HTMLSpanElement>(null);
+  // A fit during mount emits onMoveEnd before the files pane is measured.
+  // Only a viewport supplied at mount is a user view that should be kept.
+  const keepInitial = useRef(restored);
+  const size = useRef<DOMRectReadOnly | null>(null);
+  useEffect(() => {
+    const canvas = marker.current?.closest(".process-board-canvas");
+    if (!canvas || !ready) return;
+    let frame = 0;
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      const { width, height } = contentRect;
+      cancelAnimationFrame(frame);
+      if (!width || !height) return;
+      const previous = size.current;
+      if (!jump && (previous ? previous.width === width && previous.height === height : keepInitial.current)) {
+        size.current = contentRect;
+        return;
+      }
+      frame = requestAnimationFrame(() => {
+        size.current = contentRect;
+        if (!jump) { void fitView(fitOptions); return; }
+        void fitView({ ...fitStep(jump.id),
+          duration: jump.instant || matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180 });
+        onJumpDone?.();
+      });
+    });
+    observer.observe(canvas);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [fitView, jump, onJumpDone, ready]);
+  return <span ref={marker} hidden />;
+}
+
+function ProposalCanvas({ map, comparing }: { map: DepartmentMap; comparing: boolean }) {
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node<CardData>>([]);
+  const [jump, setJump] = useState<{ id: string }>();
+  const clearJump = useCallback(() => setJump(undefined), []);
+  useEffect(() => {
+    const { numbers } = mapOrder(map);
+    setNodes(placeMissingSteps(map).steps.map((step) => ({ id: step.id, type: "preview",
+      data: { step, number: numbers.get(step.id)! }, position: step.position!, ariaLabel: step.label })));
+  }, [map, setNodes]);
+  function focus(id: string) {
+    setNodes((current) => current.map((node) => ({ ...node, selected: node.id === id })));
+    setJump({ id });
+  }
+  return <div className="process-board-canvas map-proposal-canvas" role="region" aria-label={comparing ? "Current draft" : "Proposed process"}>
+    <ReactFlow nodes={nodes} onNodesChange={onNodesChange}
+      edges={mapEdges(map, nodes)} edgeTypes={mapEdgeTypes} nodeTypes={nodeTypes}
+      fitView fitViewOptions={fitOptions} minZoom={0.05} maxZoom={2} nodesDraggable={false} nodesConnectable={false}
+      onNodeClick={(_, node) => focus(node.id)} elementsSelectable={false} deleteKeyCode={null}>
+      {/* React Flow already fits this keyed preview at mount. Only refit on a later resize or jump. */}
+      <FitCanvas restored jump={jump} onJumpDone={clearJump} /><Background gap={22} size={1.2} color="#dce2e8" /><MapControls />
+    </ReactFlow>
+    {map.steps.length > 1 && <StepPicker map={map} activeId={nodes.find((node) => node.selected)?.id} jump={focus} />}
+  </div>;
+}
+
+function ProcessCanvas({ map, nodes, selectedConnectionIndex, validConnection, onConnect, onMove, onSelectStep, onSelectConnection, onPaneClick,
+  viewport, onViewportChange, jump, onJumpDone }: CanvasFocus & {
+  map: DepartmentMap; nodes: ProcessNode[]; selectedConnectionIndex: number; validConnection: (value: Connection | Edge) => boolean;
   onConnect: (value: Connection) => void; onMove: (positions: Map<string, ProcessNode["position"]>) => void;
   onSelectStep: (id: string) => void; onSelectConnection: (index: number) => void; onPaneClick: () => void;
   viewport: Viewport | undefined; onViewportChange: (value: Viewport) => void;
 }) {
+  // React Flow queues another fit when its fitView prop turns true. Clearing
+  // a completed step jump must never queue a second fit of the entire map.
+  const [initialFit] = useState(() => viewport ? null : jump ? fitStep(jump.id) : fitOptions);
   const [flowNodes, setFlowNodes, onFlowNodesChange] = useNodesState<ProcessNode>(nodes);
   useEffect(() => {
     setFlowNodes((current) => {
-      const selected = new Set(current.filter((node) => node.selected).map((node) => node.id));
-      return nodes.map((node) => ({ ...node, selected: selected.has(node.id) }));
+      const previous = new Map(current.map((node) => [node.id, node]));
+      return nodes.map((node) => {
+        const existing = previous.get(node.id);
+        return { ...node, measured: existing?.measured, selected: existing?.selected };
+      });
     });
   }, [nodes, setFlowNodes]);
-  return <ReactFlow nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} fitView={!viewport} defaultViewport={viewport}
-    fitViewOptions={{ padding: 0.15, maxZoom: 1 }} minZoom={0.2} maxZoom={2}
+  const edges = mapEdges(map, flowNodes, { selected: selectedConnectionIndex, open: onSelectConnection });
+  return <ReactFlow nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={mapEdgeTypes}
+    fitView={!!initialFit} defaultViewport={viewport}
+    fitViewOptions={initialFit ?? undefined} minZoom={0.05} maxZoom={2}
     onNodesChange={(changes) => {
       onFlowNodesChange(changes);
       const positions = new Map<string, ProcessNode["position"]>();
@@ -113,17 +259,30 @@ function ProcessCanvas({ nodes, edges, validConnection, onConnect, onMove, onSel
     onNodeClick={(_, node) => onSelectStep(node.id)}
     onEdgeClick={(_, edge) => onSelectConnection(Number(edge.id))}
     onPaneClick={onPaneClick} onMoveEnd={(_, value) => onViewportChange(value)} deleteKeyCode={null}>
-    <Background gap={22} size={1.2} color="#dce2e8" /><Controls showInteractive={false} />
+    <FitCanvas restored={!!viewport} jump={jump} onJumpDone={onJumpDone} />
+    <Background gap={22} size={1.2} color="#dce2e8" /><MapControls />
   </ReactFlow>;
 }
 
-export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, actorId }: {
-  domainId: string; initial: Detail; aiAvailable: boolean; actorId: string;
+export function DepartmentProcessMapEditor({ domainId, initial, initialStep, aiAvailable, actorId, imported, suggestion, blank, onSaved }: {
+  domainId: string; initial: MapDetail; aiAvailable: boolean; actorId: string;
+  blank?: boolean; imported?: DepartmentMap; suggestion?: MapSuggestion; initialStep?: string | null;
+  onSaved: (map: { id: string; name: string; purpose: string }) => void;
 }) {
+  const router = useRouter();
+  // While the server-rendered board is unmeasured, CSS chooses the layout.
+  const [roomy, setRoomy] = useState<boolean | null>(null);
+  const [filesPreference, setFilesPreference] = useState<boolean | null>(null);
+  const filesOpen = filesPreference ?? (roomy !== false && !!(initial.map?.steps.length || imported?.steps.length || suggestion));
+  const [fileError, setFileError] = useState("");
+  const knownSources = new Set(initial.sources.map((item) => item.id));
+  const missingSources = imported?.steps.some((step) => step.sourceIds.some((id) => !knownSources.has(id)));
   const startingMap: DepartmentMap = initial.map ?? {
     name: "New process", purpose: "", steps: [], connections: [], questions: [],
   };
-  const [history, setHistory] = useState(() => initialMapHistory(startingMap));
+  const [history, setHistory] = useState(() => initialMapHistory(imported ? {
+    ...imported, steps: imported.steps.map((step) => ({ ...step, sourceIds: step.sourceIds.filter((id) => knownSources.has(id)) })),
+  } : startingMap));
   const map = history.present;
   const [viewportView, setViewportView] = useState<MapView | null>(null);
   const [viewPreference, setViewPreference] = useState<MapView | null>(null);
@@ -134,8 +293,13 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
   const [revision, setRevision] = useState(initial.revision);
   const [approvedVersion, setApprovedVersion] = useState(initial.approvedVersion);
   const [approvedRevision, setApprovedRevision] = useState(initial.approvedRevision);
-  const [selection, setSelection] = useState<{ kind: "step"; id: string } | { kind: "connection"; index: number } | null>(null);
+  const [selection, setSelection] = useState<{ kind: "step"; id: string } | { kind: "connection"; index: number; below?: boolean } | null>(
+    initialStep ? { kind: "step", id: initialStep } : null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [jump, setJump] = useState<CanvasFocus["jump"]>(initialStep ? { id: initialStep, instant: true } : undefined);
+  const clearJump = useCallback(() => setJump(undefined), []);
+  const processName = useRef<HTMLInputElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
   const [canvasVersion, setCanvasVersion] = useState(0);
   const [canvasViewport, setCanvasViewport] = useState<Viewport>();
   const [settingsStepId, setSettingsStepId] = useState<string | null>(null);
@@ -154,20 +318,47 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
   const textHeading = useRef<HTMLHeadingElement>(null);
   const outlineFrom = useRef<HTMLSelectElement>(null);
   const outlineTo = useRef<HTMLSelectElement>(null);
-  const questionsHeading = useRef<HTMLHeadingElement>(null);
-  const [overlay, setOverlay] = useState<"review" | "ai" | null>(!initial.id && aiAvailable ? "ai" : null);
-  const suggestionDescription = useRef<HTMLTextAreaElement>(null);
-  const [description, setDescription] = useState("");
-  const [proposal, setProposal] = useState<DepartmentMap | null>(null);
+  const [overlay, setOverlay] = useState<"review" | "ai" | null>(!initial.id && !imported && !blank && aiAvailable ? "ai" : null);
+  const chatButton = useRef<HTMLButtonElement>(null);
+  const [phonePreview, setPhonePreview] = useState(false);
+  const [compareTurn, setCompareTurn] = useState<number>();
   const [connection, setConnection] = useState({ from: "", to: "", label: "" });
   const [outlineError, setOutlineError] = useState("");
-  const [pending, setPending] = useState<"saving" | "approving" | "suggesting" | null>(null);
-  const busy = pending !== null;
+  const [pending, setPending] = useState<"saving" | "approving" | null>(null);
+  const dirty = JSON.stringify(map) !== saved;
+  const chat = useProcessMapChat({ actorId, domainId, mapId, revision, map, dirty, suggestion });
+  const { proposal } = chat;
+  const busy = pending !== null || chat.sending;
   const canAddAdjacent = !busy && map.steps.length < 30 && map.connections.length < 60;
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const dirty = JSON.stringify(map) !== saved;
-  useUnsavedDraftWarning(dirty);
+  const [notice, setNotice] = useState(imported ? (missingSources
+    ? "Imported as a new draft. Links to unavailable resources were removed."
+    : "Imported as a new draft. Review the steps and notes before saving.") :
+    initialStep === null ? "The linked step is no longer on this map. Showing the full process." : "");
+  useUnsavedDraftWarning(dirty || !!proposal || chat.sending || !!chat.message.trim() || !!chat.files.length);
+  useLayoutEffect(() => {
+    const element = board.current;
+    if (!element) return;
+    setRoomy(element.clientWidth >= 910);
+    const observer = new ResizeObserver(([entry]) => setRoomy(entry.contentRect.width >= 910));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    function saveShortcut(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s" || event.shiftKey || event.altKey ||
+        event.isComposing || document.querySelector("dialog:modal") || !saveButton.current ||
+        (event.target instanceof Element && event.target.closest(".ai-sidebar"))) return;
+      event.preventDefault();
+      if (!event.repeat) saveButton.current.click();
+    }
+    document.addEventListener("keydown", saveShortcut, true);
+    return () => document.removeEventListener("keydown", saveShortcut, true);
+  }, []);
+  function showMap() {
+    if (!roomy) setFilesPreference(false);
+    setOverlay(null);
+  }
   const reviewIssues = mapReviewFindings(map);
   const reviewCount = reviewIssues.length + map.questions.length;
   const isApproved = approvedRevision === revision && !dirty;
@@ -180,21 +371,16 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
   }) : [];
   const outgoingDecisionPaths = settingsStep?.kind === "decision" ? map.connections.flatMap((edge, index) =>
     edge.from === settingsStep.id ? [{ edge, index, to: map.steps.find((step) => step.id === edge.to) }] : []) : [];
-  useEffect(() => {
+  useLayoutEffect(() => {
     const media = window.matchMedia("(max-width: 640px)");
-    const update = () => setViewportView(media.matches ? "text" : "canvas");
+    const update = () => {
+      setViewportView(media.matches ? "text" : "canvas");
+      setCanvasViewport(undefined);
+    };
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
-  useEffect(() => {
-    if (initial.id || !aiAvailable) return;
-    try {
-      const key = `workshape-ai-map-draft:${actorId}`;
-      const value = JSON.parse(sessionStorage.getItem(key) ?? "null") as { domainId?: string; description?: string } | null;
-      if (value?.domainId === domainId && value.description) { setDescription(value.description); sessionStorage.removeItem(key); }
-    } catch { /* Start with an empty AI description. */ }
-  }, [actorId, aiAvailable, domainId, initial.id]);
   useEffect(() => {
     const dialog = settingsDialog.current;
     if (!dialog) return;
@@ -211,22 +397,21 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     }
     if (!settingsStepId && dialog.open) dialog.close();
   }, [settingsStepId]);
-  const nodes: ProcessNode[] = map.steps.map((step, index) => ({ id: step.id, type: "process",
-    position: step.position ?? { x: (index % 4) * 280, y: Math.floor(index / 4) * 175 },
-    data: { step, active: selection?.kind === "step" && selection.id === step.id,
+  const byId = new Map(initial.sources.map((source) => [source.id, source]));
+  const resources = new Map(map.steps.map((step) => [step.id, [...new Set(step.sourceIds)].flatMap((id): StepResource[] => {
+    const source = byId.get(id);
+    return source?.href ? [{ id, name: source.name, href: source.href, kind: source.kind }] : [];
+  })]));
+  const { numbers } = mapOrder(map);
+  const nodes: ProcessNode[] = placeMissingSteps(map).steps.map((step) => ({ id: step.id, type: "process",
+    position: step.position!, ariaLabel: step.label,
+    data: { step, number: numbers.get(step.id)!, linkCount: resources.get(step.id)?.length ?? 0, active: selection?.kind === "step" && selection.id === step.id,
       canAdd: canAddAdjacent,
       focusLabel: focusId === step.id, labelFocused: () => setFocusId(null),
       addAdjacent, select: (id) => { setSelection({ kind: "step", id }); setOverlay(null); },
       update: updateStep, endGroup: endHistoryGroup,
       openSettings: openBoxSettings },
   }));
-  const edges: Edge[] = map.connections.map((edge, index) => ({ id: String(index),
-    source: edge.from, target: edge.to, label: edge.label || undefined, type: "smoothstep",
-    ariaLabel: `${linkName(index)}${edge.label ? ` · ${edge.label}` : ""}`,
-    markerEnd: { type: MarkerType.ArrowClosed },
-    style: { stroke: selectedConnection === edge ? "#286653" : "#8b98a7", strokeWidth: selectedConnection === edge ? 2.5 : 1.7 },
-  }));
-
   function setMap(update: SetStateAction<DepartmentMap>, group?: string) {
     setNotice("");
     setHistory((current) => changeMapHistory(current, { type: "edit", update, group }));
@@ -257,22 +442,37 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
       map.steps.find((step) => step.id === edge.to)?.label || "Untitled box"}`;
   }
   function openLinkDetails(index: number, field: "condition" | "remove" = "condition") {
-    setSelection({ kind: "connection", index });
+    const canvas = board.current?.querySelector(".process-board-canvas");
+    const link = canvas?.querySelector(`.react-flow__edge[data-id="${index}"]`)?.getBoundingClientRect();
+    const bounds = canvas?.getBoundingClientRect();
+    const below = link && bounds && link.top + link.height / 2 < bounds.top + bounds.height * .45;
+    setSelection({ kind: "connection", index, below });
     setOverlay((current) => current === "review" ? current : null);
     if (!textView) board.current?.scrollIntoView({ block: "nearest" });
     window.requestAnimationFrame(() => (field === "remove" ? removeLinkButton : linkCondition).current?.focus());
   }
   function closeLinkDetails(removed = false) {
+    endHistoryGroup();
     setSelection(null);
     if (overlay === "review") reviewHeading.current?.focus();
     else if (textView && selectedConnection) {
       const returnTo = removed ? `[data-text-box="${selectedConnection.from}"]` : `[data-text-link="${selectedConnectionIndex}"]`;
       board.current?.querySelector<HTMLButtonElement>(returnTo)?.focus();
+    } else if (selectedConnection) {
+      const returnTo = removed ? `.react-flow__node[data-id="${selectedConnection.from}"] .process-board-settings-button` :
+        `.react-flow__edge[data-id="${selectedConnectionIndex}"]`;
+      board.current?.querySelector<HTMLElement | SVGElement>(returnTo)?.focus({ preventScroll: true });
     }
   }
   function switchView(next: MapView) {
+    if (!roomy) { setFilesPreference(false); setOverlay(null); }
     setViewPreference(next);
     setFocusId(null);
+  }
+  function jumpToStep(id: string) {
+    setSelection({ kind: "step", id });
+    switchView("canvas");
+    setJump({ id });
   }
   function reviewTargetLabel(target: MapReviewTarget) {
     if (target.kind === "link") return `${target.field === "remove" ? "Inspect link" : "Edit condition"} · ${linkName(target.index)}`;
@@ -304,6 +504,7 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     else setFocusId(id);
   }
   function addStep() {
+    showMap();
     if (map.steps.length >= 30) { setError("A map can have up to 30 boxes."); return; }
     let number = map.steps.length + 1;
     while (map.steps.some((step) => step.id === `step_${number}`)) number++;
@@ -311,7 +512,8 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     const kind = map.steps.length ? "action" : "start";
     setMap((current) => ({ ...current, steps: [...current.steps, {
       id, kind, label: newStepLabel(current.steps, kind), owner: "", detail: "", sourceIds: [],
-      position: { x: (current.steps.length % 4) * 280, y: Math.floor(current.steps.length / 4) * 175 },
+      position: freePosition({ x: (current.steps.length % 3) * mapColumn, y: Math.floor(current.steps.length / 3) * mapRow },
+        nodes.map((node) => node.position)),
     }] }));
     setSelection({ kind: "step", id }); setOverlay(null); setError(""); focusNewBox(id);
   }
@@ -326,11 +528,8 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     const id = `step_${number}`;
     const parentPosition = nodes.find((node) => node.id === from)!.position;
     const branches = map.connections.filter((edge) => edge.from === from).length;
-    const position = { x: parentPosition.x + 300, y: parentPosition.y + branches * 160 };
-    while (nodes.some((node) => Math.abs(node.position.x - position.x) < 220 &&
-      Math.abs(node.position.y - position.y) < 130)) position.y += 160;
-    position.x = Math.min(10000, position.x);
-    position.y = Math.min(10000, position.y);
+    const position = freePosition({ x: parentPosition.x + mapColumn, y: parentPosition.y + branches * mapRow },
+      nodes.map((node) => node.position));
     setMap((current) => ({ ...current,
       steps: [...current.steps, { id, kind, label: newStepLabel(current.steps, kind),
         owner: "", detail: "", sourceIds: [], position }],
@@ -348,24 +547,16 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     while (map.steps.some((step) => step.id === `step_${number}`)) number++;
     const id = `step_${number}`;
     const targetPosition = nodes.find((node) => node.id === to)!.position;
-    const position = { x: Math.max(-10000, targetPosition.x - 300), y: targetPosition.y };
-    const leftIsOccupied = nodes.some((node) => Math.abs(node.position.x - position.x) < 220 &&
-      Math.abs(node.position.y - position.y) < 130);
-    const shiftRight = leftIsOccupied && nodes.every((node) =>
-      node.position.x < targetPosition.x || node.position.x <= 9700);
-    if (shiftRight) position.x = targetPosition.x;
-    else if (leftIsOccupied) {
-      const freeY = Array.from({ length: nodes.length * 2 + 2 }, (_, index) =>
-        targetPosition.y + (index % 2 ? -1 : 1) * Math.ceil(index / 2) * 160).find((y) =>
-        y >= -10000 && y <= 10000 && !nodes.some((node) =>
-          Math.abs(node.position.x - position.x) < 220 && Math.abs(node.position.y - y) < 130));
-      if (freeY !== undefined) position.y = freeY;
-    }
+    const left = { x: Math.max(-10000, targetPosition.x - mapColumn), y: targetPosition.y };
+    const free = freePosition(left, nodes.map((node) => node.position));
+    const shiftRight = free.y !== left.y && nodes.every((node) =>
+      node.position.x < targetPosition.x || node.position.x <= 10000 - mapColumn);
+    const position = shiftRight ? targetPosition : free;
     setMap((current) => ({ ...current,
       steps: [...current.steps.map((step) => {
         const point = nodes.find((node) => node.id === step.id)!.position;
         return shiftRight && point.x >= targetPosition.x
-          ? { ...step, position: { x: point.x + 300, y: point.y } } : step;
+          ? { ...step, position: { x: point.x + mapColumn, y: point.y } } : step;
       }),
         { id, kind, label: newStepLabel(current.steps, kind),
         owner: "", detail: "", sourceIds: [], position }],
@@ -385,8 +576,8 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     setSelection(null); setSettingsStepId(null);
   }
   function validConnection(value: Connection | Edge) {
-    return value.source !== value.target && !!map.steps.find((step) => step.id === value.source) &&
-      !!map.steps.find((step) => step.id === value.target) &&
+    return value.source !== value.target && map.steps.some((step) => step.id === value.source && step.kind !== "end") &&
+      map.steps.some((step) => step.id === value.target && step.kind !== "start") &&
       !map.connections.some((edge) => edge.from === value.source && edge.to === value.target && !edge.label);
   }
   function addConnection(from: string, to: string, label: string, showError: (message: string) => void = setError) {
@@ -400,8 +591,7 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     }
     const index = map.connections.length;
     setMap((current) => ({ ...current, connections: [...current.connections, { from, to, label }] }));
-    setSelection({ kind: "connection", index });
-    setOverlay((current) => current === "review" ? current : null);
+    openLinkDetails(index);
     setError("");
     return true;
   }
@@ -421,8 +611,13 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
         body: JSON.stringify({ action: "save", mapId, revision, map }) });
       const result = await response.json();
       if (!response.ok) { setError(result.error ?? "Could not save the process."); return; }
-      setMapId(result.id); setRevision(result.revision); setSaved(JSON.stringify(map)); setNotice("Process draft saved.");
-      if (!mapId) window.history.replaceState(null, "", `/modules/${domainId}/maps/${result.id}${window.location.search}`);
+      setMapId(result.id); setRevision(result.revision); setSaved(JSON.stringify(map)); setNotice(result.fileError ? "" : "Draft and Markdown files saved.");
+      setFileError(result.fileError ?? "");
+      onSaved({ id: result.id, name: map.name, purpose: map.purpose });
+      if (!initial.id && !result.fileError && board.current) {
+        const href = `/modules/${domainId}/maps/${result.id}${window.location.pathname === "/maps" ? "" : window.location.search}`;
+        router.replace(href, { scroll: false });
+      }
     } catch { setError("Could not save the process. Your changes are still here."); }
     finally { setPending(null); }
   }
@@ -440,46 +635,99 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
     } catch { setError("Could not approve the process. Try again."); }
     finally { setPending(null); }
   }
-  async function suggest() {
-    setPending("suggesting"); setError(""); setNotice(""); setProposal(null);
-    try {
-      const response = await fetch(`/api/department-map/${domainId}/suggest`, { method: "POST",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ description, mapId, revision }) });
-      const result = await response.json();
-      if (!response.ok) { setError(result.error ?? "Could not suggest a process."); return; }
-      setProposal(result.map as DepartmentMap);
-    } catch { setError("Could not suggest a process. Continue manually or try again."); }
-    finally { setPending(null); }
+  function closeChat() {
+    setPhonePreview(false);
+    setCompareTurn(undefined);
+    setOverlay(null);
+    requestAnimationFrame(() => chatButton.current?.focus());
   }
 
+  function applyProposal() {
+    if (!proposal || busy || chat.stale) return;
+    setCanvasViewport(undefined);
+    setMap(proposal);
+    setCanvasVersion((version) => version + 1);
+    chat.finish("Applied to draft");
+    setError(""); setSelection(null); setPhonePreview(false); showMap();
+    setNotice("Changes applied to your draft. Review and save when ready.");
+    requestAnimationFrame(() => reviewButton.current?.focus());
+  }
+
+  const linkSource = map.steps.find((step) => step.id === selectedConnection?.from);
+  const linkTarget = map.steps.find((step) => step.id === selectedConnection?.to);
+  const decisionPath = linkSource?.kind === "decision";
+  const linkWarning = selectedConnection && (decisionPath && !selectedConnection.label.trim()
+    ? "Add a condition before approval."
+    : map.connections.some((edge, index) => index !== selectedConnectionIndex && edge.from === selectedConnection.from &&
+      (decisionPath ? edge.label.trim().toLowerCase() === selectedConnection.label.trim().toLowerCase() :
+        edge.to === selectedConnection.to && edge.label.trim() === selectedConnection.label.trim()))
+      ? "Use a different condition for each path." : "");
   const linkDetails = selectedConnection && overlay !== "ai" && <section
-    className={overlay === "review" || textView ? "process-board-review-link" : "process-board-edge-editor"} aria-label="Link details">
-    <div className="process-board-edge-head"><strong>{linkName(selectedConnectionIndex)}</strong>
-      <button type="button" aria-label="Close link details" onClick={() => closeLinkDetails()}>×</button></div>
+    className={overlay === "review" || textView ? "process-board-review-link" : "process-board-edge-editor"}
+    aria-label="Link details" data-below={selection?.kind === "connection" && selection.below}
+    onKeyDown={(event) => {
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === "Escape" || (event.key === "Enter" && event.target === linkCondition.current)) {
+        event.preventDefault();
+        closeLinkDetails();
+      }
+    }}>
+    <div className="process-board-edge-head">
+      <dl>
+        <dt>From</dt><dd>{linkSource?.label || "Untitled box"}</dd>
+        <dt>To</dt><dd>{linkTarget?.label || "Untitled box"}</dd>
+      </dl>
+      <button type="button" className="map-icon" aria-label="Close link details" onClick={() => closeLinkDetails()}><X /></button>
+    </div>
     <label>Condition or handoff<input ref={linkCondition} value={selectedConnection.label} maxLength={100}
+      placeholder={decisionPath ? "Enter the path condition" : "Optional handoff"}
+      aria-invalid={!!linkWarning} aria-describedby={linkWarning ? "map-link-warning" : undefined}
       onChange={(event) => updateConnectionLabel(selectedConnectionIndex, event.target.value)} onBlur={endHistoryGroup} /></label>
-    <button ref={removeLinkButton} type="button" className="process-board-remove-link" onClick={() => {
-      setMap((current) => ({ ...current, connections: current.connections.filter((_, index) => index !== selectedConnectionIndex) }));
-      closeLinkDetails(true);
-    }}>Remove link</button>
+    {linkWarning && <p id="map-link-warning" role="status">{linkWarning}</p>}
+    <div className="map-link-actions">
+      <button ref={removeLinkButton} type="button" className="process-board-remove-link" onClick={() => {
+        setMap((current) => ({ ...current, connections: current.connections.filter((_, index) => index !== selectedConnectionIndex) }));
+        closeLinkDetails(true);
+      }}><Unlink />Remove link</button>
+      <button type="button" className="button button-primary" onClick={() => closeLinkDetails()}>Done</button>
+    </div>
   </section>;
 
-  const suggestionForm = <div className="process-suggestion-form">
-    <p className="muted">AI sees this draft and the department’s published apps, tools, and objects.</p>
-    <label>Describe the flow or improvement<textarea ref={suggestionDescription} value={description} rows={5} minLength={12} maxLength={6000}
-      onChange={(event) => setDescription(event.target.value)} /></label>
-    <button type="button" className="button button-secondary" disabled={busy || description.trim().length < 12 || dirty}
-      onClick={suggest}>{pending === "suggesting" ? "Working…" : map.steps.length ? "Suggest improvements" : "Draft process"}</button>
-    {dirty && <p className="muted">Save current changes before requesting a suggestion.</p>}
-  </div>;
-
-  return <><div ref={board} className="process-board" data-view={view}>
-    <h1 className="sr-only">{map.name.trim() || "Process map"}</h1>
+  const approveControl = initial.canApprove && <button className="process-board-approve" type="button"
+    disabled={busy || dirty || !mapId || isApproved || reviewCount > 0}
+    title={reviewCount ? "Resolve review items before approval" : dirty ? "Save the draft before approval" : undefined}
+    onClick={approve}>{pending === "approving" ? "Approving…" : "Approve for AI context"}</button>;
+  const preview = overlay === "ai" && proposal;
+  const onlyCanvas = !!preview && roomy === false && phonePreview;
+  const comparing = !!preview && !!roomy && compareTurn !== undefined && compareTurn === chat.previewTurn;
+  const displayed = comparing ? map : preview;
+  const activeId = selection?.kind === "step" ? selection.id : undefined;
+  const activeStep = map.steps.find(({ id }) => id === activeId);
+  const showingDraft = roomy !== false || (!filesOpen && !overlay);
+  const canApproveNow = !dirty && mapId && !isApproved && !reviewCount;
+  return <div ref={board} className="process-board" data-view={view} data-split={!onlyCanvas && (!!overlay || filesOpen)} data-chat={overlay === "ai"}
+    data-wide={roomy ?? "auto"} inert={pending === "saving"}>
+    <h1 className="sr-only">{displayed ? displayed.name : map.name.trim() || "Process map"}</h1>
     <div className="process-board-toolbar">
-      <div className="process-board-identity"><span className="process-board-eyebrow">Process map</span>
-        <div className="process-board-title-row"><input className="process-board-name" aria-label="Process name" title={map.name || "Process name"} value={map.name}
+      {displayed ? <div className="map-preview-heading">
+        <div><strong title={displayed.name}>{displayed.name}</strong>
+          <p>{comparing ? "Current draft" : "Preview"} · {displayed.steps.length} {displayed.steps.length === 1 ? "step" : "steps"} · {displayed.questions.length} open {displayed.questions.length === 1 ? "question" : "questions"}</p></div>
+        {roomy && map.steps.length > 0 && <span className="process-board-tool-group process-board-view-switch" role="group" aria-label="Compare map">
+          <button className="process-board-tool" type="button" aria-pressed={comparing}
+            onClick={() => setCompareTurn(chat.previewTurn)}>Current draft</button>
+          <button className="process-board-tool" type="button" aria-pressed={!comparing}
+            onClick={() => setCompareTurn(undefined)}>Preview</button>
+        </span>}
+        {roomy === false && <button className="process-board-tool" type="button"
+          onClick={() => setPhonePreview(!phonePreview)}>{onlyCanvas ? <><MessagesSquare /> Chat</> : <><Workflow /> Map</>}</button>}
+        <button className="process-board-save" type="button" disabled={busy || chat.stale} onClick={applyProposal}>Apply to draft</button>
+      </div> : <>
+      <div className="process-board-identity">
+        <div className="process-board-title-row"><input ref={processName} className="process-board-name" aria-label="Process name" placeholder="Name this process" title={map.name || "Process name"} value={map.name}
           maxLength={100} onChange={(event) => { const value = event.target.value;
             setMap((current) => ({ ...current, name: value }), "map:name"); }} onBlur={endHistoryGroup} />
+          <button className="map-icon map-rename" type="button" aria-label="Rename process" title="Rename process"
+            onClick={() => { processName.current?.focus(); processName.current?.select(); }}><Pencil /></button>
           <span className="process-board-state">{approvedVersion
             ? `Approved v${approvedVersion}${dirty ? " · Unsaved changes" : !isApproved ? " · Newer draft" : ""}`
             : dirty ? "Unsaved draft" : mapId ? "Saved draft" : "New draft"}</span></div>
@@ -487,80 +735,61 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
           maxLength={1000} onChange={(event) => { const value = event.target.value;
             setMap((current) => ({ ...current, purpose: value }), "map:purpose"); }} onBlur={endHistoryGroup} /></div>
       <div className="process-board-toolbar-actions" role="group" aria-label="Process map actions" tabIndex={0}>
+        <button type="button" className="process-board-tool" aria-pressed={!overlay && filesOpen}
+          onClick={() => { setFilesPreference(!!overlay || !filesOpen); setOverlay(null); }}><Files /> Files</button>
         <div className="process-board-tool-group process-board-view-switch" role="group" aria-label="Process map view">
-          <button type="button" className="process-board-tool" aria-pressed={textView} onClick={() => switchView("text")}>Text view</button>
-          <button type="button" className="process-board-tool" aria-pressed={view === "canvas"} onClick={() => switchView("canvas")}>Canvas</button>
+          <button type="button" className="process-board-tool" aria-pressed={showingDraft && textView} onClick={() => { showMap(); switchView("text"); }}>Text view</button>
+          <button type="button" className="process-board-tool" aria-pressed={showingDraft && view === "canvas"} onClick={() => { showMap(); switchView("canvas"); }}>Canvas</button>
         </div>
         <div className="process-board-tool-group" role="group" aria-label="Edit the process map">
           <button ref={addBoxButton} className="process-board-tool process-board-tool-add" type="button" onClick={addStep}
-            disabled={busy || map.steps.length >= 30}><span aria-hidden="true">＋</span> Add box</button>
+            aria-label="Add box" title="Add box" disabled={busy || map.steps.length >= 30}><Plus /><span className="map-add-label">Add box</span></button>
+          {map.steps.length > 1 && <button type="button" className="process-board-tool process-board-icon-tool" title="Arrange boxes"
+            aria-label="Arrange boxes" disabled={busy} onClick={() => {
+              setMap(arrangeMap); setCanvasViewport(undefined); setCanvasVersion((version) => version + 1);
+              showMap(); switchView("canvas");
+            }}><LayoutGrid /></button>}
           <button className="process-board-tool process-board-icon-tool" type="button" onClick={undo}
-            disabled={busy || !history.past.length} aria-label="Undo last edit" title="Undo"><span aria-hidden="true">↶</span></button>
+            disabled={busy || !history.past.length} aria-label="Undo last edit" title="Undo"><Undo2 /></button>
           <button className="process-board-tool process-board-icon-tool" type="button" onClick={redo}
-            disabled={busy || !history.future.length} aria-label="Redo last edit" title="Redo"><span aria-hidden="true">↷</span></button>
+            disabled={busy || !history.future.length} aria-label="Redo last edit" title="Redo"><Redo2 /></button>
         </div>
         <div className="process-board-tool-group" role="group" aria-label="Process options">
-          <button ref={reviewButton} className="process-board-tool" type="button" aria-expanded={overlay === "review"}
+          {(map.steps.length > 0 || map.questions.length > 0) && <button ref={reviewButton} className="process-board-tool" type="button" aria-expanded={overlay === "review"}
             aria-controls={overlay === "review" ? "process-board-review" : undefined} onClick={() => {
               setSelection(null);
               if (overlay === "review") setOverlay(null);
               else { setOverlay("review"); window.requestAnimationFrame(() => reviewHeading.current?.focus()); }
-            }}>Review{reviewCount > 0 && <span className="process-board-count">{reviewCount}</span>}</button>
-          {aiAvailable && <button className="process-board-tool" type="button" aria-pressed={overlay === "ai"}
-            onClick={() => { setSelection(null); setOverlay(overlay === "ai" ? null : "ai"); }}>Suggest</button>}
+            }}><ListChecks /> Review{reviewCount > 0 && <span className="process-board-count">{reviewCount}</span>}</button>}
+          {aiAvailable && <button ref={chatButton} className="process-board-tool map-suggest" type="button" aria-pressed={overlay === "ai"}
+            onClick={() => { setSelection(null); setOverlay(overlay === "ai" ? null : "ai"); }}>
+            <MessagesSquare /> Chat{(proposal || chat.sending) && <span className="map-chat-dot" aria-hidden="true" />}</button>}
         </div>
         <div className="process-board-save-actions">
-          <button className="process-board-save" type="button" disabled={busy || !dirty} onClick={save}>
+          <button ref={saveButton} className="process-board-save" type="button" disabled={busy || (!dirty && !fileError)}
+            onClick={save} aria-keyshortcuts="Control+S Meta+S" title="Save draft and Markdown files (⌘/Ctrl + S)">
             {pending === "saving" ? "Saving draft…" : "Save draft"}</button>
-          {initial.canApprove && <button className="process-board-approve" type="button"
-            disabled={busy || dirty || !mapId || isApproved || reviewCount > 0}
-            title={reviewCount ? "Resolve review items before approval" : dirty ? "Save the draft before approval" : undefined}
-            onClick={approve}>{pending === "approving" ? "Approving…" : "Approve for AI context"}</button>}
+          {roomy !== false && canApproveNow && approveControl}
         </div>
       </div>
+      </>}
     </div>
+    {fileError && <p className="notice error" role="alert">{fileError}</p>}
     {error && <p className="notice error" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
-    <div className="process-board-layout">
-      {view !== "text" && <div className="process-board-canvas" role="region" aria-label="Process whiteboard">
-        {view === "canvas" && <ProcessCanvas key={canvasVersion} nodes={nodes} edges={edges} validConnection={validConnection}
-          viewport={canvasViewport} onViewportChange={(value) => { if (map.steps.length) setCanvasViewport(value); }}
-          onConnect={(value) => addConnection(value.source, value.target, "")}
-          onMove={commitNodePositions}
-          onSelectStep={(id) => { setSelection({ kind: "step", id }); setOverlay(null); }}
-          onSelectConnection={(index) => { setSelection({ kind: "connection", index }); setOverlay(null); }}
-          onPaneClick={() => { setSelection(null); setOverlay(null); }} />}
-        {!map.steps.length && <div className="process-board-empty"><span className="process-board-empty-symbol" aria-hidden="true">▤</span>
-          <strong>Start a process map</strong><p>{aiAvailable ? "Describe the process for an AI draft, or add boxes yourself." :
-            "Select a box or move your pointer over it to reveal the arrows for adding steps."}</p>
-          <button type="button" onClick={addStep}>Add start box</button></div>}
-        {!overlay && linkDetails}
-      </div>}
-      {overlay && <section className="process-board-overlay" id={overlay === "review" ? "process-board-review" : undefined}
-        aria-label={overlay === "ai" ? "Process suggestions" : "Process review"}>
+    <div className="map-workbench">
+      {!overlay && filesOpen && <MapDocuments map={map} domainId={domainId} mapId={mapId} revision={revision}
+        activeId={activeId} onEditStep={openBoxSettings} onFocusStep={jumpToStep}
+        dirty={dirty} sources={initial.sources} onClose={() => setFilesPreference(false)}
+        onEdit={(notes) => setMap((current) => ({ ...current, notes }), "map:notes")} onBlur={endHistoryGroup} />}
+      {overlay === "ai" && !onlyCanvas && <ProcessMapChat chat={chat} current={map} sources={initial.sources}
+        onClose={closeChat} onDismiss={() => { chat.finish("Proposal dismissed"); setPhonePreview(false); }} />}
+      {overlay === "review" && <section className="process-board-overlay" id="process-board-review" aria-label="Process review">
         <div className="process-board-overlay-head">
-          {overlay === "ai" ? <h2>Suggest a flow</h2> : <h2 ref={reviewHeading} tabIndex={-1}>Review process</h2>}
-          <button type="button" aria-label={overlay === "ai" ? "Close suggestions" : "Close review"} onClick={() => {
-            setSelection(null);
-            setOverlay(null);
-            if (overlay === "review") reviewButton.current?.focus();
+          <h2 ref={reviewHeading} tabIndex={-1}>Review process</h2>
+          <button type="button" aria-label="Close review" onClick={() => {
+            setSelection(null); setOverlay(null); reviewButton.current?.focus();
           }}>×</button></div>
-        {overlay === "ai" ? <>
-          {proposal ? <details className="process-suggestion-request"><summary>Revise suggestion request</summary>
-            {suggestionForm}</details> : suggestionForm}
-          <span className="sr-only" role="status">{proposal ? "Proposal ready to review." : ""}</span>
-          {proposal && <ProcessMapProposal current={map} proposed={proposal} sources={initial.sources}
-            onApply={() => {
-              setCanvasViewport(undefined);
-              setMap(proposal); setCanvasVersion((version) => version + 1);
-              setProposal(null); setSelection(null); setOverlay(null);
-              setNotice("AI proposal applied to the draft. Review and save it when ready.");
-              reviewButton.current?.focus();
-            }} onDismiss={() => {
-              setProposal(null);
-              window.requestAnimationFrame(() => suggestionDescription.current?.focus());
-            }} />}
-        </> : <>
           {linkDetails}
           {reviewIssues.length > 0 && <ul className="process-board-review-list">
             {reviewIssues.map((issue, index) => <li key={`${issue.message}:${index}`}>
@@ -576,23 +805,54 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
               if (map.steps.length) { switchView("text"); window.requestAnimationFrame(() => textHeading.current?.focus()); }
               else addBoxButton.current?.focus();
             }}>{map.steps.length ? "Go to box settings in Text view" : "Go to Add box"}</button>}
-          {map.questions.length > 0 && <button type="button" className="process-board-review-action"
-            onClick={() => questionsHeading.current?.focus()}>Review unresolved questions ({map.questions.length})</button>}
+          {map.questions.length > 0 && <section className="process-board-questions"><h3>Needs your input</h3>
+            <ul>{map.questions.map((question, index) => <li key={`${question}:${index}`}><span>{question}</span>
+              <div className="process-board-review-actions">
+                {aiAvailable && !chat.blocked && !proposal && <button type="button" className="process-board-review-action"
+                  disabled={busy} onClick={() => { chat.setQuestion(question); setSelection(null); setOverlay("ai"); }}>Reply in chat</button>}
+                <button type="button" className="process-board-review-action" onClick={() => {
+                  setMap((current) => ({ ...current, questions: current.questions.filter((_, i) => i !== index) }));
+                  reviewHeading.current?.focus();
+                }}>Mark resolved</button>
+              </div></li>)}</ul></section>}
           {!reviewCount && <p className="process-board-ready">{isApproved ? `Version ${approvedVersion} is approved for AI context.` :
             dirty || !mapId ? "Save this draft before it can be approved for AI context." :
             initial.canApprove ? "The saved draft is ready to approve for AI context." : "A department admin can approve this saved draft for AI context."}</p>}
-        </>}
+          {(!roomy || !canApproveNow) && !isApproved && approveControl}
       </section>}
+    <div className="process-board-layout">
+      {/* Never measure a hidden React Flow viewport. Refit the canvas for each new proposal. */}
+      {displayed ? (roomy || onlyCanvas) && <ProposalCanvas key={comparing ? "current" : chat.previewTurn} map={displayed} comparing={comparing} /> : <>
+      {view !== "text" && <div className="process-board-canvas" role="region" aria-label="Process whiteboard">
+        {showingDraft && view === "canvas" && <ProcessCanvas jump={jump} onJumpDone={clearJump} key={canvasVersion}
+          map={map} nodes={nodes} selectedConnectionIndex={selectedConnectionIndex} validConnection={validConnection}
+          viewport={canvasViewport} onViewportChange={(value) => { if (map.steps.length) setCanvasViewport(value); }}
+          onConnect={(value) => addConnection(value.source, value.target, "")}
+          onMove={commitNodePositions}
+          onSelectStep={(id) => { setSelection({ kind: "step", id }); setOverlay(null); }}
+          onSelectConnection={openLinkDetails}
+          onPaneClick={() => { setSelection(null); setOverlay(null); }} />}
+        {(roomy === null || !filesOpen) && !overlay && !selectedConnection && map.steps.length > 1 &&
+          <StepPicker map={map} activeId={activeId} jump={jumpToStep} />}
+        {!map.steps.length && <div className="process-board-empty"><span className="process-board-empty-symbol" aria-hidden="true"><Workflow /></span>
+          <strong>What starts this process?</strong>
+          <p>Name the first event, then use the arrows on each box to add steps.</p>
+          <div><button type="button" onClick={addStep}><Plus /> Add start box</button>
+            {aiAvailable && !overlay && <button type="button" className="map-blank-ai"
+              onClick={() => setOverlay("ai")}>
+              <Sparkles /> Draft with AI</button>}</div></div>}
+        {!overlay && activeStep && <StepResources key={activeStep.id} label={activeStep.label} links={resources.get(activeStep.id) ?? []} />}
+        {!overlay && linkDetails}
+      </div>}
       {view !== "canvas" && <section className="process-board-text" aria-labelledby="process-board-text-heading">
         <h2 ref={textHeading} id="process-board-text-heading" tabIndex={-1}>Process steps</h2>
-        {map.steps.length ? <ProcessMapSteps map={map} canAdd={canAddAdjacent} onAdd={addAdjacent} onSettings={openBoxSettings}
+        {map.steps.length ? <ProcessMapSteps map={map} activeId={activeId} resources={resources} canAdd={canAddAdjacent} onAdd={addAdjacent} onSettings={openBoxSettings}
           onLink={openLinkDetails} selectedLink={selectedConnectionIndex} linkDetails={!overlay ? linkDetails : null} /> :
           <p className="muted">Use Add box to start the process.</p>}
         {map.steps.length > 1 && <form className="process-board-outline-link-form" onSubmit={(event) => {
           event.preventDefault();
           if (!addConnection(connection.from, connection.to, connection.label, setOutlineError)) return;
           setConnection({ from: "", to: "", label: "" }); setOutlineError("");
-          openLinkDetails(map.connections.length);
         }}><h3>Link boxes by name</h3>
           <label>From<select ref={outlineFrom} value={connection.from} onChange={(event) => {
             setConnection({ ...connection, from: event.target.value }); setOutlineError("");
@@ -610,6 +870,8 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
           {outlineError && <p className="notice error" role="alert">{outlineError}</p>}
         </form>}
       </section>}
+      </>}
+    </div>
     </div>
     <dialog ref={settingsDialog} className="process-board-settings-dialog" aria-label="Box settings"
       onClose={() => {
@@ -646,10 +908,15 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
               {outgoingDecisionPaths.length < 2 && <p>Add another box after this decision or link an existing box.</p>}</>}
           </div>}
           <div className="process-board-dialog-section"><h3>Linked resources</h3>
-            {settingsStep.sourceIds.length > 0 && <div className="process-board-dialog-chips">{settingsStep.sourceIds.map((id) =>
-              <button key={id} type="button" onClick={() => updateStep(settingsStep.id,
-                { sourceIds: settingsStep.sourceIds.filter((sourceId) => sourceId !== id) })}>
-                {initial.sources.find((source) => source.id === id)?.name ?? "Unavailable source"} ×</button>)}</div>}
+            {settingsStep.sourceIds.length > 0 && <div className="process-board-dialog-chips">{[...new Set(settingsStep.sourceIds)].map((id) => {
+              const source = byId.get(id);
+              const name = source?.name ?? "Unavailable source";
+              return <span key={id}>
+                {source?.href ? <Link href={source.href} prefetch={false}>{name}</Link> : name}
+                <button type="button" aria-label={`Remove ${name}`} onClick={() => updateStep(settingsStep.id,
+                  { sourceIds: settingsStep.sourceIds.filter((sourceId) => sourceId !== id) })}>×</button>
+              </span>;
+            })}</div>}
             {settingsStep.sourceIds.length < 5 && <label>Add resource<select value="" onChange={(event) => event.target.value &&
               updateStep(settingsStep.id, { sourceIds: [...settingsStep.sourceIds, event.target.value] })}>
               <option value="">Choose a resource</option>{initial.sources.filter((source) => !settingsStep.sourceIds.includes(source.id)).map((source) =>
@@ -679,10 +946,5 @@ export function DepartmentProcessMapEditor({ domainId, initial, aiAvailable, act
           <button type="button" className="process-board-dialog-remove" onClick={() => removeStep(settingsStep.id)}>Remove box</button></div>
       </>}
     </dialog>
-  </div>
-    {map.questions.length > 0 && <section className="process-board-questions"><h2 ref={questionsHeading} tabIndex={-1}>Questions to resolve before approval</h2>
-      <ul>{map.questions.map((question, index) => <li key={`${question}:${index}`}><span>{question}</span>
-        <button type="button" className="button button-text" onClick={() => setMap((current) => ({ ...current,
-          questions: current.questions.filter((_, i) => i !== index) }))}>Mark resolved</button></li>)}</ul></section>}
-  </>;
+  </div>;
 }

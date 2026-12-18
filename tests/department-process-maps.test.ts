@@ -6,9 +6,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { accountByEmail, createAccount, type Actor } from "../src/lib/accounts";
 import { approvedDepartmentMaps, approveDepartmentMap, listDepartmentMaps, newDepartmentMap,
-  readDepartmentMap, saveDepartmentMap, type DepartmentMap } from "../src/lib/department-process-maps";
+  readDepartmentMap, requestFormMaps, saveDepartmentMap, type DepartmentMap } from "../src/lib/department-process-maps";
 import { mapReviewFindings, mapReviewIssues } from "../src/lib/department-map-review";
-import { createDomain, setDomainMember } from "../src/lib/workflow";
+import { approveWorkspaceTemplate } from "../src/lib/module-setup";
+import { importMapMarkdown } from "../src/lib/map-markdown";
+import { assignProcessDomain, createDomain, editableProcess, saveDefinition, setAppTemplateInstalled, setDomainMember } from "../src/lib/workflow";
 
 process.env.WORKSHAPE_DB = ":memory:";
 
@@ -17,6 +19,88 @@ function account(name: string, role: "function_owner" | "employee"): Actor {
   createAccount({ email, name, role, password: "Test account password only" });
   return accountByEmail(email)!;
 }
+
+test("request forms link to exact, current map steps only while the form is installed and the map is readable", () => {
+  const owner = account("form-owner", "function_owner");
+  const member = account("form-reader", "employee");
+  const dept = createDomain(owner, "Linked forms");
+  setDomainMember(owner, dept.id, member.id, "user");
+  const template = { templateId: "leave", domainId: dept.id, installed: true, processId: null, expectedRevision: null };
+  const { id } = setAppTemplateInstalled(owner, template);
+  const published = saveDefinition(owner, editableProcess(owner, id), true);
+  const map = importMapMarkdown("# Leave request\n- Submit leave\n- Review request\n- Confirm decision", "leave.md");
+  const blank = saveDepartmentMap(member, dept.id, null, 0, map);
+  assert.deepEqual(requestFormMaps(member, id, 1), [], "matching names confer no relationship");
+  const reference = `app:${id}:v1`;
+  map.steps[0].sourceIds = [reference];
+  map.steps[2].sourceIds = [reference, reference];
+  map.steps.reverse();
+  const linked = saveDepartmentMap(member, dept.id, null, 0, map);
+  const [entry] = requestFormMaps(member, id, 1);
+  assert.equal(entry.href, `/modules/${dept.id}/maps/${linked.id}`);
+  assert.equal(entry.draft, true);
+  assert.deepEqual(entry.steps, [
+    { id: "step_1", number: 1, label: "Submit leave" },
+    { id: "step_3", number: 3, label: "Confirm decision" },
+  ]);
+  approveDepartmentMap(owner, dept.id, linked.id, linked.revision);
+  assert.equal(requestFormMaps(member, id, 1)[0].draft, false);
+  saveDepartmentMap(member, dept.id, blank.id, 1, map);
+  assert.equal(requestFormMaps(member, id, 1).length, 2);
+  assert.deepEqual(requestFormMaps(member, id, 2), []);
+  setDomainMember(owner, dept.id, member.id, null);
+  assert.deepEqual(requestFormMaps(member, id, 1), []);
+  assert.throws(() => readDepartmentMap(member, dept.id, linked.id, "editor"), /unavailable/);
+  setAppTemplateInstalled(owner, { ...template, processId: id, expectedRevision: published.revision, installed: false });
+  assert.deepEqual(requestFormMaps(owner, id, 1), []);
+  assert.equal(readDepartmentMap(owner, dept.id, linked.id, "editor").sources.some((item) => item.id === reference), false);
+  setAppTemplateInstalled(owner, { ...template, processId: id, expectedRevision: published.revision });
+  assert.equal(requestFormMaps(owner, id, 1).length, 2);
+  const draft = editableProcess(owner, id);
+  saveDefinition(owner, { ...draft, draft: { ...draft.draft, name: "Leave request revised" } }, true);
+  assert.deepEqual(requestFormMaps(owner, id, 1), []);
+  assert.deepEqual(requestFormMaps(owner, id, 2), []);
+  assert.equal(readDepartmentMap(owner, dept.id, linked.id, "editor").sources.some((item) => item.id === reference), false);
+});
+
+test("map resource destinations follow department placement and tool access and stay out of model context", () => {
+  const owner = account("resource-owner", "function_owner");
+  const member = account("resource-member", "employee");
+  const dept = createDomain(owner, "Map resources");
+  setDomainMember(owner, dept.id, member.id, "user");
+  for (const templateId of ["payroll-handoff", "recruitment", "employee-lifecycle", "action-tracker"]) {
+    approveWorkspaceTemplate(owner, { templateId, domainId: dept.id, newDomainName: "", proposalId: null });
+  }
+  const form = saveDefinition(owner, { id: null, revision: 0, ownerId: owner.id, hrReviewerId: "", questions: [],
+    draft: { name: "Employee request", purpose: "Collect employee information.", escalation: null,
+      fields: [{ key: "title", label: "Title", type: "text", required: true, options: [] }] } }, true, dept.id);
+  const reference = `app:${form.id}:v1`;
+  const links = (actor: Actor) => new Map(newDepartmentMap(actor, dept.id, "editor").sources
+    .map((item) => [item.id, "href" in item ? item.href : undefined]));
+  const accessible = links(member);
+  assert.equal(accessible.get(reference), `/processes/${form.id}/request`);
+  assert.equal(accessible.get("tool:action-tracker"), `/team/${dept.id}?view=actions`);
+  assert.equal(accessible.get("object:employees"), `/objects/employees?module=${dept.id}`);
+  assert.equal(accessible.get("tool:payroll-handoff"), undefined);
+  assert.equal(accessible.get("object:payroll-batches"), undefined);
+  assert.equal(accessible.get("tool:recruitment"), undefined);
+  assert.equal(accessible.get("object:recruitment-candidates"), undefined);
+  assert.equal(links(owner).get("tool:payroll-handoff"), `/payroll/${dept.id}`);
+  assert.ok(newDepartmentMap(owner, dept.id).sources.every((source) => !("href" in source)));
+  const map = importMapMarkdown("# Employee request\n- Submit request\n- Done", "request.md");
+  map.steps[0].sourceIds.push(reference);
+  saveDepartmentMap(owner, dept.id, null, 0, map);
+  assert.equal(requestFormMaps(member, form.id, 1).length, 1);
+  for (let i = 0; i < 31; i++) {
+    const prior = editableProcess(owner, form.id);
+    saveDefinition(owner, { ...prior, id: null, revision: 0, draft: { ...prior.draft, name: `Other form ${i}` } }, true, dept.id);
+  }
+  assert.equal(newDepartmentMap(member, dept.id).sources.filter((item) => item.kind === "Published app").length, 30);
+  assert.equal(links(member).get(reference), `/processes/${form.id}/request`);
+  assignProcessDomain(owner, form.id, createDomain(owner, "Different placement").id);
+  assert.deepEqual(requestFormMaps(owner, form.id, 1), []);
+  assert.equal(links(owner).has(reference), false);
+});
 
 test("department maps require membership, reject stale edits, and expose only approved versions to AI", () => {
   const owner = account("map-owner", "function_owner");

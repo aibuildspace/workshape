@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Actor } from "./accounts";
 import { db, transaction } from "./db";
 import { departmentMapSchema } from "./department-process-maps";
-import { canManageDomain, WorkflowError } from "./workflow";
+import { canManageDomain, listManagedDomains, WorkflowError } from "./workflow";
 
 const linkInput = z.object({
   sourceMapId: z.uuid(), targetMapId: z.uuid(),
@@ -14,12 +14,16 @@ type MapRow = { id: string; domainId: string; domainName: string; draft: string;
   approvedVersion: number | null; updatedAt: string };
 type LinkRow = { id: string; sourceMapId: string; targetMapId: string; label: string };
 
-export function processLandscape(actor: Actor) {
+export function mapDepartments(actor: Actor) {
   const departmentRows = db().prepare(`SELECT d.id, d.name FROM domains d
     WHERE ? = 'function_owner' OR EXISTS (SELECT 1 FROM domain_memberships dm
       WHERE dm.domain_id = d.id AND dm.user_id = ?)
     ORDER BY d.name COLLATE NOCASE`).all(actor.role, actor.id) as { id: string; name: string }[];
-  const departments = departmentRows.map((row) => ({ id: row.id, name: row.name }));
+  return departmentRows.map((row) => ({ id: row.id, name: row.name }));
+}
+
+function visibleMaps(actor: Actor) {
+  const departments = mapDepartments(actor);
   const rows = db().prepare(`SELECT m.id, m.domain_id AS domainId, d.name AS domainName,
     m.draft, m.approved_version AS approvedVersion, m.updated_at AS updatedAt
     FROM department_flow_maps m JOIN domains d ON d.id = m.domain_id
@@ -30,8 +34,20 @@ export function processLandscape(actor: Actor) {
     const draft = departmentMapSchema.parse(JSON.parse(row.draft));
     return { id: row.id, domainId: row.domainId, domainName: row.domainName,
       name: draft.name, purpose: draft.purpose, approvedVersion: row.approvedVersion,
-      updatedAt: row.updatedAt, canLink: canManageDomain(actor, row.domainId) };
+      updatedAt: row.updatedAt };
   });
+  return { departments, maps };
+}
+
+export function mapDirectory(actor: Actor) {
+  const { departments, maps } = visibleMaps(actor);
+  return { departments, maps: maps.map(({ id, domainId, name, purpose }) => ({ id, domainId, name, purpose })) };
+}
+
+export function processLandscape(actor: Actor) {
+  const { departments, maps: entries } = visibleMaps(actor);
+  const managed = new Set(listManagedDomains(actor).map((dept) => dept.id));
+  const maps = entries.map((map) => ({ ...map, canLink: managed.has(map.domainId) }));
   const visible = new Set(maps.map((map) => map.id));
   const links = (db().prepare(`SELECT id, source_map_id AS sourceMapId,
     target_map_id AS targetMapId, label FROM department_map_links ORDER BY updated_at DESC, id`)

@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { MessageSquare, Plus, Workflow } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { MapDraftLink } from "./map-draft-link";
 import { ChatActions } from "./chat-actions";
 import { ChatHistory } from "./chat-history";
 import { ChatFind } from "./chat-find";
@@ -25,6 +27,7 @@ const AssistantContext = createContext<{
   getTurnMessages: (turnId: string) => Pick<ChatMessage, "role" | "content">[];
   openTurn: (turnId: string, trigger: HTMLButtonElement) => void;
   homePanel: ReactNode;
+  openChat: (trigger: HTMLButtonElement, id?: string) => void;
 } | null>(null);
 
 function AssistantMark() {
@@ -36,6 +39,24 @@ function AssistantMark() {
 
 export function AiHome() {
   return useContext(AssistantContext)?.homePanel ?? null;
+}
+
+export function MapChatLinks({ actorId, onOpen }: { actorId: string; onOpen: () => void }) {
+  const assistant = useContext(AssistantContext);
+  const chat = getWorkshapeChat(actorId);
+  const { conversations, pending } = useSyncExternalStore(chat.subscribe, chat.getSnapshot, getServerChatSnapshot);
+  function resume(trigger: HTMLButtonElement, id?: string) {
+    onOpen();
+    assistant?.openChat(trigger, id);
+  }
+  return <details className="map-group" open>
+    <summary>Recent chats</summary>
+    <button type="button" disabled={pending} onClick={(event) => resume(event.currentTarget)}>
+      <Plus /> New chat</button>
+    {conversations.slice(0, 6).map((item) => <button key={item.id} type="button" disabled={pending}
+      title={item.title} onClick={(event) => resume(event.currentTarget, item.id)}>
+      <MessageSquare /><span>{item.title}</span></button>)}
+  </details>;
 }
 
 export function AskWorkshapeButton({ compact = false }: { compact?: boolean }) {
@@ -531,6 +552,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
           <strong>AI provider setup required</strong>
           <p>{canConfigureAi ? "Add an OpenAI API key in Administration to enable chat." : "Ask your HR function owner to connect an AI provider."}</p>
           <div className="ai-sidebar-starters" aria-label="Available actions">
+            {home && <Link href="/maps">Map a process <span aria-hidden="true">→</span></Link>}
             {canConfigureAi && <Link href="/admin#admin-ai-title">Configure AI provider <span aria-hidden="true">→</span></Link>}
             <Link href="/processes">Browse request forms <span aria-hidden="true">→</span></Link>
             <Link href="/work">View my work <span aria-hidden="true">→</span></Link>
@@ -613,6 +635,9 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
           </button>
         </form>
+        {home && !conversation.length && !table && <div className="home-shortcuts">
+          <MapDraftLink actorId={actorId} brief={{ description: draft, files: queuedFiles }}><Workflow size={16} /> Map a process</MapDraftLink>
+        </div>}
         {canCreate && !table && !files.length && !pending && draft.trim() && <ChatPromptCoach key={draft} draft={draft} apply={suggest} />}
       </div>}
       {draggingFiles && <div className="ai-chat-drop-overlay" aria-hidden="true">
@@ -621,6 +646,11 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
       </div>}
     </dialog>;
   return <AssistantContext.Provider value={{ open, toggle, openTurn, openTable, pending, homePanel: home ? panel : null,
+    openChat: (trigger, id) => {
+      if (id ? !chat.openConversation(id) : !chat.newConversation()) return;
+      finishConversationTransition();
+      if (!open) toggle(trigger);
+    },
     getTurnMessages: (turnId) => conversation.filter((message) => message.turnId === turnId).map(({ role, content }) => ({ role, content })) }}>
     {children}
     {!home && panel}

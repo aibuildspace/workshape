@@ -3,6 +3,8 @@ import Link from "next/link";
 import { departmentBackHref, departmentBackLabel } from "@/lib/department-navigation";
 import { notFound } from "next/navigation";
 import { RequestForm } from "@/components/forms";
+import { RequestMapLinks } from "@/components/request-map-links";
+import { requestFormMaps } from "@/lib/department-process-maps";
 import { RequestPreview } from "@/components/request-preview";
 import { Shell } from "@/components/shell";
 import { accountById, requestManagerId } from "@/lib/accounts";
@@ -32,6 +34,7 @@ export default async function IntakePage({ params, searchParams }: PageProps<"/p
     <header className="intake-heading">
       <h1>{processTitle(process.definition.name)}</h1>
       <p>{process.definition.purpose}</p>
+      {departmentId && <RequestMapLinks maps={requestFormMaps(actor, id, process.version)} />}
     </header>
     {managerName
       ? <RequestForm key={`${actor.id}:${id}`} processId={id} version={process.version} requestKey={randomUUID()} requesterId={actor.id}

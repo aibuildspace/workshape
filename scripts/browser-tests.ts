@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ const port = await new Promise<number>((resolve, reject) => {
 const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1",
   WORKSHAPE_DB: join(directory, "fixture.sqlite"), WORKSHAPE_E2E_DIRECTORY: directory,
   WORKSHAPE_E2E_PORT: String(port), WORKSHAPE_PUBLIC_URL: "", WORKSHAPE_DEV_LAUNCHER: "",
-  OPENAI_API_KEY: "", WORKSHAPE_JEV_API_KEY: "", WORKSHAPE_CREDENTIAL_KEY: "" };
+  OPENAI_API_KEY: "", WORKSHAPE_JEV_API_KEY: "", WORKSHAPE_CREDENTIAL_KEY: randomBytes(32).toString("base64") };
 let child: ReturnType<typeof spawn> | undefined;
 const stop = () => child?.kill("SIGTERM");
 process.once("SIGINT", stop);

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { departmentRenameDraftKey, departmentSettingsHref } from "@/lib/department-navigation";
+import { MapDraftLink } from "./map-draft-link";
 import type { ChatMessage } from "./workshape-chat-state";
 
 type Action = { title: string; description: string; href: string; review: string; prepare?: () => void };
@@ -17,14 +18,19 @@ export function ChatActions({ message, actorId }: { message: ChatMessage; actorI
   if (rename) actions.push({ title: "Review department rename", description: `“${rename.currentName}” → “${rename.name}”`,
     href: departmentSettingsHref(rename.domainId, "general", {}, { rename: true }), review: "A department admin reviews and saves the name.",
     prepare: () => { try { sessionStorage.setItem(departmentRenameDraftKey(actorId, rename.domainId), JSON.stringify(rename)); } catch { /* Manual editing remains available. */ } } });
-  if (message.createMap) actions.push({ title: "Review process map draft", description: message.createMap.description,
-    href: `/modules/${message.createMap.domainId}/maps/new`, review: "A department member edits; a department admin approves AI context.",
-    prepare: () => { try { sessionStorage.setItem(`workshape-ai-map-draft:${actorId}`, JSON.stringify(message.createMap)); } catch { /* Manual editing remains available. */ } } });
+  const map = message.createMap;
   if (message.createProcessDescription) actions.push({ title: "Review request form draft", description: message.createProcessDescription,
     href: "/processes/new?start=ai", review: "The HR function owner reviews and publishes the form.",
     prepare: () => { try { sessionStorage.setItem(`workshape-ai-draft:${actorId}`, message.createProcessDescription!); } catch { /* Manual editing remains available. */ } } });
-  if (!actions.length) return null;
-  return <div className="chat-action-cards" aria-label="Suggested next steps">{actions.map((action) => <article className="chat-action-card" key={`${action.href}:${action.title}`}>
+  if (!actions.length && !map) return null;
+  return <div className="chat-action-cards" aria-label="Suggested next steps">
+    {map && <div className="chat-map-action">
+      <details><summary>Process description</summary><p>{map.description}</p></details>
+      <MapDraftLink actorId={actorId} brief={{ ...map, files: [] }}>
+        Draft process <span aria-hidden="true">→</span>
+      </MapDraftLink>
+    </div>}
+    {actions.map((action) => <article className="chat-action-card" key={`${action.href}:${action.title}`}>
     <span className="chat-action-state">Suggested next step</span>
     <strong>{action.title}</strong><p>{action.description}</p><small>{action.review}</small>
     <Link href={action.href} onClick={action.prepare}>{action.title} <span aria-hidden="true">→</span></Link>

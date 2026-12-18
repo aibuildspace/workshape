@@ -17,13 +17,14 @@ npm run test:release
 
 This checks types and tool manifests, runs the server tests, builds production, then runs the Chromium journeys. For just the production browser suite, use `npm run test:browser`. Filters pass through to Playwright, for example `npm run test:browser -- recruitment.spec.ts`.
 
-The runner creates a fresh temporary SQLite database, starts a production server on a randomly allocated loopback port, and deletes the database on exit. It overrides `WORKSHAPE_DB` even when one is already configured. It does not reuse a running server. Provider keys and development impersonation are disabled; no live AI or payment service is called. These checks record a synthetic payroll payment, not a bank transfer. The build uses the normal `.next` directory, so avoid running this alongside a development server in the same checkout.
+The runner creates a fresh temporary SQLite database, starts a production server on a randomly allocated loopback port, and deletes the database on exit. It overrides `WORKSHAPE_DB` even when one is already configured. It does not reuse a running server. Live provider keys and development impersonation are disabled. The map chat test enables the UI with a temporary fixture credential and intercepts suggestion requests in the browser. The suite makes no live AI or payment calls. These checks record a synthetic payroll payment, not a bank transfer. The build uses the normal `.next` directory, so avoid running this alongside a development server in the same checkout.
 
 Fixtures create fictional accounts, departments, memberships and template installations through shared server operations. Record creation and transitions use the rendered UI with real password sign-ins and separate browser contexts. Every test creates independent prerequisites; the suite runs one worker to keep SQLite mutations sequential. Permission revocations deliberately use shared administrative operations while the affected user remains signed in.
 
 | Journey | Coverage |
 | --- | --- |
 | Account menu | Signed-in identity and role, keyboard dismissal, and absence of development impersonation in production |
+| Processes | Multi-turn map chat, quoted answers, failure recovery, preview and apply, chat handoff with AI offline, account change detection, form-to-step navigation, permission-filtered return links, mobile step focus, outline creation, step focus and editing, keyboard link editing, parallel decision paths, link removal and undo, keyboard save, Markdown export and reimport, phone layout, department approval, stale downloads and outsider denial |
 | Organisation chart | Directory person, reporting manager, archive/restore, ordinary reader and hidden account emails |
 | Onboarding | HR creates default checklist, assignee completes through Work, outsider denied, membership revoked and restored |
 | Payroll | HR draft, Finance return, HR correction, approval, wrong payment total rejected with input preserved, recording and queue completion |

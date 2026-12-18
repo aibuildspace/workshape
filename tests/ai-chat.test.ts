@@ -85,6 +85,49 @@ test("an answered choice cannot open a draft or setup after access changes", () 
   assert.ok(owner.response.createProcessDescription);
 });
 
+test("process briefs reach the map generator without a second model drafting a form or rewriting the steps", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-process-brief-key";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  const provider = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected chat generation"); });
+  const brief = "Create an onboarding process for Workplace Services. Confirm the badge before handing it over.";
+  const input = { model: aiModel("synthetic-process-model"), role: "employee", workspace, guidance: null,
+    messages: [{ role: "user", content: brief }], signal: AbortSignal.timeout(2_000) } as const;
+  for (const role of ["employee", "function_owner"] as const) {
+    const { response, handoff } = await generateChatReply({ ...input, role });
+    assert.equal(handoff, "workshape-map-handoff");
+    assert.equal(response.createProcessDescription, null);
+    assert.deepEqual(response.createMap, { domainId: workplace.id, description: brief });
+    assert.match(response.answer, /Workplace Services/);
+  }
+  const messages = [{ role: "user", content: "Can you draft a workflow for returning badges?" }] as const;
+  const { response } = await generateChatReply({ ...input, messages });
+  assert.deepEqual(response.clarification, { reason: "department", choices: [people.name, workplace.name] });
+  assert.equal(response.createMap, null);
+  const chosen = await generateChatReply({ ...input, messages: [...messages, { role: "assistant", content: response.answer,
+    mapDepartmentChoices: response.clarification.choices }, { role: "user", content: workplace.name }] });
+  assert.deepEqual(chosen.response.createMap, { domainId: workplace.id, description: messages[0].content });
+  const outsider = await generateChatReply({ ...input, workspace: { apps: [], departments: [], manageableDepartments: [] } });
+  assert.equal(outsider.response.createMap, null);
+  assert.match(outsider.response.answer, /join a department/i);
+  assert.equal(provider.mock.callCount(), 0);
+});
+
+test("map action text follows current department membership even when the model misstates access", () => {
+  const createMap = { domainId: workplace.id, description: "Document onboarding and badge collection." };
+  const proposal = { ...base, answer: "Ask a department admin to draft the process.", createMap };
+  const member = resolveChatReply(proposal, workspace, "employee");
+  assert.equal(member.response.source, "workspace");
+  assert.match(member.response.answer, /Workplace Services/);
+  assert.doesNotMatch(member.response.answer, /admin/);
+  assert.deepEqual(member.response.createMap, createMap);
+  const revoked = resolveChatReply({ ...proposal, answer: "You can draft this map." },
+    { ...workspace, departments: [people] }, "employee");
+  assert.equal(revoked.response.createMap, null);
+  assert.match(revoked.response.answer, /unavailable/);
+  assert.equal(revoked.checks.workspaceActions, "failed");
+});
+
 test("confirmed map choices use current membership and preserve the original draft request without calling the model", async (t) => {
   const previous = process.env.OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = "synthetic-map-prompt-key";

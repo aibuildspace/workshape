@@ -2,11 +2,11 @@ import { chatFileBytes, chatFileError } from "./chat-file-limits";
 import { extractDocument } from "./document-input";
 import { WorkflowError } from "./workflow";
 
-const requestLimit = chatFileBytes + 48 * 1024;
 const textLimit = 24_000;
 export type ChatFileContext = { filename: string; text: string };
 
-export async function readChatFileUpload(request: Request, contentType: string) {
+export async function readChatFileUpload(request: Request, contentType: string, messageBytes = 48 * 1024) {
+  const requestLimit = chatFileBytes + messageBytes;
   const tooLarge = () => new WorkflowError("Attachments must be 4 MB or less in total.", 413);
   if (Number(request.headers.get("content-length")) > requestLimit) throw tooLarge();
   if (!request.body) throw new WorkflowError("Choose a file to attach.");

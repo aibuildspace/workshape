@@ -1,6 +1,7 @@
-import Link from "next/link";
+import { mapDirectory } from "@/lib/process-landscape";
+import { defaultAiModel } from "@/lib/ai-model-routing";
 import { notFound } from "next/navigation";
-import { DepartmentProcessMapEditor } from "@/components/department-process-map-editor";
+import { MapWorkspace } from "@/components/map-workspace";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { Shell } from "@/components/shell";
 import { departmentBackHref, departmentBackLabel } from "@/lib/department-navigation";
@@ -13,12 +14,13 @@ export default async function DepartmentMapPage({ params, searchParams }: PagePr
   const { id, mapId } = await params;
   const context = await searchParams;
   let detail;
-  try { detail = mapId === "new" ? newDepartmentMap(actor, id) : readDepartmentMap(actor, id, mapId); }
+  try { detail = mapId === "new" ? newDepartmentMap(actor, id, "editor") : readDepartmentMap(actor, id, mapId, "editor"); }
   catch (error) { if (error instanceof WorkflowError && error.status === 404) notFound(); throw error; }
-  return <Shell actor={actor} section="modules">
-    <div className="process-board-page-nav"><Link href={departmentBackHref(id, "processes", context)}>
-      ← {departmentBackLabel(context, `${detail.department.name} process maps`)}</Link>
-      <span>Process whiteboard</span></div>
-    <DepartmentProcessMapEditor domainId={id} initial={detail} aiAvailable={aiProviderAvailable()} actorId={actor.id} />
+  const step = typeof context.step === "string" ? context.step : undefined;
+  const initialStep = step ? detail.map?.steps.find((item) => item.id === step)?.id ?? null : undefined;
+  return <Shell actor={actor} section="maps">
+    <MapWorkspace key={`${mapId}:${id}:${initialStep ?? ""}`} actorId={actor.id} firstName={actor.name.trim().split(/\s+/)[0]} directory={mapDirectory(actor)}
+      model={aiProviderAvailable() ? defaultAiModel() : null} editor={{ domainId: id, initial: detail, initialStep,
+        backHref: departmentBackHref(id, "processes", context), backLabel: departmentBackLabel(context, detail.department.name) }} />
   </Shell>;
 }

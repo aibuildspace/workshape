@@ -1,36 +1,48 @@
-import type { ReactNode } from "react";
+import { mapOrder } from "@/lib/map-markdown";
+import Link from "next/link";
+import { ChevronRight, Database, FileText, Wrench } from "lucide-react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { DepartmentMap } from "@/lib/department-process-maps";
 import { AdjacentBoxControl, type AddAdjacentBox } from "./process-map-adjacent-box";
 
-export function ProcessMapSteps({ map, canAdd, onAdd, onSettings, onLink, selectedLink, linkDetails }: {
+export type StepResource = { id: string; name: string; kind: string; href: string };
+
+export function StepResources({ label, links }: { label: string; links: StepResource[] }) {
+  if (!links.length) return null;
+  return <nav className="map-step-resources" aria-label={`Resources for ${label}`}>
+    {links.map(({ id, name, kind, href }) => {
+      const Icon = kind === "Tool" ? Wrench : kind === "Object" ? Database : FileText;
+      return <Link key={id} href={href} prefetch={false} title={name}>
+        <Icon aria-hidden="true" /><span><span className="sr-only">{kind === "Published app" ? "Request form" : kind} </span>{name}</span>
+        <ChevronRight aria-hidden="true" />
+      </Link>;
+    })}
+  </nav>;
+}
+
+export function ProcessMapSteps({ map, activeId, resources, canAdd, onAdd, onSettings, onLink, selectedLink, linkDetails }: {
+  activeId?: string; resources: Map<string, StepResource[]>;
   map: DepartmentMap; canAdd: boolean; onAdd: AddAdjacentBox; onSettings: (id: string) => void;
   onLink: (index: number) => void; selectedLink: number; linkDetails: ReactNode;
 }) {
-  const boxes = new Map(map.steps.map((step) => [step.id, step]));
-  const outgoing = new Map(map.steps.map(({ id }) => [id, [] as number[]]));
-  map.connections.forEach((link, index) => outgoing.get(link.from)?.push(index));
-  const destinations = new Set(map.connections.map(({ to }) => to));
-  const visited = new Set<string>();
-  function visit(id: string) {
-    if (visited.has(id) || !boxes.has(id)) return;
-    visited.add(id);
-    for (const index of outgoing.get(id)!) visit(map.connections[index].to);
-  }
-  map.steps.filter(({ kind }) => kind === "start").forEach(({ id }) => visit(id));
-  map.steps.filter(({ id }) => !destinations.has(id)).forEach(({ id }) => visit(id));
-  map.steps.forEach(({ id }) => visit(id));
-
+  const { boxes, outgoing, visited } = mapOrder(map);
+  const activeStep = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    if (!document.querySelector("dialog:modal")) activeStep.current?.scrollIntoView({ block: "center" });
+  }, [activeId]);
   return <ol className="process-text-steps">{[...visited].map((id) => {
     const step = boxes.get(id)!;
     const label = step.label || "Untitled box";
     const links = outgoing.get(id)!;
-    return <li className="process-text-step" key={id}>
+    return <li className="process-text-step" key={id} ref={activeId === id ? activeStep : null}
+      aria-current={activeId === id ? "step" : undefined}>
       <div className="process-text-step-heading"><div>
         <p className="process-text-step-meta"><span>{step.kind}</span>{step.owner && <> · {step.owner}</>}</p>
         <h3>{label}</h3>
       </div><button type="button" className="button button-secondary" data-text-box={id}
         aria-label={`Settings for ${label}`} onClick={() => onSettings(id)}>Settings</button></div>
       {step.detail && <p className="process-text-step-detail">{step.detail}</p>}
+      <StepResources label={label} links={resources.get(id) ?? []} />
       {links.length > 0 && <ul className="process-text-step-links" aria-label={`Links from ${label}`}>
         {links.map((index) => {
           const link = map.connections[index];

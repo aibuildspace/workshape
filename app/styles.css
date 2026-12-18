@@ -713,9 +713,8 @@ input[readonly] { background: #f4f7f7; color: var(--muted); }
 .process-board-dialog-remove { border: 0; background: transparent; color: #9a5c51; font: inherit; font-size: .74rem; cursor: pointer; }
 @media (max-width: 550px) { .process-board-dialog-header, .process-board-dialog-content { padding-left: 17px; padding-right: 17px; } .process-board-dialog-footer { padding: 12px 17px; } .process-board-dialog-grid, .process-board-dialog-link { grid-template-columns: 1fr; } .process-board-dialog-link .button { justify-self: start; } }
 .process-board-edge-editor, .process-board-overlay { position: absolute; z-index: 8; display: grid; align-content: start; gap: 11px; padding: 15px; border: 1px solid #d9e1e5; border-radius: 11px; background: #fff; box-shadow: 0 12px 32px #142b3424; }
-.process-board-edge-editor { top: 15px; left: 50%; width: min(310px, calc(100% - 30px)); transform: translateX(-50%); }
+.process-board-edge-editor { top: 14px; left: 50%; width: min(356px, calc(100% - 24px)); max-height: calc(100% - 28px); overflow: auto; transform: translateX(-50%); }
 .process-board-edge-head, .process-board-overlay-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.process-board-edge-head strong { overflow: hidden; color: #2b3b42; font-size: .77rem; text-overflow: ellipsis; white-space: nowrap; }
 .process-board-edge-head button, .process-board-overlay-head button { flex: none; width: 25px; height: 25px; border: 0; border-radius: 5px; background: transparent; color: #63747b; font-size: 1.15rem; cursor: pointer; }
 .process-board-edge-head button:hover, .process-board-overlay-head button:hover { background: #f0f4f5; }
 .process-board-remove-link { justify-self: start; border: 0; background: transparent; color: #99564b; font: inherit; font-size: .72rem; cursor: pointer; }
@@ -751,8 +750,6 @@ input[readonly] { background: #f4f7f7; color: var(--muted); }
 .process-board-source-list > .button { justify-self: start; text-align: left; }
 .process-board-move .button-group { display: flex; flex-wrap: wrap; gap: 5px; }
 .process-board-move .button { min-width: 35px; }
-.process-suggestion-form { display: grid; gap: 11px; }
-.process-suggestion-request .process-suggestion-form { margin-top: 10px; }
 .process-board-proposal { display: grid; gap: 14px; min-width: 0; padding-top: 14px; border-top: 1px solid #e7ecee; overflow-wrap: anywhere; }
 .process-board-proposal :is(ol, ul) { margin: 0; padding-left: 20px; }
 .process-board-proposal li { margin: 7px 0; font-size: .8rem; }
@@ -768,7 +765,7 @@ input[readonly] { background: #f4f7f7; color: var(--muted); }
 .process-proposal-values dd > div:last-child { background: #e9f2ec; }
 .process-proposal-values strong { color: var(--muted); font-size: .72rem; }
 .process-proposal-values span { white-space: pre-wrap; }
-:is(.process-proposal-outline, .process-suggestion-request) summary { color: var(--primary-dark); cursor: pointer; font-size: .8rem; font-weight: 650; }
+.process-proposal-outline summary { color: var(--primary-dark); cursor: pointer; font-size: .8rem; font-weight: 650; }
 .process-board-questions { margin-top: 12px; padding: 10px 18px; border: 1px solid #e6ebee; border-radius: 10px; background: #fff; overflow-wrap: anywhere; }
 .process-board-text { display: grid; gap: 14px; width: min(100%, 820px); margin-inline: auto; padding: 16px; overflow-wrap: anywhere; }
 .process-board-text h2 { font-size: 1.05rem; }
@@ -1724,7 +1721,7 @@ body { background: #fbfbf9; }
 .process-board-box { border-color: #d2d9d2; border-radius: 8px; box-shadow: 0 2px 7px #182b1d0a; }
 .process-board-box.is-selected { border-color: #356a4e; box-shadow: 0 0 0 2px #356a4e17; }
 .process-board-box-body { gap: 6px; padding: 13px 15px; }
-.process-board-box-body small { padding: 0; background: transparent !important; color: var(--muted) !important; font-size: .62rem; letter-spacing: .06em; }
+.process-board-box-body small { padding: 0; font-size: .62rem; letter-spacing: .06em; }
 .process-board-box .process-board-label { color: #263128; font-weight: 650; }
 .process-board-arrow { border-color: #cbd8ce; box-shadow: 0 2px 7px #182b1d10; }
 .process-board-canvas .react-flow__edge-path { stroke: #799085; }
@@ -3063,6 +3060,10 @@ a.work-deadline:is(:hover, :focus-visible) { text-decoration: underline; }
 .chat-history-panel li small { color: #6c7d71; font-size: .7rem; }
 .chat-storage-error { flex: none; padding: 8px 16px; color: #885f22; font-size: .76rem; background: #fff7e8; }
 .chat-action-cards { display: grid; gap: 8px; margin-top: 10px; }
+.chat-map-action details { color: #465f50; font-size: .8rem; }
+.chat-map-action summary { width: fit-content; cursor: pointer; font-weight: 550; }
+.chat-map-action details p { margin-block: 6px; overflow-wrap: anywhere; }
+.chat-map-action a { gap: 8px; }
 .chat-action-card { display: grid; gap: 6px; padding: 12px; border: 1px solid #cbdfd2; border-radius: 10px; background: #fff; }
 .chat-action-card > strong { font-size: .85rem; color: #244e38; }
 .chat-action-card > p { color: #465f50; font-size: .8rem; max-height: 130px; overflow-y: auto; }
