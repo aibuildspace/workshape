@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AppTemplateInstaller } from "@/components/app-template-installer";
 import { ProcessEditor } from "@/components/editor";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { Shell } from "@/components/shell";
@@ -7,7 +8,7 @@ import { appRegisterResourceHref, appRegisterReturn } from "@/lib/app-register";
 import { departmentBackHref, departmentContext, withDepartmentContext } from "@/lib/department-navigation";
 import { draftFromTemplate, processTemplates } from "@/lib/process-templates";
 import { requireActor } from "@/lib/web-auth";
-import { hrAccounts, listDomains } from "@/lib/workflow";
+import { appTemplateInstallations, hrAccounts, listDomains } from "@/lib/workflow";
 
 export default async function NewProcessPage({ searchParams }: PageProps<"/processes/new">) {
   const actor = await requireActor();
@@ -31,6 +32,17 @@ export default async function NewProcessPage({ searchParams }: PageProps<"/proce
     if (department) return withDepartmentContext(href, { ...context, departmentView: context.departmentView ?? "apps" });
     return register ? appRegisterResourceHref(href, register.filters, register.from) : href;
   };
+
+  if (draft?.service) return <Shell actor={actor} section={department ? "modules" : "processes"}>
+    <Link className="text-link back-link" href={backHref}>← {backLabel}</Link>
+    <header className="workspace-heading"><div><h1>Service requests</h1>
+      <p>{department?.name ?? "Choose the department that will handle incidents and service requests."}</p>
+    </div></header>
+    <section className="panel content-panel">
+      <AppTemplateInstaller departments={listDomains()} department={department} installations={appTemplateInstallations(actor)}
+        canInstall onlyTemplate={templateId} />
+    </section>
+  </Shell>;
 
   if (!startMode) return <Shell actor={actor} section={department ? "modules" : "processes"}>
     <Link className="text-link back-link" href={backHref}>← {backLabel}</Link>
@@ -64,7 +76,7 @@ export default async function NewProcessPage({ searchParams }: PageProps<"/proce
             <span aria-hidden="true">→</span>
           </Link></li>}
         </ul>
-        <Link className="text-link request-start-import" href={startHref({ start: "import" }, "#import-process")}>Import a Workshape form</Link>
+        <Link className="text-link request-start-import" href={startHref({ start: "import" }, "#import-process")}>Import a Daywide form</Link>
       </section>
     </div>
   </Shell>;

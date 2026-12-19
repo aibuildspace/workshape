@@ -7,9 +7,10 @@ import { useEffect, useRef } from "react";
 
 type SearchProps = { label: string; placeholder: string; query: string; clearHref?: string };
 
-export function SearchBox({ label, placeholder, query, clearHref }: SearchProps) {
+export function useSearchShortcut(enabled = true) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
+    if (!enabled) return;
     function focusSearch(event: KeyboardEvent) {
       if (event.defaultPrevented || event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey ||
         event.isComposing || document.querySelector("dialog:modal, :popover-open")) return;
@@ -20,7 +21,12 @@ export function SearchBox({ label, placeholder, query, clearHref }: SearchProps)
     }
     document.addEventListener("keydown", focusSearch);
     return () => document.removeEventListener("keydown", focusSearch);
-  }, []);
+  }, [enabled]);
+  return input;
+}
+
+export function SearchBox({ label, placeholder, query, clearHref }: SearchProps) {
+  const input = useSearchShortcut();
   return <div className="catalog-search-box">
     <input key={query} ref={input} type="search" name="q" aria-label={label} aria-keyshortcuts="/"
       defaultValue={query} maxLength={100} placeholder={placeholder} />

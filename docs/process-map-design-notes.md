@@ -2,7 +2,7 @@
 
 Open the [wireframes](./process-map-wireframes.html) for six connected views: department list, whiteboard, box settings, review, AI proposal, and narrow screen.
 
-These are **design proposals**. They use Workshape's current concepts and permission model, but some interactions shown below still need implementation. The current [product purpose](./product-purpose.md), [technology review](./technology-review.md), and code remain the source of truth for shipped behavior.
+These are **design proposals**. They use Daywide's current concepts and permission model, but some interactions shown below still need implementation. The current [product purpose](./product-purpose.md), [technology review](./technology-review.md), and code remain the source of truth for shipped behavior.
 
 ## Product boundary
 

@@ -1,0 +1,69 @@
+schema_version: 1
+id: knowledge-base
+version: 2
+name: Knowledge base
+kind: knowledge_base
+description: Find published answers and instructions by topic or keyword.
+template:
+  description: Draft, review and publish department guides with separate working drafts and a history of published versions.
+  suggested_department: Operations
+objects:
+  team-articles:
+    id: team-articles
+    kind: team_articles
+    name: Knowledge articles
+    description: Department guides with drafts and published versions
+table_bindings:
+  adapter: knowledge-base.sqlite.v1
+  operational:
+    - team_articles
+    - team_article_versions
+    - team_article_sources
+  dbt_models: []
+  dbt_usage: none
+access_policy: knowledge.department.v1
+role_assignment: existing_policy
+access_summary: Members can read published articles. Administrators manage drafts, see earlier versions and control publication.
+roles:
+  administrator:
+    name: Department administrator
+    description: Write, publish, archive and restore articles.
+  member:
+    name: Department member
+    description: Read the current published version of each active article.
+forms:
+  draft:
+    title: Write a draft
+    implementation: knowledge.draft
+    contract: knowledge.draft.v1
+    audience: department_admin
+  worksheet:
+    title: Save reviewed worksheet from an approved document
+    implementation: knowledge.worksheet
+    contract: knowledge.worksheet.v1
+    audience: department_admin
+  publish:
+    title: Publish article
+    implementation: knowledge.publish
+    contract: knowledge.publish.v1
+    audience: department_admin
+  archive:
+    title: Archive or restore
+    implementation: knowledge.archive
+    contract: knowledge.archive.v1
+    audience: department_admin
+views:
+  workspace:
+    title: Knowledge base
+    implementation: knowledge.workspace
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: knowledge.transitions.v1
+  states:
+    draft: Draft
+    published: Published
+    archived: Archived
+  summary: Draft updates privately while the current version remains available. Restore archived articles as drafts before republishing.
+defaults: {}

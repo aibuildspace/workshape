@@ -15,7 +15,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   return <main className="login-screen">
     <div className="login-panel">
       <Brand />
-      <h1>Sign in to Workshape</h1>
+      <h1>Sign in to Daywide</h1>
       {passwordChanged === "1" && <p className="notice success" role="status">Password changed. Sign in with your new password.</p>}
       {!hasAccounts() && !showDevLogin && <p className="notice">No accounts exist yet. An administrator must create the first HR function owner with <code>npm run account -- add</code> on the server. See the setup steps in the README.</p>}
       <SignIn />

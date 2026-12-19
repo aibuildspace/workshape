@@ -3,12 +3,16 @@ import { listPendingAgentReviews, listReturnedAgentFeedback } from "./agents";
 import { caseFilters, caseRowsForView, type CaseFilters } from "./case-table";
 import { assignedFinanceVariances } from "./finance";
 import { assignedLifecycleWork } from "./hr-lifecycle";
-import { lifecycleLabels } from "./hr-lifecycle-fields";
+import { lifecycleLabels, planReference } from "./hr-lifecycle-fields";
 import { assignedPayrollWork } from "./payroll";
 import { assignedRecruitmentWork } from "./recruitment";
+import { hrQueue } from "./hris";
+import { assignedMapRuns } from "./map-runs";
+import { assignedProjectTasks } from "./projects";
+import { libraryToolManifest } from "./tool-manifests";
 import { processTitle } from "./process";
 import { listTeamWork, workDate } from "./team-tools";
-import { teamActionHref } from "./team-views";
+import { deskDestination, readDeskFilters, teamActionHref } from "./team-views";
 import type { WorkOrigin } from "./work-navigation";
 import { assignedCaseDepartments, listAssignedProcessQuestions, type listCases } from "./workflow";
 
@@ -19,6 +23,9 @@ export const workKinds = {
   question: "Draft questions",
   agent: "Agent proposals",
   action: "Team actions",
+  project: "Project tasks",
+  run: "Process steps",
+  hris: "Leave and time",
   document: "Documents",
   finance: "Finance variances",
   lifecycle: "Employee transitions",
@@ -82,9 +89,11 @@ export function workReturn(query: { from?: string | string[]; return?: string | 
   { href: string; label: string; origin: WorkOrigin } | undefined {
   const view = query.from;
   if (view === "home") return { href: "/", label: "Home", origin: { from: "home" } };
-  if (view !== "assigned" && view !== "mine" && view !== "history") return undefined;
   const input = typeof query.return === "string" && query.return.length <= 1400
     ? Object.fromEntries(new URLSearchParams(query.return)) : {};
+  if (view === "desk" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.department))
+    return deskDestination(input.department, readDeskFilters(input));
+  if (view !== "assigned" && view !== "mine" && view !== "history") return undefined;
   const filters = workFilters({ ...input, view }, true);
   const origin: WorkOrigin = { from: view, return: workFilterParams(filters).toString() || undefined };
   return { href: workQueueHref(filters), label: view === "mine" ? "My requests" : view === "history" ? "Review cases" : "Work queue", origin };
@@ -116,7 +125,8 @@ export function listAssignedWork(actor: Actor, cases: Case[]) {
     ...assigned.map((item) => ({
       id: item.id, kind: "case" as const, departmentId: caseDepartments.get(item.id), caseRow: item,
       title: processTitle(item.name), waitingSince: item.updatedAt, href: `/cases/${item.id}`,
-      detail: item.isRequester ? "Provide information" : item.delegatedByName ?
+      detail: item.service ? `${item.service.type} · ${item.service.urgency} · ${item.service.summary} · ${item.isRequester ? "Provide information" : item.requesterName}`
+        : item.isRequester ? "Provide information" : item.delegatedByName ?
         `Delegated review from ${item.delegatedByName}` : `Review request from ${item.requesterName}`,
     })),
     ...listAssignedProcessQuestions(actor).map((item) => ({
@@ -128,6 +138,21 @@ export function listAssignedWork(actor: Actor, cases: Case[]) {
       id: `action-${item.id}`, kind: "action" as const, departmentId: item.domainId,
       title: item.title, detail: "Assigned action", href: teamActionHref(item.domainId, item.id),
       due: item.dueDate ?? undefined, waitingSince: item.updatedAt,
+    })),
+    ...hrQueue(actor).map(item => ({
+      id: `hris-${item.id}`, kind: "hris" as const, departmentId: item.domainId,
+      title: `Review ${item.name} · ${item.kind}`, detail: `From ${item.start}`, waitingSince: item.submitted,
+      href: `/team/${item.domainId}?view=hris&tab=team&day=${item.start}#hr-entry-${item.id}`,
+    })),
+    ...assignedMapRuns(actor).map(item => ({
+      id: `run-${item.id}`, kind: "run" as const, departmentId: item.domainId, title: item.title,
+      detail: `${item.process} · ${item.step}`, waitingSince: item.since, href: `/runs/${item.id}`,
+    })),
+    ...assignedProjectTasks(actor).map(item => ({
+      id: `project-${item.id}`, kind: "project" as const, departmentId: item.domainId,
+      title: item.title, detail: `${item.project} · ${libraryToolManifest("project-management").workflow.states[item.status]}`,
+      href: `/team/${item.domainId}?view=projects&project=${item.projectId}&task=${item.id}`,
+      due: item.due ?? undefined, waitingSince: item.updatedAt,
     })),
     ...team.documents.map((item) => ({
       id: `document-${item.id}`, kind: "document" as const, departmentId: item.domainId,
@@ -146,7 +171,7 @@ export function listAssignedWork(actor: Actor, cases: Case[]) {
     })),
     ...assignedLifecycleWork(actor).map((item) => ({
       id: `lifecycle-${item.id}`, kind: "lifecycle" as const, departmentId: item.domainId,
-      title: item.title, detail: lifecycleLabels[item.kind], due: item.due,
+      title: `${planReference(item.planId)} · ${item.title}`, detail: lifecycleLabels[item.kind], due: item.due,
       href: `/hr/${item.domainId}?task=${item.id}`,
     })),
     ...assignedPayrollWork(actor).map(({ domainId, ...item }) => ({

@@ -8,7 +8,7 @@ export const ledgerComparisonKeys = ["budget", "forecast", "previous"] as const;
 export type LedgerComparison = typeof ledgerComparisonKeys[number];
 export type LedgerScope = { period: string; account?: string; costCenter?: string };
 export type LedgerAnalysisScope = LedgerScope & { comparison: LedgerComparison };
-export type LedgerPostingScope = LedgerScope & { journal?: string };
+export type LedgerPostingScope = LedgerScope & { start?: string; journal?: string };
 
 export type LedgerEvidence = {
   reference: string;
@@ -45,6 +45,7 @@ export type LedgerAnalysis = {
 };
 
 export type LedgerPosting = {
+  period: string;
   id: number;
   journal: string;
   account: string;

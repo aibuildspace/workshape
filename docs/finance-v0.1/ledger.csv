@@ -1,0 +1,7 @@
+journal,period,account,cost_center,description,debit,credit
+TR-101,2026-11,Travel,OPS,Site visit flights,1000,0
+TR-101,2026-11,Bank,OPS,Airfare payment,0,1000
+TR-102,2026-11,Travel,OPS,Flight change fee,250,0
+TR-102,2026-11,Bank,OPS,Change fee payment,0,250
+SW-301,2026-11,Software,OPS,Monthly licences,600,0
+SW-301,2026-11,Bank,OPS,Licence payment,0,600

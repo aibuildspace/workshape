@@ -1,0 +1,48 @@
+.hr-workspace { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); color: var(--ink); font-size: .9rem; overflow-wrap: anywhere; }
+.hr-workspace > .workspace-views { flex-wrap: wrap; border-bottom: 1px solid var(--line); gap: 4px 20px; }
+.hr-row, .hr-date { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.hr-row:empty { display: none; }
+.hr-row > * { max-width: 100%; min-width: 0; }
+.hr-date { align-items: end; gap: 8px; }
+.hr-grid, .hr-days { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(185px,100%),1fr)); gap: 12px; }
+.hr-days { grid-template-columns: repeat(auto-fit,minmax(62px,1fr)); gap: 5px; }
+.hr-grid > div { display: grid; align-content: start; gap: 5px; }
+.hr-grid small, .hr-panel small, .hr-workspace > small { color: var(--muted); font-size: .81rem; }
+.hr-grid small::first-letter { text-transform: uppercase; }
+.hr-value { font-size: 1.6rem; font-weight: 620; color: var(--primary-dark); }
+.hr-panel { padding: 18px 20px; border: 1px solid var(--line); }
+.hr-panel + .hr-panel { margin-top: 0; }
+.hr-panel > * + *, .hr-workspace details > * + *, .hr-workspace .workspace-dialog-body > * + * { margin-top: 12px; }
+.hr-workspace .hr-panel > .hr-grid { padding-block: 8px; }
+.hr-workspace summary { cursor: pointer; color: var(--primary-dark); font-weight: 620; }
+.hr-workspace .workspace-dialog { overflow-wrap: anywhere; }
+.hr-workspace .resource-form fieldset > button { justify-self: start; }
+.hr-workspace .resource-form :is(input,select,textarea) { min-width: 0; }
+.hr-workspace .resource-form label:has(input[type=checkbox]) { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.hr-workspace fieldset.hr-reference, .hr-reference { border-radius: 10px; padding: 14px; background: #eef5f6; }
+.hr-workspace .hr-reference :is(input,select) { background: #fff; }
+.hr-reference .text-link { font-size: .8rem; }
+.hr-warning { color: #894421; background: #fff2df; padding: 8px; border-radius: 7px; }
+.hr-table { border-radius: 12px; background: white; overflow: auto; }
+.hr-table table { border-collapse: collapse; width: 100%; text-align: left; }
+.hr-table :is(td,th) { border-bottom: 1px solid var(--line); padding: 12px; font-size: .84rem; min-width: 105px; }
+.hr-table tr > th:first-child { position: sticky; left: 0; background: white; min-width: 128px; }
+.hr-table thead th { color: var(--muted); }
+.hr-table td[data-state=Away] { background: #eeeafd; color: #533797; }
+.hr-table td[data-state=Pending] { background: #fff0d9; color: #775011; }
+.hr-table td:is([data-state=On],[data-state=Remote]) { background: #e2f5ee; color: #16694e; }
+@media (max-width: 600px) {
+  .hr-panel { padding: 14px; }
+  .hr-workspace .hr-grid { grid-template-columns: minmax(0,1fr); }
+  .hr-table tr > th:first-child { min-width: 96px; }
+}
+.hr-workspace .hr-rates :is(th,td), .hr-workspace .hr-calendar :is(th,td) { min-width: 0; padding: 7px 8px; }
+.hr-workspace .hr-rates tr > th:first-child { width: 44%; min-width: 0; }
+.hr-workspace .hr-rates td input { width: 100%; min-width: 82px; }
+.hr-workspace .hr-calendar tr > th:first-child { position: static; min-width: 0; }
+.hr-workspace .hr-calendar td:nth-child(2) { width: 100%; min-width: 145px; }
+.hr-workspace .hr-calendar input { width: 100%; }
+.hr-workspace .hr-calendar input[type=date] { min-width: 145px; }
+.hr-workspace .hr-calendar { max-height: 320px; }
+.hr-workspace .hr-calendar button { border: 0; background: none; cursor: pointer; }
+.hr-workspace .workspace-dialog-body > label select { width: 100%; min-width: 0; }

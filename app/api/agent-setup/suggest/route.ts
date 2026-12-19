@@ -53,7 +53,7 @@ export async function POST(request: Request) {
         toolIds: [...new Set(output.toolIds)].filter((id) => knownTools.has(id)) } });
   } catch (error) {
     const status = APICallError.isInstance(error) ? error.statusCode : undefined;
-    console.error("Workshape agent setup suggestion failed.", { status: status ?? "unavailable" });
+    console.error("Daywide agent setup suggestion failed.", { status: status ?? "unavailable" });
     return Response.json({ error: "AI could not suggest an agent setup. Configure it manually or try again." }, { status: 502 });
   }
 }

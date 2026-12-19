@@ -4,13 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { accountByEmail, createAccount } from "../src/lib/accounts";
+import { createAgent, saveAgent } from "../src/lib/agents";
 import { approveDepartmentMap, downloadMapFile, readDepartmentMap, saveDepartmentMap } from "../src/lib/department-process-maps";
 import { departmentMapSchema, newAiDepartmentMapSchema } from "../src/lib/department-map-schema";
 import { askProcessMaps, mapQuestionSources, suggestionInput, suggestProcessMap } from "../src/lib/map-assistant";
 import { arrangeMap, mapOrder, placeMissingSteps } from "../src/lib/map-layout";
 import { importMapMarkdown, mapFileNames, mapMarkdown } from "../src/lib/map-markdown";
 import { mapDirectory } from "../src/lib/process-landscape";
-import { createDomain, setDomainMember } from "../src/lib/workflow";
+import { approveWorkspaceTemplate } from "../src/lib/module-setup";
+import { createDomain, saveDefinition, setDomainMember } from "../src/lib/workflow";
 
 const directory = mkdtempSync(join(tmpdir(), "workshape-files-"));
 process.env.WORKSHAPE_DB = join(directory, "test.sqlite");
@@ -151,7 +153,7 @@ test("map writes, private downloads, approvals and AI questions respect membersh
   const proposed = { ...map, notes: "## Scope and triggers\n\nThe visitor requests a badge.",
     steps: map.steps.map(({ id, label, kind, owner, detail, sourceIds }) => ({ id, label, kind, owner, detail, sourceIds })) };
   assert.equal(newAiDepartmentMapSchema.safeParse({ map: { ...proposed, notes: " " } }).success, false);
-  let response: unknown = { map: proposed, reply: "Reception checks the visitor’s identity." };
+  let response: unknown = { map: proposed, gaps: [], reply: "Reception checks the visitor’s identity." };
   provider.mock.mockImplementation(async () => Response.json({ id: "r2", model: "fixture", status: "completed", created_at: 1,
     output: [{ id: "m2", type: "message", role: "assistant", status: "completed",
       content: [{ type: "output_text", text: JSON.stringify(response), annotations: [] }] }],
@@ -185,7 +187,7 @@ test("map writes, private downloads, approvals and AI questions respect membersh
   assert.throws(() => suggestProcessMap(outsider, people.id, next, [], AbortSignal.timeout(3000)), /unavailable/);
   assert.throws(() => suggestProcessMap(member, people.id, { ...next, revision: 1 }, [], AbortSignal.timeout(3000)), /changed/);
   proposed.steps[1].detail = "Verify photo ID";
-  response = { response: { type: "revision", map: proposed, reply: "I added the photo ID check." } };
+  response = { response: { type: "revision", gaps: [], map: proposed, reply: "I added the photo ID check." } };
   const followUp = await suggestProcessMap(member, people.id, next, [], AbortSignal.timeout(3000));
   assert.equal(followUp.result.map?.steps[1].detail, "Verify photo ID");
   assert.deepEqual(followUp.result.map?.steps[1].position, added.position);
@@ -195,17 +197,23 @@ test("map writes, private downloads, approvals and AI questions respect membersh
   response = { response: { type: "advice", reply: "Reception checks photo ID.", suggestions: [] } };
   const answer = await suggestProcessMap(member, people.id, { ...next, description: "Who checks it?" }, [], AbortSignal.timeout(3000));
   assert.deepEqual(answer.result, { reply: "Reception checks photo ID.", suggestions: [], map: null });
+  const enhancement = { ...input, description: "Enhance the visitor badges process", conversation: { history: [] } };
+  // Direct edits require a complete revision. Advice alone cannot satisfy them.
+  await assert.rejects(suggestProcessMap(member, people.id, enhancement, [], AbortSignal.timeout(3000)));
   const suggestions = [{ title: "Name the reviewer", detail: "Clarify who signs off." },
     { title: "Explain the ID check", detail: "Name the required ID." }];
   const options = { message: "Suggest two improvements", reply: "Two steps could be clearer.", suggestions };
   const choice = suggestionInput.parse({ ...input, description: "Use the second suggestion only.",
     conversation: { history: [options], proposal: edit.result.map } });
   await assert.rejects(suggestProcessMap(member, people.id, choice, [], AbortSignal.timeout(3000)));
-  response = { response: { type: "revision", map: proposed, reply: "The step now specifies photo ID." } };
+  response = { response: { type: "revision", gaps: [], map: proposed, reply: "The step now specifies photo ID." } };
   const selection = await suggestProcessMap(member, people.id, choice, [], AbortSignal.timeout(3000));
   assert.equal(selection.result.map?.steps[1].detail, "Verify photo ID");
   const sentChoice = String(provider.mock.calls.at(-1)!.arguments[1]?.body);
   assert.ok(sentChoice.includes("selectedSuggestion") && sentChoice.includes(options.reply));
+  const improvement = await suggestProcessMap(member, people.id, enhancement, [], AbortSignal.timeout(3000));
+  assert.equal(improvement.result.map?.notes, updated.notes);
+  assert.equal(improvement.result.map?.steps[1].detail, "Verify photo ID");
   assert.deepEqual(readDepartmentMap(member, people.id, draft.id).map, updated);
   provider.mock.mockImplementation(async () => new Response("Provider unavailable", { status: 503 }));
   await assert.rejects(suggestProcessMap(member, people.id, input, [], AbortSignal.timeout(3000)));
@@ -220,4 +228,134 @@ test("map writes, private downloads, approvals and AI questions respect membersh
   rmSync(folder);
   assert.equal(saveDepartmentMap(member, people.id, draft.id, 3, map).revision, 3);
   assert.equal(readFileSync(join(folder, "notes.md"), "utf8"), outline);
+});
+
+test("map chat turns a completion brief and follow-up confirmations into a grounded preview", async (t) => {
+  const owner = account("draft-owner", "function_owner"), member = account("draft-member");
+  const department = createDomain(owner, "Drafting"), other = createDomain(owner, "Elsewhere");
+  setDomainMember(owner, department.id, member.id, "user");
+  for (const templateId of ["recruitment", "employee-lifecycle"]) {
+    approveWorkspaceTemplate(owner, { templateId, domainId: department.id, newDomainName: "", proposalId: null });
+  }
+  const form = saveDefinition(owner, { id: null, revision: 0, ownerId: owner.id, hrReviewerId: "", questions: [],
+    draft: { name: "New hire equipment", purpose: "Prepare equipment.", escalation: null,
+      fields: [{ key: "kit", label: "Starter equipment", type: "text", required: true, options: [] }] } }, true, department.id);
+  const formId = `app:${form.id}:v1`;
+  const reference = importMapMarkdown("# New hire orientation\n- Employee arrives\n- Tour the lab\n- Orientation complete", "reference.md");
+  const approved = saveDepartmentMap(owner, department.id, null, 0, reference);
+  approveDepartmentMap(owner, department.id, approved.id, 1);
+  saveDepartmentMap(owner, department.id, approved.id, 1, { ...reference, name: "New hire unpublished edit" });
+  const privateMap = saveDepartmentMap(owner, other.id, null, 0, { ...reference, name: "New hire private map" });
+  approveDepartmentMap(owner, other.id, privateMap.id, 1);
+  const start = importMapMarkdown("# New hire\n- New hire", "start.md");
+  const saved = saveDepartmentMap(member, department.id, null, 0, start);
+  const input = { mapId: saved.id, revision: 1, description: "complete new hire process", conversation: { history: [] } };
+  const history = [
+    { message: input.description, reply: "Should the map include recruitment?" },
+    { message: "yes", reply: "Should I include selection too?" },
+    { message: "yes please", reply: "Should the map start with recruiting or with offer acceptance?" },
+  ];
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "fixture-only";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  let response: unknown = { type: "advice", reply: "Should I draft it?", suggestions: [] };
+  let body = "";
+  t.mock.method(globalThis, "fetch", async (_url: string, request: RequestInit) => {
+    body = String(request.body);
+    return Response.json({ id: "r1", model: "fixture", status: "completed", created_at: 1,
+      output: [{ id: "m1", type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify({ response }), annotations: [] }] }],
+      usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 } });
+  });
+  const send = (description: string, turns: typeof history = []) => suggestProcessMap(member, department.id,
+    { ...input, description, conversation: { history: turns } }, [], AbortSignal.timeout(3000));
+  await assert.rejects(send(input.description));
+  for (const [i, answer] of ["yes", "yes please", "all"].entries()) {
+    await assert.rejects(send(answer, history.slice(0, i + 1)));
+    assert.ok(body.includes("originalDraftRequest"));
+  }
+  for (const text of ["Starter equipment", "manager makes the final decision", "Manager recommendation",
+    "Confirm equipment and account readiness", "Tour the lab", formId]) assert.ok(body.includes(text), text);
+  for (const text of ["unpublished edit", "private map", "recruitment_candidates", "lifecycle.checklist.v1", member.email])
+    assert.ok(!body.includes(text), text);
+  assert.equal((await send("How would you complete this process?", history)).result.map, null);
+  assert.equal((await send("yes", [{ message: "Explain interviews", reply: "Would you like examples?" }])).result.map, null);
+  response = { type: "revision", gaps: [], reply: "I can draft that.",
+    map: { ...start, steps: start.steps.map(({ position, ...step }) => step) } };
+  await assert.rejects(send(input.description), /no new process path/);
+  const complete = importMapMarkdown("# New hire\n- Hiring need identified\n- Interview candidates\n- Request equipment\n- Run orientation\n- Onboarding complete", "complete.md");
+  complete.steps[1].sourceIds = ["tool:recruitment"];
+  complete.steps[2].sourceIds = [formId, "tool:uninstalled"];
+  complete.steps[3].sourceIds = ["tool:employee-lifecycle"];
+  response = { type: "revision", gaps: [], reply: "Included recruitment through onboarding.",
+    map: { ...complete, steps: complete.steps.map(({ position, ...step }) => step) } };
+  const preview = (await send("all", history)).result.map;
+  assert.deepEqual(preview?.steps.flatMap((step) => step.sourceIds), ["tool:recruitment", formId, "tool:employee-lifecycle"]);
+  assert.deepEqual(readDepartmentMap(member, department.id, saved.id).map, start);
+});
+
+test("Find resources validates active agents, preserves existing links and only previews additions", async (t) => {
+  const owner = account("link-owner", "function_owner"), member = account("link-member");
+  const { id } = createDomain(owner, "Contract review");
+  setDomainMember(owner, id, member.id, "user");
+  approveWorkspaceTemplate(owner, { templateId: "employee-lifecycle", domainId: id, newDomainName: "", proposalId: null });
+  const agent = (domainId: string, name: string, activate: boolean) => {
+    const instructions = "Internal instructions do not belong in the map.";
+    const item = createAgent(owner, { domainId, templateId: "contract-obligations", name, instructions });
+    if (activate) saveAgent(owner, item.id, { expectedRevision: 1, name, instructions, activate });
+    return "agent:" + item.id;
+  };
+  const active = agent(id, "Obligation finder", true);
+  const inactive = agent(id, "Unfinished setup", false);
+  const foreign = agent(createDomain(owner, "Private agents").id, "External setup", true);
+  const original = importMapMarkdown("# Contracts\n- Signature\n- Extract obligations\n- Record renewal\n- Complete", "test.md");
+  original.steps[1].sourceIds = ["object:employees"];
+  const saved = saveDepartmentMap(member, id, null, 0, original);
+  const input = { mapId: saved.id, revision: 1, description: "Find and link resources for each step. Flag any missing capabilities.",
+    conversation: { history: [] } };
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "fixture-only";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  const gap = { stepId: original.steps[2].id, need: "Track renewal dates" };
+  const matches = { links: [
+    { stepId: original.steps[1].id, sourceIds: [foreign, inactive, active, active, "tool:unknown"] },
+    { stepId: "invented", sourceIds: [active] },
+  ], gaps: [gap, gap, { stepId: "invented", need: "Ignored" }] };
+  let prompt = "";
+  const provider = t.mock.method(globalThis, "fetch", async (_url: string, request: RequestInit) => {
+    prompt = String(request.body);
+    return Response.json({ id: "r1", model: "fixture", status: "completed", created_at: 1,
+      output: [{ id: "m1", type: "message", role: "assistant", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify(matches), annotations: [] }] }],
+      usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 } });
+  });
+  const send = () => suggestProcessMap(member, id, input, [], AbortSignal.timeout(3000));
+  const { result } = await send();
+  const expected = structuredClone(original);
+  expected.steps[1].sourceIds.push(active);
+  assert.deepEqual(result.map, expected);
+  assert.ok("discovery" in result);
+  assert.deepEqual(result.discovery.gaps, [gap]);
+  assert.ok(prompt.includes("Obligation finder") && prompt.includes(active));
+  for (const value of [inactive, foreign, "Internal instructions", "Unfinished setup", "External setup"])
+    assert.ok(!prompt.includes(value));
+  assert.deepEqual(readDepartmentMap(member, id, saved.id).map, original);
+  const again = await suggestProcessMap(member, id, { ...input, conversation: { history: [], proposal: expected } },
+    [], AbortSignal.timeout(3000));
+  assert.equal(again.result.map, null);
+  assert.ok("discovery" in again.result);
+  assert.deepEqual(again.result.discovery?.gaps, [gap]);
+  provider.mock.mockImplementation(async () => new Response("Unavailable", { status: 503 }));
+  await assert.rejects(send());
+  assert.throws(() => saveDepartmentMap(member, id, saved.id, 1, {
+    ...original, steps: original.steps.map((step) => ({ ...step, sourceIds: [foreign] })),
+  }), /unavailable/);
+  assert.equal(saveDepartmentMap(member, id, saved.id, 1, expected).revision, 2);
+  const editor = readDepartmentMap(member, id, saved.id, "editor");
+  assert.deepEqual(editor.map, expected);
+  assert.equal(editor.sources.find((source) => source.id === active)?.name, "Obligation finder");
+  assert.throws(send, /changed/);
+  setDomainMember(owner, id, member.id, null);
+  assert.throws(send, /unavailable/);
+  assert.equal(provider.mock.callCount(), 3);
 });

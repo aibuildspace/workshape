@@ -19,7 +19,7 @@ export default async function DepartmentMapPage({ params, searchParams }: PagePr
   const step = typeof context.step === "string" ? context.step : undefined;
   const initialStep = step ? detail.map?.steps.find((item) => item.id === step)?.id ?? null : undefined;
   return <Shell actor={actor} section="maps">
-    <MapWorkspace key={`${mapId}:${id}:${initialStep ?? ""}`} actorId={actor.id} firstName={actor.name.trim().split(/\s+/)[0]} directory={mapDirectory(actor)}
+    <MapWorkspace key={`${mapId}:${id}:${initialStep ?? ""}`} actorId={actor.id} directory={mapDirectory(actor)}
       model={aiProviderAvailable() ? defaultAiModel() : null} editor={{ domainId: id, initial: detail, initialStep,
         backHref: departmentBackHref(id, "processes", context), backLabel: departmentBackLabel(context, detail.department.name) }} />
   </Shell>;

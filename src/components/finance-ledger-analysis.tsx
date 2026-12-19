@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { RecordRow } from "./record-row";
 import { useEffect, useId, useRef, useState } from "react";
 import { formatLedgerAmount as amount, ledgerComparisonKeys, ledgerComparisons,
   type LedgerAnalysis, type LedgerComparison, type LedgerPostings, type LedgerPostingScope } from "@/lib/finance-ledger-types";
@@ -19,20 +20,27 @@ async function financeResponse<T>(response: Response, fallback: string): Promise
 }
 
 function scopeLabel(scope: LedgerPostingScope) {
-  return [scope.period, scope.account && `Account ${scope.account}`, scope.costCenter && `Cost centre ${scope.costCenter}`,
+  return [scope.start && scope.start !== scope.period ? scope.start + " to " + scope.period : scope.period, scope.account && `Account ${scope.account}`, scope.costCenter && `Cost centre ${scope.costCenter}`,
     scope.journal && `Journal ${scope.journal}`]
     .filter(Boolean).join(" · ");
+}
+
+export function explainHref(reviewHref: string, account: string, costCenter: string, journal?: string) {
+  const params = new URLSearchParams({ account, costCenter });
+  if (journal) params.set("journal", journal);
+  return `${reviewHref}&${params}#explain-variance`;
 }
 
 export function FinanceLedgerAnalysis({ domainId, period, accounts, costCentres, reviewHref, canDraft, initialPostings, aiAvailable, canConfigureAi }: {
   domainId: string; period: string; accounts: string[]; costCentres: string[]; reviewHref: string; canDraft: boolean;
   aiAvailable: boolean; canConfigureAi: boolean;
-  initialPostings?: { scope: LedgerPostingScope; result: LedgerPostings };
+  initialPostings?: { scope: LedgerPostingScope; reportHref?: string; result: LedgerPostings };
 }) {
   const id = useId();
   const questionInput = useRef<HTMLTextAreaElement>(null);
   const analysisRequest = useRef<AbortController | null>(null);
   const postingsRequest = useRef<AbortController | null>(null);
+  const journalParent = useRef<LedgerPostingScope | null>(null);
   const postingsHeading = useRef<HTMLHeadingElement>(null);
   const [comparison, setComparison] = useState<LedgerComparison>("budget");
   const [account, setAccount] = useState(initialPostings?.scope.account ?? "");
@@ -104,6 +112,7 @@ export function FinanceLedgerAnalysis({ domainId, period, accounts, costCentres,
     setPostingsPending(true);
     setPostingsError("");
     const query = new URLSearchParams({ period: selection.period });
+    if (selection.start) query.set("start", selection.start);
     if (selection.account) query.set("account", selection.account);
     if (selection.costCenter) query.set("costCenter", selection.costCenter);
     if (selection.journal) query.set("journal", selection.journal);
@@ -126,9 +135,6 @@ export function FinanceLedgerAnalysis({ domainId, period, accounts, costCentres,
     <h3 id={`${id}-title`}>{aiAvailable ? "Ask Finance" : "Explore ledger postings"}</h3>
     <p className="muted">{aiAvailable ? `Compare ${period} actuals and open the postings behind an answer.` :
       `Filter ${period} ledger entries by account or cost centre and open the original postings.`}</p>
-    {!aiAvailable && <p className="notice">AI analysis needs a configured provider. {canConfigureAi ?
-      <Link className="text-link" href="/admin#admin-ai-title">Configure AI in Administration</Link> :
-      "Ask your HR function owner to connect one."} You can view postings below.</p>}
     <form className="finance-form finance-analysis-form" onSubmit={ask}>
       <div className="finance-fields">
         {aiAvailable && <label>Compare with<select value={comparison} onChange={(event) => {
@@ -204,25 +210,35 @@ export function FinanceLedgerAnalysis({ domainId, period, accounts, costCentres,
       onViewPostings={(selection) => void viewPostings(selection)} onSaved={(savedId) => setDraft((current) =>
         current?.requestId === draft.requestId ? { ...current, savedId } : current)}
       onClose={() => { setDraft(null); questionInput.current?.focus(); }} />}
+    {!aiAvailable && canConfigureAi && <p className="field-hint">
+      <Link className="text-link" href="/admin#admin-ai-title">Enable AI analysis in Administration</Link>
+    </p>}
     {postingScope && <section className="finance-analysis-result" aria-labelledby="finance-ledger-postings">
       <h4 ref={postingsHeading} id="finance-ledger-postings" tabIndex={-1}>Ledger postings</h4>
+      {initialPostings?.reportHref && <Link className="text-link" href={initialPostings.reportHref}>← Back to report</Link>}
       <p className="muted">{scopeLabel(postingScope)}</p>
       {postingsError && <p className="form-error" role="alert">{postingsError}</p>}
       {postingsPending && <p className="muted" role="status">Loading postings…</p>}
       {postings && (postings.rows.length ? <div className="case-table-scroll" role="region" tabIndex={0} aria-label="Matching ledger postings">
         <table className="case-table finance-table"><thead><tr>
-          <th scope="col">Journal</th><th scope="col">Description</th><th scope="col">Account</th>
+          <th scope="col">Period</th><th scope="col">Journal</th><th scope="col">Description</th><th scope="col">Account</th>
           <th scope="col">Cost centre</th><th scope="col">Debit</th><th scope="col">Credit</th>
-        </tr></thead><tbody>{postings.rows.map((row) => <tr key={row.id}>
-          <th scope="row">{postingScope.journal ? row.journal : <button type="button" className="text-link"
-            aria-label={`View journal ${row.journal}`} onClick={() => void viewPostings({ period: postingScope.period, journal: row.journal })}>
+          {canDraft && <th scope="col">Review</th>}
+        </tr></thead><tbody>{postings.rows.map((row) => <RecordRow key={row.id}>
+          <td>{row.period}</td><th scope="row">{postingScope.journal ? row.journal : <button data-row-action type="button" className="text-link"
+            aria-label={`View journal ${row.journal}`} onClick={() => {
+              journalParent.current = postingScope;
+              void viewPostings({ period: row.period, journal: row.journal });
+            }}>
             {row.journal}</button>}</th><td>{row.description || "—"}</td><td>{row.account}</td><td>{row.costCenter}</td>
           <td>{amount(row.debit)}</td><td>{amount(row.credit)}</td>
-        </tr>)}</tbody></table>
+          {canDraft && <td>{row.period === period && <Link className="text-link" prefetch={false}
+            href={explainHref(reviewHref, row.account, row.costCenter, row.journal)}>Explain variance</Link>}</td>}
+        </RecordRow>)}</tbody></table>
       </div> : <p className="muted" role="status">No postings match this scope.</p>)}
       <div className="finance-analysis-actions">
         {postingScope.journal && <button type="button" className="button button-secondary"
-          onClick={() => void viewPostings({ ...scope, period: postingScope.period })}>View scoped postings</button>}
+          onClick={() => void viewPostings(journalParent.current ?? { ...scope, period: postingScope.period })}>View scoped postings</button>}
         {postings?.next != null && <button type="button" className="button button-secondary" disabled={postingsPending}
           onClick={() => void viewPostings(postingScope, postings.next ?? undefined)}>Load more postings</button>}
         <button type="button" className="button button-secondary" onClick={() => {

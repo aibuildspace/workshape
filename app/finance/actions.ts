@@ -1,5 +1,9 @@
 "use server";
 
+import { z } from "zod";
+import { layoutRequest, layoutUpdate } from "@/lib/finance-dashboard-fields";
+import { suggestDashboard } from "@/lib/ai-finance-dashboard";
+import { chartUpdate, saveReportingAccounts, publishDashboard } from "@/lib/finance-reports";
 import { revalidatePath } from "next/cache";
 import { requireActor } from "@/lib/web-auth";
 import { WorkflowError } from "@/lib/workflow";
@@ -51,5 +55,46 @@ export async function financeMutation(domainId: string, operation: FinanceOperat
     return { success: "Saved with a recorded history." };
   } catch (error) {
     return { error: error instanceof WorkflowError ? error.message : "This Finance action could not be completed." };
+  }
+}
+
+export async function updateReportChart(id: string, raw: unknown) {
+  const actor = await requireActor();
+  const input = chartUpdate.safeParse(raw);
+  if (!z.uuid().safeParse(id).success || !input.success)
+    return {error:"Each edited account needs a class, each subgroup needs a group and each team needs a division. Save up to 1,000 changes at once."};
+  try {
+    const revision = saveReportingAccounts(actor,id,input.data);
+    revalidatePath(`/finance/${id}`);
+    return {revision};
+  } catch (error) {
+    return {error:error instanceof WorkflowError ? error.message : "Reporting accounts could not be saved."};
+  }
+}
+
+export async function requestDashboardEdit(id:string,raw:unknown) {
+  const actor = await requireActor();
+  const request = layoutRequest.safeParse(raw);
+  if (!z.uuid().safeParse(id).success || !request.success)
+    return {error:"Check the title, sections and instruction before requesting an edit."};
+  try {
+    return await suggestDashboard(actor,id,request.data,AbortSignal.timeout(30000));
+  } catch (error) {
+    return {error:error instanceof WorkflowError ? error.message : "AI could not suggest a layout. Try again or edit the draft manually."};
+  }
+}
+
+export async function publishDashboardLayout(id:string,raw:unknown) {
+  const actor = await requireActor();
+  const update = layoutUpdate.safeParse(raw);
+  if (!z.uuid().safeParse(id).success || !update.success)
+    return {error:"Enter a plain text title and choose at least one section."};
+  try {
+    const revision = publishDashboard(actor,id,update.data);
+    revalidatePath(`/finance/${id}`);
+    revalidatePath("/objects");
+    return {revision};
+  } catch (error) {
+    return {error:error instanceof WorkflowError ? error.message : "The dashboard could not be published. Your draft is still here."};
   }
 }

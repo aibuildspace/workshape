@@ -124,7 +124,7 @@ function TraceJsonDetail({ row, span, parent, linked }: { row: AiActivity; span:
     {json ? <pre aria-label={showChat ? "Chat turn JSON" : "Selected span JSON"} tabIndex={0}><code>{json}</code></pre> :
       <p className="trace-json-empty">{row.chatTurnId
         ? "Open this trace in the tab where you sent the message to see the chat JSON."
-        : "Send a new message in Ask Workshape to create a trace with a linked chat turn."}</p>}
+        : "Send a new message in Ask Daywide to create a trace with a linked chat turn."}</p>}
     <p className="trace-inspector-note" role="status">{copyStatus}</p>
   </section>;
 }

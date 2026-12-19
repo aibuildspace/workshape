@@ -73,12 +73,12 @@ test("Finance template places every linked tool and object after human approval"
   const outsider = account("finance-template-outsider", "employee");
   const proposalId = saveSetupProposal(owner, { templateId: "finance-suite", suggestedDomainId: null,
     suggestedDomainName: "Finance", reason: "Finance reporting fits this bundle.",
-    question: "Should Finance receive these five tools and their objects?" });
+    question: "Should Finance receive these six tools and their objects?" });
   const applied = approveWorkspaceTemplate(owner, { templateId: "finance-suite", domainId: null,
     newDomainName: "Finance", proposalId });
   const detail = moduleDetail(owner, applied.domainId);
-  assert.equal(detail.tools.filter((tool) => tool.id.startsWith("finance-")).length, 5);
-  assert.equal(detail.objects.filter((object) => object.id.startsWith("finance-")).length, 4);
+  assert.equal(detail.tools.filter((tool) => tool.id.startsWith("finance-")).length, 6);
+  assert.equal(detail.objects.filter((object) => object.id.startsWith("finance-")).length, 5);
   assert.equal(moduleDetail(outsider, applied.domainId).tools.length, 0);
   assert.equal(approveWorkspaceTemplate(owner, { templateId: "finance-suite", domainId: applied.domainId,
     newDomainName: "", proposalId: null }).changed, false);
@@ -115,5 +115,5 @@ test("department tool removal pauses work without deleting records and checks li
   assert.equal(toggle("finance-suite", true), true);
   assert.equal(toggle("finance-suite", false), true);
   assert.equal(moduleDetail(owner, domain.id).tools.some((tool) => tool.id.startsWith("finance-")), false);
-  assert.equal(moduleDetail(owner, domain.id).objects.filter((object) => object.id.startsWith("finance-")).length, 4);
+  assert.equal(moduleDetail(owner, domain.id).objects.filter((object) => object.id.startsWith("finance-")).length, 5);
 });

@@ -5,10 +5,13 @@ import type { DepartmentMap } from "@/lib/department-map-schema";
 import { compareDepartmentMaps } from "@/lib/department-map-comparison";
 import type { MapSuggestionInput } from "@/lib/map-assistant";
 import { MapAttachments, requestMapSuggestion, type MapSuggestion } from "./map-attachments";
-import { ProcessMapProposal } from "./process-map-proposal";
+import { MapDiscoveryReview, ProcessMapProposal } from "./process-map-proposal";
 
 type Conversation = NonNullable<MapSuggestionInput["conversation"]>;
-type Turn = Conversation["history"][number] & { filenames: string[]; outcome?: "Applied to draft" | "Proposal dismissed" };
+type Turn = Conversation["history"][number] & {
+  filenames: string[]; revision: number; discovery?: MapSuggestion["discovery"];
+  outcome?: "Applied to draft" | "Proposal dismissed";
+};
 
 // The editor owns the session so hiding chat, viewing the draft or changing
 // panes doesn't lose the thread. Only the accepted map can be saved.
@@ -17,9 +20,9 @@ export function useProcessMapChat({ actorId, domainId, mapId, revision, map, dir
   map: DepartmentMap; dirty: boolean; suggestion?: MapSuggestion;
 }) {
   const [turns, setTurns] = useState<Turn[]>(() => suggestion ? [{
-    message: suggestion.description, reply: suggestion.reply, filenames: suggestion.filenames,
+    message: suggestion.description, reply: suggestion.reply, discovery: suggestion.discovery, revision, filenames: suggestion.filenames,
   }] : []);
-  const [preview, setPreview] = useState(() => suggestion && { map: suggestion.map, revision, turn: 1 });
+  const [preview, setPreview] = useState(() => suggestion && { map: suggestion.map, offered: suggestion.map, revision, turn: 1 });
   const [message, setMessage] = useState("");
   const [question, setQuestion] = useState<string>();
   const [files, setFiles] = useState<File[]>([]);
@@ -43,8 +46,8 @@ export function useProcessMapChat({ actorId, domainId, mapId, revision, map, dir
     if (!problem) setFiles(next);
   }
 
-  async function send() {
-    const description = message.trim();
+  async function send(input = message) {
+    const description = input.trim();
     if (blocked || request.current || !description) return;
     const controller = new AbortController();
     request.current = controller;
@@ -62,12 +65,12 @@ export function useProcessMapChat({ actorId, domainId, mapId, revision, map, dir
       if (controller.signal.aborted) return;
       if (!response.ok) { setError(result.error || "Could not send this message. Try again."); return; }
       setTurns((current) => [...current, {
-        message: description, question, reply: result.reply, suggestions: result.suggestions,
+        message: description, question, reply: result.reply, suggestions: result.suggestions, discovery: result.discovery, revision,
         filenames: files.map((file) => file.name),
       }]);
       // An answer-only turn leaves the most recent proposal intact.
       if (result.map && (!preview || compareDepartmentMaps(preview.map, result.map).hasChanges)) {
-        setPreview(compareDepartmentMaps(map, result.map).hasChanges ? { map: result.map, revision, turn: turns.length + 1 } : undefined);
+        setPreview(compareDepartmentMaps(map, result.map).hasChanges ? { map: result.map, offered: result.map, revision, turn: turns.length + 1 } : undefined);
       }
       setMessage(""); setFiles([]); setQuestion(undefined);
     } catch {
@@ -77,7 +80,21 @@ export function useProcessMapChat({ actorId, domainId, mapId, revision, map, dir
     }
   }
 
-  return { turns, proposal: preview?.map, previewTurn: preview?.turn, message, question, files, error, stale, blocked, sending,
+  // Advice can follow a resource check without replacing the preview.
+  const report = preview ? turns.slice(preview.turn - 1).findLast((turn) => turn.discovery) : turns.at(-1);
+  const discovery = !blocked && report?.revision === revision && !report.outcome ? report.discovery : undefined;
+  // Keep the original choices available for re-selection. The edited preview
+  // is the only map used by comparison, follow-up requests and Apply.
+  function setStepResources(stepId: string, sourceIds: string[]) {
+    if (blocked || sending || sourceIds.length > 5) return;
+    const base = preview?.map ?? map;
+    const next = { ...base, steps: base.steps.map((step) => step.id === stepId ? { ...step, sourceIds } : step) };
+    setPreview({ map: next, offered: preview?.offered ?? map, revision, turn: preview?.turn ?? turns.length });
+  }
+
+  const hasChanges = !!preview && compareDepartmentMaps(map, preview.map).hasChanges;
+  return { turns, discovery, proposal: preview?.map, offered: preview?.offered, hasChanges, setStepResources, previewTurn: preview?.turn,
+    message, question, files, error, stale, blocked, sending,
     setMessage, setQuestion, send, finish, attach, stop: () => request.current?.abort() };
 }
 
@@ -90,10 +107,10 @@ function UserMessage({ message, question, filenames }: Pick<Turn, "message" | "q
   </div>;
 }
 
-export function ProcessMapChat({ chat, current, sources, onClose, onDismiss }: {
+export function ProcessMapChat({ chat, current, sources, onClose, onDismiss, onPreviewEdit }: {
   chat: ReturnType<typeof useProcessMapChat>; current: DepartmentMap;
-  sources: { id: string; kind: string; name: string }[];
-  onClose: () => void; onDismiss: () => void;
+  sources: { id: string; kind: string; name: string; href?: string }[];
+  onClose: () => void; onDismiss: () => void; onPreviewEdit: () => void;
 }) {
   const { turns, proposal, message, files, sending, error, question, blocked, stale } = chat;
   const log = useRef<HTMLDivElement>(null);
@@ -103,7 +120,9 @@ export function ProcessMapChat({ chat, current, sources, onClose, onDismiss }: {
   const starting = !turns.length && !sending;
   const hasSteps = !!current.steps.length;
   const starters = hasSteps ? [
-    ["Suggest improvements", "What changes would simplify this process? Explain your suggestions before changing the map."],
+    current.steps.length === 1 ? ["Complete process", "Complete this process from start to finish."] :
+      ["Preview improvements", "Improve this process."],
+    ["Find resources", "Find and link resources for each step. Flag any missing capabilities."],
     ["Check handoffs", "Check this map for missing owners or unclear handoffs. What should I clarify?"],
   ] : [
     ["Start with a trigger", "The process starts when "],
@@ -137,7 +156,7 @@ export function ProcessMapChat({ chat, current, sources, onClose, onDismiss }: {
     composer.current?.select();
   }
 
-  return <section className="map-chat" aria-label="Map chat">
+  return <section id="map-chat" className="map-chat" aria-label="Map chat">
     <header><MessagesSquare /><h2>Map chat</h2>
       <button className="map-icon" type="button" aria-label="Close map chat" title="View draft" onClick={onClose}><X /></button>
     </header>
@@ -153,7 +172,7 @@ export function ProcessMapChat({ chat, current, sources, onClose, onDismiss }: {
       {turns.map((turn, index) => <article className="map-chat-turn" key={index}>
         <UserMessage {...turn} />
         <div className="map-chat-reply">
-          <strong><Sparkles />Workshape</strong>
+          <strong><Sparkles />Daywide</strong>
           <p>{turn.reply}</p>
           {!!turn.suggestions?.length && <ol className="map-chat-ideas">
             {turn.suggestions.map((idea, i) => <li key={i}>
@@ -173,7 +192,10 @@ export function ProcessMapChat({ chat, current, sources, onClose, onDismiss }: {
         <UserMessage message={message} question={question} filenames={files.map((file) => file.name)} />
         <div className="map-chat-thinking"><LoaderCircle className="map-spinner" />Working on your map…</div>
       </article> : <>
-        {proposal && <ProcessMapProposal key={turns.length} current={current} proposed={proposal} sources={sources} />}
+        {(proposal || chat.discovery) && <MapDiscoveryReview current={current} proposed={proposal} offered={chat.offered}
+          sources={sources} discovery={chat.discovery} disabled={blocked}
+          onChange={(stepId, sourceIds) => { chat.setStepResources(stepId, sourceIds); onPreviewEdit(); }} />}
+        {proposal && chat.hasChanges && <ProcessMapProposal key={turns.length} current={current} proposed={proposal} sources={sources} />}
         {questions.length > 0 && <section className="map-chat-questions" aria-label="Open questions">
           <h3>Open questions <span>{questions.length}</span></h3>
           {questions.map((item, index) => <button type="button" key={index} aria-label={`Reply to ${item}`}
@@ -188,7 +210,7 @@ export function ProcessMapChat({ chat, current, sources, onClose, onDismiss }: {
         blocked && <p role="status">Save the draft to chat about your latest edits.</p>}
       {error && <p role="alert">{error}</p>}
       {proposal && <div className="map-chat-scope">
-        <span>Changes haven’t been applied</span>
+        <span role="status">{chat.hasChanges ? "Preview only" : "No changes selected"}</span>
         <button type="button" disabled={sending} onClick={onDismiss}>Dismiss proposal</button>
       </div>}
       <form className="map-chat-composer" onSubmit={(event) => { event.preventDefault(); void chat.send(); }}>
@@ -216,7 +238,7 @@ export function ProcessMapChat({ chat, current, sources, onClose, onDismiss }: {
             }} />
           <button type="button" className="map-icon" aria-label="Attach files" title="Attach files" disabled={sending}
             onClick={() => upload.current?.click()}><Paperclip /></button>
-          <small>{files.length && !sending ? "File text goes to AI with this message." : "AI uses this map and department resources."}</small>
+          <small>{files.length && !sending ? "File text goes to AI with this message." : "AI uses this map, resources, approved maps and permitted activity summaries."}</small>
           {sending ? <button type="button" className="map-round map-chat-send" onClick={chat.stop}
             title="Stop response" aria-label="Stop response"><Square /></button> :
             <button type="submit" className="map-round map-chat-send" disabled={blocked || !message.trim()} title="Send message (Enter)"

@@ -27,6 +27,11 @@ test("model routing uses configured tiers, preserves a draft follow-up, and keep
   assert.equal(chatModelRoute([message("Compare the exception paths between these reviews")], false).model, env.OPENAI_REASONING_MODEL);
   delete process.env.OPENAI_FAST_MODEL;
   assert.deepEqual(aiModelRoute("fast"), { model: env.OPENAI_MODEL, fallback: null });
+  delete process.env.OPENAI_MODEL;
+  delete process.env.OPENAI_REASONING_MODEL;
+  assert.deepEqual(aiModelRoute("default"), { model: "gpt-6.2-sol", fallback: null });
+  assert.deepEqual(aiModelRoute("fast"), { model: "gpt-6-luna", fallback: "gpt-6.2-sol" });
+  assert.deepEqual(aiModelRoute("reasoning"), { model: "gpt-6.3-astra", fallback: "gpt-6.2-sol" });
 });
 
 test("a routed model can fall back once on missing model without retrying limits or cancellations", async () => {

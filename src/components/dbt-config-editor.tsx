@@ -100,7 +100,7 @@ export function DbtConfigEditor({ initial, aiAvailable }: { initial: State; aiAv
     <section className="panel content-panel"><div className="admin-table-toolbar"><div><h2>models/schema.yml</h2>
       <p className="muted">Revision {saved.revision}{saved.updatedAt && <> · Saved <time dateTime={saved.updatedAt}>{savedDate.format(new Date(saved.updatedAt))}</time></>}</p></div>
       <button type="button" className="button button-secondary" onClick={download}>Download saved YAML</button></div>
-      {saved.fileChanged && <p className="notice">The project file changed outside Workshape. Review its contents and save to record a new revision.</p>}
+      {saved.fileChanged && <p className="notice">The project file changed outside Daywide. Review its contents and save to record a new revision.</p>}
       <label className="admin-yaml-label" htmlFor="dbt-yaml">YAML</label>
       <textarea id="dbt-yaml" className="admin-yaml-editor" value={yaml} spellCheck={false}
         onChange={(event) => setYaml(event.target.value)} aria-describedby="dbt-yaml-help" disabled={!!pending} />

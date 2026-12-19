@@ -15,7 +15,7 @@ export default async function PermissionsPage({ searchParams }: PageProps<"/admi
   if (!session) redirect("/login");
   const actor = session.actor;
   const workspaceOwner = session.signedIn.role === "function_owner" && !session.impersonating;
-  const departments = listManagedDomains(actor);
+  const departments = listManagedDomains(actor).map(({ id, name }) => ({ id, name }));
   if (!workspaceOwner && !departments.length) notFound();
 
   const query = await searchParams;

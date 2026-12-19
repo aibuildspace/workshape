@@ -41,7 +41,7 @@ function visibleMaps(actor: Actor) {
 
 export function mapDirectory(actor: Actor) {
   const { departments, maps } = visibleMaps(actor);
-  return { departments, maps: maps.map(({ id, domainId, name, purpose }) => ({ id, domainId, name, purpose })) };
+  return { departments, maps: maps.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ id, domainId, name, purpose }) => ({ id, domainId, name, purpose })) };
 }
 
 export function processLandscape(actor: Actor) {

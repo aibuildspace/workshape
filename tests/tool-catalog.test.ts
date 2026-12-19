@@ -17,11 +17,11 @@ import { workspaceTemplates } from "../src/lib/workspace-templates";
 process.env.WORKSHAPE_DB = ":memory:";
 const root = new URL("../", import.meta.url).pathname;
 
-test("all built-in tools and eight installation templates come from the validated YAML catalog", () => {
+test("all built-in tools and installation templates come from the validated YAML catalog", () => {
   const compiled = compileToolCatalog(root);
   assert.deepEqual(compiled, JSON.parse(readFileSync(new URL("../src/generated/tool-catalog.json", import.meta.url), "utf8")));
-  assert.equal(toolManifests.length, 12);
-  assert.equal(workspaceTemplates.length, 8);
+  assert.equal(toolManifests.length, 23);
+  assert.equal(workspaceTemplates.length, 18);
   assert.deepEqual(db().prepare("SELECT id FROM tools ORDER BY id").all().map(({ id }) => id), toolManifests.map(({ id }) => id).sort());
   for (const { source, manifest } of toolManifestEntries) {
     assert.deepEqual(parseToolManifest(readFileSync(join(root, source), "utf8")), manifest);
@@ -35,7 +35,7 @@ test("all built-in tools and eight installation templates come from the validate
       assert.ok(db().prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), `${manifest.id}: ${table}`);
   }
   assert.equal(installationManifest("finance-actuals"), null);
-  assert.equal(installationManifest("finance-suite")!.toolIds.length, 5);
+  assert.equal(installationManifest("finance-suite")!.toolIds.length, 6);
   assert.equal(libraryToolManifest("finance-actuals").table_bindings.dbt_usage, "catalog_reference");
 });
 

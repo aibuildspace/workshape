@@ -21,6 +21,19 @@ async function checkFirstPaint(page: Page, check: () => Promise<void>) {
   }
 }
 
+test("the header shows a labelled assistant button without hovering", async ({ workspace: w, signIn }) => {
+  const page = await signIn(w.worker);
+  await page.goto("/tools");
+  const ask = page.getByRole("button", { name: "Ask Daywide", exact: true });
+  for (const width of [1280, 375, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(ask).toBeInViewport({ ratio: 1 });
+    await expect(ask).toHaveText(width === 320 ? "Ask" : "Ask Daywide", { useInnerText: true });
+  }
+  await ask.press("Enter");
+  await expect(page.getByRole("button", { name: "Close AI chat" })).toBeVisible();
+});
+
 test("refresh keeps the saved navigation, assistant and form groups in place", async ({ workspace: w, signIn }) => {
   const page = await signIn(w.owner);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -29,7 +42,7 @@ test("refresh keeps the saved navigation, assistant and form groups in place", a
   await page.getByRole("link", { name: "Work", exact: true }).click();
   const heading = page.getByRole("heading", { name: "Work queue" });
   await expect(heading).toBeVisible();
-  await button("Ask Workshape").click();
+  await button("Ask Daywide").click();
   await expect(button("Close AI chat")).toBeVisible();
   const position = await heading.boundingBox();
   const main = await page.getByRole("main").boundingBox();
@@ -40,7 +53,7 @@ test("refresh keeps the saved navigation, assistant and form groups in place", a
   });
   await expect(button("Collapse sidebar")).toBeVisible();
   await button("Close AI chat").click();
-  await expect(button("Ask Workshape")).toBeVisible();
+  await expect(button("Ask Daywide")).toBeVisible();
   await page.goto("/processes?view=manage");
   const group = page.getByRole("button", { name: new RegExp(w.people.name) });
   const wasOpen = await group.getAttribute("aria-expanded") === "true";
@@ -67,11 +80,12 @@ test("refresh picks the right process layout before the editor starts", async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(url);
   await expect(page.getByLabel("Label for Collect badge")).toBeInViewport({ ratio: 1 });
-  const position = await files.boundingBox();
+  const canvas = page.getByRole("region", { name: "Process whiteboard" });
+  const position = await canvas.boundingBox();
   await checkFirstPaint(page, async () => {
     await expect(library).toBeVisible();
-    await expect(files).toBeVisible();
-    expect(await files.boundingBox()).toEqual(position);
+    await expect(files).toBeHidden();
+    expect(await canvas.boundingBox()).toEqual(position);
   });
   await expect(page.getByLabel("Label for Collect badge")).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -84,7 +98,7 @@ test("refresh picks the right process layout before the editor starts", async ({
   await expect(page.getByRole("button", { name: "Text view" })).toHaveAttribute("aria-pressed", "true");
   await page.goto("/maps");
   await checkFirstPaint(page, async () => {
-    await expect(page.getByText(/^Good (morning|afternoon|evening), Worker\./)).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Create (or improve )?a process$/ })).toBeVisible();
     await expect(library).toBeHidden();
     await expect(page.getByRole("button", { name: "Show map library" })).toBeVisible();
   });

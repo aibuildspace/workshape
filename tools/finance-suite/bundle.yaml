@@ -1,8 +1,8 @@
 schema_version: 1
 id: finance-suite
-version: 1
+version: 3
 name: Finance tools
-description: Add Budget vs actuals, Budget planner, Reforecast, Spend requests, and Month-end review with
+description: Add Budget vs actuals, Budget planner, Reforecast, Spend requests, Month-end review and Financial reports with
   their linked Finance objects.
 suggested_department: Finance
 tool_ids:
@@ -11,10 +11,12 @@ tool_ids:
   - finance-forecast
   - finance-spend-tool
   - finance-close
+  - finance-reports
 object_ids:
   - finance-ledger
   - finance-budgets
   - finance-spend
   - finance-reviews
-tool_names: Five Finance tools
-object_names: General ledger, budgets, spend, and review records
+  - finance-dashboard
+tool_names: Six Finance tools
+object_names: General ledger, budgets, spend, review records and executive dashboard

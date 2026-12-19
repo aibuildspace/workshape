@@ -10,8 +10,8 @@ type Department = { id: string; name: string };
 export type AppTemplateInstallation = { id: string; templateId: string; domainId: string; version: number | null;
   revision: number; uninstalledAt: string | null };
 
-export function AppTemplateInstaller({ departments, installations, department, canInstall }: {
-  departments: Department[]; installations: AppTemplateInstallation[]; department?: Department; canInstall: boolean;
+export function AppTemplateInstaller({ departments, installations, department, canInstall, onlyTemplate }: {
+  departments: Department[]; installations: AppTemplateInstallation[]; department?: Department; canInstall: boolean; onlyTemplate?: string;
 }) {
   const router = useRouter();
   const [domainId, setDomainId] = useState(department?.id || departments[0]?.id || "");
@@ -38,7 +38,7 @@ export function AppTemplateInstaller({ departments, installations, department, c
     {canInstall && !department && departments.length > 0 && <label className="app-template-department">Department<select value={domainId} disabled={pending}
       onChange={(event) => { setDomainId(event.target.value); setError(""); setNotice(""); }}>
       {departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-    <ul className="template-list module-resource-list">{processTemplates.map((template) => {
+    <ul className="template-list module-resource-list">{processTemplates.filter((item) => !onlyTemplate || item.id === onlyTemplate).map((template) => {
       const matches = installations.filter((item) => item.templateId === template.id && item.domainId === domainId);
       const active = matches.find((item) => !item.uninstalledAt);
       const retired = matches.find((item) => item.uninstalledAt);

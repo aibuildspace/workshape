@@ -21,7 +21,8 @@ export function caseRowsForView(cases: CaseRow[], filters: CaseFilters) {
     if (filters.view === "mine" && !item.isRequester) return false;
     if (filters.view === "history" && (item.needsAction || item.isRequester)) return false;
     if (filters.status !== "all" && item.status !== filters.status) return false;
-    return !query || [item.id, processTitle(item.name), item.requesterName, item.assignedName ?? ""]
+    return !query || [item.id, processTitle(item.name), item.requesterName, item.assignedName ?? "",
+      ...(item.service ? [item.service.type, item.service.urgency, item.service.summary] : [])]
       .some((value) => value.toLocaleLowerCase().includes(query));
   });
 }

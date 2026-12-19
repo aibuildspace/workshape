@@ -1,7 +1,7 @@
 import Link from "next/link";
+import { Network } from "lucide-react";
 import { departmentBackHref, departmentBackLabel, departmentContext, withDepartmentContext } from "@/lib/department-navigation";
-import { AccountForm } from "@/components/account-form";
-import { DirectoryAddForm } from "@/components/directory-add-form";
+import { EmployeeAddActions } from "@/components/employee-add-actions";
 import { EmployeeDirectory } from "@/components/employee-directory";
 import { Shell } from "@/components/shell";
 import { modulePlacements } from "@/lib/module-setup";
@@ -21,19 +21,16 @@ export default async function EmployeeListPage({ searchParams }: PageProps<"/obj
   return <Shell actor={actor} section={department ? "modules" : "objects"}>
     <header className="workspace-heading"><div><Link className="text-link back-link" href={department ? departmentBackHref(department.id, "library", context) : "/objects"}>
       ← {department ? departmentBackLabel(context, department.name) : "Objects"}</Link>
-      <h1>{object.name}</h1><p>{object.description}</p></div></header>
-    <p className="object-tool-relationship">Used by <Link href={toolHref}>Organisation chart</Link>. Team labels describe people in the directory and do not assign Workshape department access. Reporting changes affect future requests; existing case assignments stay recorded.</p>
-    {object.canManage && <div className="employee-add-options"><details className="panel employee-add-account"><summary>Add a directory person</summary>
-      <p className="muted">Add someone to the organisation chart without giving them a Workshape account or case access.</p>
-      <DirectoryAddForm managers={object.people.filter((person) => person.isManager && !person.archived)
-        .map((person) => ({ id: person.id, name: person.name }))} />
-    </details><details className="panel employee-add-account"><summary>Add a Workshape account</summary>
-      <p className="muted">Account holders can sign in. Choose the appropriate role and manager for request routing.</p>
-      <AccountForm managers={object.people.filter((person) => person.role === "manager" && person.email)
-        .map((person) => ({ id: person.id, name: person.name, email: person.email! }))} />
-    </details></div>}
-    <EmployeeDirectory key={`${selectedId ?? "none"}:${object.people.find((item) => item.id === selectedId)?.revision ?? 0}`}
-      people={object.people} canManage={object.canManage} selectedId={selectedId ?? null} history={history} moduleId={department?.id}
+      <h1>{object.name}</h1><p>{object.description}</p></div>
+      <div className="employee-add-options">
+        <Link className="button button-secondary" href={toolHref}><Network size={16} aria-hidden="true" />Organisation chart</Link>
+        {object.canManage && <EmployeeAddActions teams={object.teams}
+          managers={object.people.filter(person => person.isManager && !person.archived)
+            .map(({id, name, email}) => ({id, name, email}))} />}
+      </div>
+    </header>
+    <EmployeeDirectory
+      people={object.people} teams={object.teams} canManage={object.canManage} selectedId={selectedId ?? null} history={history} moduleId={department?.id}
       departmentContext={department ? departmentContext(context) : undefined} />
   </Shell>;
 }

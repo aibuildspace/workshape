@@ -84,7 +84,7 @@ export async function runLocalDbtBuild(actor: Actor) {
       return recordBuild(actor, current.revision, { status: "blocked",
         message: "The dbt YAML file changed during the run. Review it and rerun dbt.", resources: [] });
     if (missingColumns === null) return recordBuild(actor, current.revision, { status: "unavailable",
-      message: "dbt ran, but Workshape could not verify the built columns. Retry the build.", resources });
+      message: "dbt ran, but Daywide could not verify the built columns. Retry the build.", resources });
     if (missingColumns.length) return recordBuild(actor, current.revision, { status: "failed",
       message: "Review the SQL and YAML for the missing tables or columns, then rerun dbt.",
       resources: [...resources, ...missingColumns.map((name) => ({ name, status: "fail" }))] });

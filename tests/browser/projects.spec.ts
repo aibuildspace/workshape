@@ -1,0 +1,101 @@
+import type { Page } from "@playwright/test";
+import { dateAfter, expect, openTool, test } from "./fixtures";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+test("a project lead assigns work, sees a blocker and closes the completed project", async ({ workspace: w, signIn }) => {
+  const lead = await signIn(w.hr), member = await signIn(w.worker), outsider = await signIn(w.outsider);
+  await lead.goto("/templates?from=library");
+  await button(lead, "Review Project management").click();
+  await lead.getByRole("combobox", { name: "Department", exact: true }).selectOption(w.ops.id);
+  await button(lead, "Approve and add to department").click();
+  await lead.getByRole("link", { name: "Open Project management", exact: true }).click();
+  await button(lead, "New project").click();
+  await lead.getByLabel("Project name").fill("Customer portal");
+  await lead.getByLabel("Goal", { exact: true }).fill("Give customers a single place to check orders.");
+  await lead.getByLabel("Target date").fill(dateAfter(20));
+  await button(lead, "Create project").click();
+  await expect(lead.getByRole("heading", { name: "Customer portal" })).toBeVisible();
+  await outsider.goto(lead.url());
+  await expect(outsider.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
+
+  async function add(title: string, stream: string, kind: string, day: number) {
+    await button(lead, "Add task").click();
+    const form = lead.getByRole("dialog");
+    await form.getByLabel("Task title").fill(title);
+    await form.getByLabel("Assignee").selectOption(w.worker.id);
+    await form.getByLabel("Due date").fill(dateAfter(day));
+    await form.getByLabel("Workstream").selectOption(stream);
+    await form.getByRole("combobox", { name: "Type", exact: true }).selectOption(kind);
+    await button(lead, "Create task").click();
+    await expect(lead.getByRole("button", { name: new RegExp(title) })).toBeVisible();
+  }
+  await add("Approve launch copy", "Business", "Milestone", 4);
+  await add("Connect order API", "Tech", "Story", -1);
+  await member.setViewportSize({ width: 375, height: 812 });
+  await member.goto("/work?kind=project&due=overdue");
+  await member.getByRole("link", { name: /Connect order API/ }).click();
+  const dialog = member.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Connect order API" })).toBeVisible();
+  await expect(button(member, "Edit task details")).toHaveCount(0);
+  await dialog.getByLabel("Status").selectOption("blocked");
+  const note = dialog.getByLabel("What’s blocking this task?");
+  await note.fill("   ");
+  await button(member, "Save update").click();
+  await expect(dialog.getByRole("alert")).toContainText("Describe the blocker");
+  await expect(note).toHaveValue("   ");
+  await note.fill("Waiting for sandbox access");
+  await button(member, "Save update").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(member.getByText("Waiting for sandbox access", { exact: true })).toBeVisible();
+  expect(await member.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  await member.getByRole("link", { name: /Work queue/ }).click();
+  await expect(member).toHaveURL(/kind=project&due=overdue/);
+  await lead.reload();
+  await expect(lead.getByText("Waiting for sandbox access", { exact: true })).toBeVisible();
+  await button(lead, "List").click();
+  await button(lead, "Milestones").click();
+  await expect(lead.getByText("Connect order API", { exact: true })).toHaveCount(0);
+  await button(lead, "All tasks").click();
+  await member.getByRole("link", { name: /Connect order API/ }).click();
+  await dialog.getByLabel("Status").selectOption("doing");
+  await dialog.getByLabel("Progress note").fill("Sandbox access requested");
+  await lead.getByRole("button", { name: /Connect order API/ }).click();
+  const leadDialog = lead.getByRole("dialog");
+  await leadDialog.getByLabel("Status").selectOption("doing");
+  await leadDialog.getByLabel("Progress note").fill("Access granted");
+  await button(lead, "Save update").click();
+  await expect(leadDialog).toHaveCount(0);
+  await button(member, "Save update").click();
+  await expect(dialog.getByRole("alert")).toContainText("record changed");
+  await expect(dialog.getByLabel("Progress note")).toHaveValue("Sandbox access requested");
+  await member.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await lead.getByRole("button", { name: /Connect order API/ }).click();
+  await button(lead, "Edit task details").click();
+  await leadDialog.getByLabel("Assignee").selectOption(w.hr.id);
+  await leadDialog.getByLabel("Priority").selectOption("High");
+  await button(lead, "Save update").click();
+  await expect(leadDialog).toHaveCount(0);
+  await member.goto("/work?kind=project");
+  await expect(member.getByRole("link", { name: /Connect order API/ })).toHaveCount(0);
+  await expect(member.getByRole("link", { name: /Approve launch copy/ })).toBeVisible();
+  await button(lead, "Assigned to me").click();
+  await expect(lead.getByRole("button", { name: /High.*Connect order API/ })).toBeVisible();
+  await expect(lead.getByText("Approve launch copy", { exact: true })).toHaveCount(0);
+  await button(lead, "All tasks").click();
+  for (const name of ["Connect order API", "Approve launch copy"]) {
+    await lead.getByRole("button", { name: new RegExp(name) }).click();
+    await lead.getByRole("dialog").getByLabel("Status").selectOption("done");
+    await button(lead, "Save update").click();
+    await expect(lead.getByRole("dialog")).toHaveCount(0);
+  }
+  await button(lead, "Close project").click();
+  await button(lead, "Confirm closure").click();
+  await expect(button(lead, "Reopen project")).toBeVisible();
+  await openTool(member, "Project management", w.ops.name);
+  await expect(member.getByRole("link", { name: /Customer portal.*Closed.*2 of 2 done/ })).toBeVisible();
+  await member.goto("/work?kind=project");
+  await expect(member.getByRole("link", { name: /Approve launch copy/ })).toHaveCount(0);
+});

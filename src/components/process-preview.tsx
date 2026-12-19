@@ -1,6 +1,11 @@
 import { ruleLabel, type Draft } from "@/lib/process";
 
-export function ProcessPreview({ draft, hrName }: { draft: Draft; hrName: string }) {
+export function ProcessPreview({ draft, hrName, servicePath }: { draft: Draft; hrName: string; servicePath: string }) {
+  if (draft.service) return <ol className="routing-preview">
+    <li><strong>Submit an incident or service request</strong><p>{servicePath}</p></li>
+    <li><strong>Handle the case</strong><p>The responder can start work or ask the requester for information.</p></li>
+    <li><strong>Record the outcome</strong><p>The requester can read the resolution or the reason for closing the case.</p></li>
+  </ol>;
   return <ol className="routing-preview">
     <li><strong>Employee submits the form</strong></li>
     <li>

@@ -149,3 +149,18 @@ test("concurrent browser tabs preserve both drafts instead of overwriting histor
   assert.ok(third.getSnapshot().conversations.some(({ draft }) => draft === "First tab's follow-up"));
   assert.ok(third.getSnapshot().conversations.some(({ draft }) => draft === "Second tab's follow-up"));
 });
+
+test("inline report turns stay in the conversation without storing source choices or evidence",()=>{
+  const session=storage(),history=storage();
+  const chat=createChatStore("alice",{session,history});
+  chat.update({messages:[
+    {role:"user",reportTurn:true,content:"Show spending"},
+    {role:"assistant",reportTurn:true,content:"Choose a report",reportReply:{
+      content:"Which report?",choices:[{title:"Private source title",question:"Show one",query:{label:"Private department"}}]}},
+  ]});
+  for (const store of [session,history]) assert.doesNotMatch([...store.values.values()].join(""),/Private|reportReply/);
+  const restored=createChatStore("alice",{session,history}).getSnapshot();
+  assert.equal(restored.messages.length,2);
+  assert.ok(restored.messages.every(m=>m.reportTurn));
+  assert.equal(restored.messages[0].content,"Show spending");
+});

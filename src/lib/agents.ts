@@ -64,6 +64,19 @@ function allowed(actor: Actor, id: string, manage = false) {
   return agent;
 }
 
+// A process can point to an active agent. Discovery needs the supported
+// template, never the agent's instructions, documents, runs or review history.
+export function activeMapAgents(actor: Actor, domainId: string, limit: number) {
+  if (!canReadDomain(actor, domainId)) throw missing();
+  const rows = db().prepare(`SELECT id, name, template_id AS template FROM agent_definitions
+    WHERE domain_id = ? AND status = 'active' ORDER BY name, id LIMIT ?`)
+    .all(domainId, limit) as { id: string; name: string; template: string }[];
+  return rows.flatMap(({ id, name, template }) => {
+    const spec = agentTemplate(template);
+    return spec ? [{ id, name, description: spec.description, input: spec.inputObjectName, output: spec.outputObjectName }] : [];
+  });
+}
+
 export function listAgents(actor: Actor) {
   const rows = db().prepare(`SELECT a.id, a.name, a.status, a.template_id AS templateId, a.domain_id AS domainId, d.name AS moduleName,
     (SELECT COUNT(*) FROM agent_runs r WHERE r.agent_id = a.id AND r.status = 'proposed'
@@ -191,6 +204,13 @@ export function requireActiveAgent(actor: Actor, id: string) {
   const agent = allowed(actor, id);
   if (agent.status !== "active") throw new WorkflowError("A department admin must activate this agent first.", 409);
   return agent;
+}
+
+export function agentReviewSource(actor: Actor, agentId: string, sourceId: string, skillId: string) {
+  const agent = requireActiveAgent(actor, agentId);
+  const template = agentTemplate(agent.template_id);
+  if (!template?.reviewSkillIds.some((id) => id === skillId)) throw missing();
+  return sourceForAgent(actor, agentId, sourceId).extracted_text;
 }
 
 export function readSourceStructure(source: SourceRow): SourceStructure | null {

@@ -1,3 +1,4 @@
+import { assistantEnabled } from "@/lib/assistant-settings";
 import { z } from "zod";
 import { aiModel, aiProviderAvailable } from "@/lib/ai-provider";
 import { aiModelRoute, runRoutedAi } from "@/lib/ai-model-routing";
@@ -11,6 +12,8 @@ const noStore = { "Cache-Control": "no-store" };
 export async function POST(request: Request) {
   const actor = await currentActor();
   if (!actor) return Response.json({ error: "Sign in again to check your prompt." }, { status: 401, headers: noStore });
+  if (!assistantEnabled()) return Response.json({ error: "The AI assistant is turned off for this workspace." },
+    { status: 403, headers: { "Cache-Control": "no-store" } });
   if (!allowsWebMutation(request)) return new Response(null, { status: 403, headers: noStore });
   if (actor.role !== "function_owner")
     return Response.json({ error: "App prompt coaching is available to the HR function owner." }, { status: 403, headers: noStore });

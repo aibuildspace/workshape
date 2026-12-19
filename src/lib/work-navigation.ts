@@ -1,6 +1,6 @@
 import type { CaseView } from "./case-table";
 
-export type WorkOrigin = { from: CaseView | "home"; return?: string };
+export type WorkOrigin = { from: CaseView | "home" | "desk"; return?: string };
 
 export function withWorkOrigin(href: string, origin?: WorkOrigin) {
   if (!origin) return href;

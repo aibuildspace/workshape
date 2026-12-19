@@ -366,3 +366,42 @@ test("the direct draft shortcut carries reviewed context into the form brief", a
   assert.match(result.response.createProcessDescription ?? "", /People and Culture/);
   assert.match(result.response.createProcessDescription ?? "", /Change reporting manager/);
 });
+
+test("a direct improvement resolves the saved map without generating chat text or trusting a stale choice", async (t) => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-map-key";
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  const provider = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected chat generation"); });
+  const map = { id: crypto.randomUUID(), name: "New Hire", domainId: people.id };
+  const other = { ...map, id: crypto.randomUUID(), name: "New hire process", domainId: workplace.id };
+  const description = "enhance the new hire process";
+  const messages: ChatMessage[] = [
+    { role: "user", content: "How many journals?" }, { role: "assistant", content: "Check the table." },
+    { role: "user", content: description },
+  ];
+  const input = { model: aiModel("synthetic"), role: "employee", workspace: { ...workspace, savedMaps: () => [map] },
+    guidance: null, signal: AbortSignal.timeout(2000), messages } as const;
+  const action = { mapId: map.id, domainId: map.domainId, description };
+  const result = await generateChatReply(input);
+  assert.deepEqual(result.response.createMap, action);
+  for (const content of ["Complete new hire process", "Please finish the new hire workflow"]) {
+    const completion = await generateChatReply({ ...input, messages: [{ role: "user", content }] });
+    assert.deepEqual(completion.response.createMap, { ...action, description: content });
+  }
+  assert.equal(result.handoff, "workshape-map-handoff");
+  const both = { ...workspace, savedMaps: () => [map, other] };
+  const { response } = await generateChatReply({ ...input, workspace: both });
+  assert.deepEqual(response.clarification, { reason: "department", choices: [people.name, workplace.name] });
+  assert.equal(response.createMap, null);
+  const selection: ChatMessage[] = [...messages, { role: "assistant", content: response.answer },
+    { role: "user", content: people.name }];
+  const chosen = await generateChatReply({ ...input, workspace: both, messages: selection });
+  assert.deepEqual(chosen.response.createMap, action);
+  const denied = await generateChatReply({ ...input, workspace: { ...both, departments: [workplace] }, messages: selection });
+  assert.equal(denied.response.createMap, null);
+  assert.equal(denied.response.clarification?.reason, "scope");
+  const current = await generateChatReply({ ...input, workspace: { ...both, currentMapId: other.id },
+    messages: [{ role: "user", content: "Could you improve this workflow?" }] });
+  assert.equal(current.response.createMap?.mapId, other.id);
+  assert.equal(provider.mock.callCount(), 0);
+});

@@ -1,3 +1,7 @@
+import { assistantEnabled } from "@/lib/assistant-settings";
+import { reportBuilderEnabled } from "@/lib/report-settings";
+import { assistantSetting } from "../tools/ask-a-question/actions";
+import { builderSetting } from "../tools/report-builder/actions";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AiProviderForm } from "@/components/ai-provider-form";
@@ -19,6 +23,8 @@ export default async function AdminPage() {
   if (!session) redirect("/login");
   if (session.impersonating || session.signedIn.role !== "function_owner") notFound();
   const actor = session.signedIn;
+  const assistant=assistantEnabled();
+  const builder=reportBuilderEnabled();
   const provider = aiProviderStatus(actor);
   const routing = savedModelRouting();
   const jev = aiProviderStatus(actor, "jev");
@@ -68,6 +74,25 @@ export default async function AdminPage() {
         <p className="muted">{jev.configured && pilot.enabled && pilot.passing
           ? `App-link scoring is available for user opt-in · ${pilot.effectiveModel}`
           : "Automatic app-link scoring is paused."}</p>
+      </section>
+      <section className="panel content-panel" aria-labelledby="admin-tools-title">
+        <h2 id="admin-tools-title">Enterprise tools</h2>
+        <h3>AI assistant · {assistant ? "On" : "Off"}</h3>
+        <p className="muted">On by default for signed-in users. Controls Ask Daywide on Home, the chat sidebar and Ask a question.
+          Turning it off keeps local history and leaves the report builder and other AI tools unchanged.</p>
+        <form action={assistantSetting}>
+          <button className="button button-secondary" name="enabled" value={assistant ? "off" : "on"}>
+            {assistant ? "Turn off AI assistant" : "Turn on AI assistant"}
+          </button>
+        </form>
+        <h3>AI report builder · {builder ? "On" : "Off"}</h3>
+        <p className="muted">Available by default to all signed-in users. Source permissions apply to every report.
+          Turning this off hides the builder and saved reports while retaining their versions.</p>
+        <form action={builderSetting}>
+          <button className="button button-secondary" name="enabled" value={builder ? "off" : "on"}>
+            {builder ? "Turn off report builder" : "Turn on report builder"}
+          </button>
+        </form>
       </section>
       <section className="panel content-panel" aria-labelledby="admin-access-title"><h2 id="admin-access-title">Permissions</h2>
         <p className="muted">Manage table policies, review effective access, and find department membership controls.</p>

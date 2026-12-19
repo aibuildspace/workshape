@@ -4,7 +4,7 @@ import type { ChatChecks } from "./ai-activity-types";
 import { aiEvaluationGroups, aiLearningEnabled, feedbackWindowMs, summarizeFeedback, type FeedbackSignal } from "./ai-feedback";
 import { db } from "./db";
 
-export const chatPromptVersion = "chat-v12";
+export const chatPromptVersion = "chat-v14";
 export const tableChatPromptVersion = "table-chat-v3";
 export const fileChatPromptVersion = "file-chat-v1";
 

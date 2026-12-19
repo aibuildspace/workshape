@@ -6,9 +6,9 @@ Give signed-in people a navigable view of the current reporting structure. Model
 
 ## Data and permissions
 
-- Add an object registry and explicit tool-to-object link. The built-in Employee list combines Workshape account holders and directory-only people. Account records store optional job title and team label and use `manager_id` for reporting lines. Directory-only records store their own position, team label, reporting manager, and active or archived state. Preserve existing databases with additive tables and columns.
+- Add an object registry and explicit tool-to-object link. The built-in Employee list combines Daywide account holders and directory-only people. Account records store optional job title and team label and use `manager_id` for reporting lines. Directory-only records store their own position, team label, reporting manager, and active or archived state. Preserve existing databases with additive tables and columns.
 - Let every signed-in person read names, job titles, team labels, account roles, and reporting lines. The chart never returns email addresses to non-admins. Only the HR function owner can edit those details or see email addresses.
-- An account holder's reporting manager must be an existing manager account so request routing stays valid. Employees must retain a manager. A directory-only person may report to a manager account or active directory manager. Prevent self-reporting and cycles. A manager may report to another manager. HR reviewers may have a reporting manager; the function owner is a root.
+- Employees, managers and HR reviewers can report to existing manager accounts. An HR function owner can report to another HR function owner or have no manager. Employees must retain a manager. A directory-only person may report to a manager account or active directory manager. Prevent self-reporting and cycles.
 - Changes to account reporting lines affect the current directory and manager for future submissions. Existing cases retain the manager and reviewers recorded at submission. Directory-only people cannot sign in, submit requests, or review cases. Archiving hides them from ordinary readers and the chart; admins can restore them. Department membership does not confer chart administration.
 
 ## Experience

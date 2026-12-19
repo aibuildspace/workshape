@@ -11,6 +11,7 @@ import { displayAccountEmail } from "@/lib/account-display";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { departmentBackHref, departmentSettingsHref, departmentSettingsTabs } from "@/lib/department-navigation";
 import { departmentToolHistory } from "@/lib/module-setup";
+import { membershipContext } from "@/lib/resource-permissions";
 import { toolObjectCatalog } from "@/lib/resource-links";
 import { requireActor } from "@/lib/web-auth";
 import { appTemplateInstallations, domainSettings, WorkflowError } from "@/lib/workflow";
@@ -27,6 +28,7 @@ export default async function DepartmentSettingsPage({ params, searchParams }: P
     if (query.tab === undefined && query.rename === undefined) redirect(departmentSettingsHref(id, "members", query));
     notFound();
   }
+  const membership = tab === "members" && department.canManage ? membershipContext(actor, id, query.person) : null;
   const fromAgent = department.canManage && query.from === "agent";
   const back = fromAgent ? `/modules/${id}?view=agents&build=open` : departmentBackHref(id, "apps", query);
   const tabs = departmentSettingsTabs.filter((item) => department.canManage || item.id === "members");
@@ -43,8 +45,6 @@ export default async function DepartmentSettingsPage({ params, searchParams }: P
           <h1>Department settings</h1>
           <p className="muted">{department.name}</p>
         </div>
-        {tab === "members" && department.canManage &&
-          <Link className="button button-secondary" href={`/admin/permissions?view=resources&department=${id}`}>Review access</Link>}
       </header>
       {tabs.length > 1 && <nav className="workspace-view-nav" aria-label="Department settings">
         {tabs.map((item) => <Link key={item.id} href={settingsHref(item.id)}
@@ -57,7 +57,7 @@ export default async function DepartmentSettingsPage({ params, searchParams }: P
           renameRequested={query.rename === "1"} />
       </section>}
       {tab === "members" && <div className="panel content-panel">
-        <DomainMembers domainId={id} canManage={department.canManage}
+        <DomainMembers key={`${id}:${query.person ?? ""}`} domainId={id} context={membership}
           members={department.members.map((member) => ({ ...member, email: displayAccountEmail(member.email) }))} />
       </div>}
       {library && <>

@@ -6,6 +6,7 @@ import { canUsePayroll } from "./payroll";
 import { canUseRecruitment } from "./recruitment";
 import { workspaceTemplate } from "./workspace-templates";
 import { installationManifest } from "./tool-manifests";
+import { teamViews } from "./team-views";
 import { canManageDomain, canReadDomain, listDomains, listEditableProcesses, listPublishedProcesses, processDomainAssignments, WorkflowError } from "./workflow";
 
 type Proposal = { id: string; actor_id: string; template_id: string; created_at: string; approved_at: string | null };
@@ -41,8 +42,8 @@ export function moduleDetail(actor: Actor, id: string) {
   const assignments = processDomainAssignments([...published, ...drafts].map((item) => item.id));
   const apps = [
     ...published.map((item) => ({ id: item.id, name: item.definition.name, purpose: item.definition.purpose, version: item.version,
-      canEdit: editable.has(item.id), dirty: editable.get(item.id)?.dirty ?? false })),
-    ...drafts.map(({ id, name, purpose, version, dirty }) => ({ id, name, purpose, version, dirty, canEdit: true })),
+      service: Boolean(item.definition.service), canEdit: editable.has(item.id), dirty: editable.get(item.id)?.dirty ?? false })),
+    ...drafts.map(({ id, name, purpose, version, dirty, service }) => ({ id, name, purpose, version, dirty, service, canEdit: true })),
   ].filter((item) => assignments.get(item.id) === id);
   const agents = db().prepare("SELECT id, name, status FROM agent_definitions WHERE domain_id = ? ORDER BY name")
     .all(id) as { id: string; name: string; status: string }[];
@@ -52,11 +53,13 @@ export function moduleDetail(actor: Actor, id: string) {
     .all(id) as { id: string; draft: string }[]).filter((item) => !editable.has(item.id)) : [];
   return { ...module, canManage: canManageDomain(actor, id), canReadMap: isMember,
     tools: tools.filter((item) => item.id === "recruitment" ? canUseRecruitment(actor, id) : item.id === "payroll-handoff" ? canUsePayroll(actor, id) : isMember || !(item.id.startsWith("finance-") || item.id === "employee-lifecycle" ||
-      item.id === "action-tracker" || item.id === "document-review" || item.id === "document-registry")).map((item) => ({ ...item })),
+      Object.hasOwn(teamViews, item.id))).map((item) => ({ ...item })),
     objects: objects.filter((item) => item.id === "recruitment-candidates" ? canUseRecruitment(actor, id) : item.id === "payroll-batches" ? canUsePayroll(actor, id) : isMember || !(item.id.startsWith("finance-") ||
-      ["team-actions", "review-documents", "contracts", "obligations"].includes(item.id))).map((item) => ({ ...item })),
-    apps: [...apps, ...templateDrafts.map((item) => ({ id: item.id,
-      name: (JSON.parse(item.draft) as { name: string }).name, purpose: "", version: null, canEdit: false, dirty: false }))],
+      item.id.startsWith("team-") || ["service-cases", "review-documents", "contracts", "obligations"].includes(item.id))).map((item) => ({ ...item })),
+    apps: [...apps, ...templateDrafts.map((item) => {
+      const draft = JSON.parse(item.draft) as { name: string; service?: boolean };
+      return { id: item.id, name: draft.name, service: Boolean(draft.service), purpose: "", version: null, canEdit: false, dirty: false };
+    })],
     agents: isMember ? agents : [] };
 }
 
@@ -175,7 +178,8 @@ export function setDepartmentTool(actor: Actor, raw: unknown) {
       throw new WorkflowError("Detach the extra objects in Tool links before removing this tool.");
     if ((template.id === "payroll-handoff" || template.id === "finance-suite") &&
       db().prepare(`SELECT 1 FROM payroll_batches WHERE ${template.id === "payroll-handoff" ? "payroll_id" : "finance_id"} = ?
-        AND status IN ('submitted', 'approved')`).get(domainId))
+        AND status IN ('submitted', 'approved') AND NOT EXISTS (
+          SELECT 1 FROM payroll_journals j WHERE j.batch_id=payroll_batches.id AND j.kind='reversal')`).get(domainId))
       throw new WorkflowError("Resolve the payroll batches awaiting review or payment before removing this tool.");
     db().prepare(`DELETE FROM module_tools WHERE domain_id = ? AND tool_id IN (${ids})`).run(domainId, ...template.toolIds);
     db().prepare(`INSERT INTO setup_events (template_id, domain_id, approved_by, created_at, operation)

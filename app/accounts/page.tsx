@@ -1,3 +1,4 @@
+import { RecordRow } from "@/components/record-row";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccountForm } from "@/components/account-form";
@@ -25,12 +26,12 @@ export default async function AccountsPage() {
           <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Manager</th></tr></thead>
           <tbody>{accounts.map((account) => {
             const email = displayAccountEmail(account.email);
-            return <tr key={account.id}>
-              <td><strong>{account.name}</strong>{email && <small className="row-compact-meta">{email}</small>}
+            return <RecordRow key={account.id}>
+              <td><Link data-row-action className="text-link" prefetch={false} href={`/objects/employees?person=${account.id}`}>{account.name}</Link>{email && <small className="row-compact-meta">{email}</small>}
                 <small className="row-compact-meta">{roleLabel[account.role]}</small></td>
               <td>{email ?? "—"}</td><td>{roleLabel[account.role]}</td>
               <td>{account.managerId ? byId.get(account.managerId) ?? "Unknown" : "—"}</td>
-            </tr>;
+            </RecordRow>;
           })}</tbody>
         </table></div>
       </section>
@@ -45,11 +46,11 @@ export default async function AccountsPage() {
       {processes.length ? <div className="case-table-scroll"><table className="case-table ownership-table">
           <caption className="sr-only">Apps and their current owners</caption>
           <thead><tr><th scope="col">App</th><th scope="col">Owner</th><th scope="col">Publication</th></tr></thead>
-          <tbody>{processes.map((process) => <tr key={process.id}>
-            <td><Link className="text-link" href={`/processes/${process.id}/edit`}>{processTitle(process.name)}</Link></td>
+          <tbody>{processes.map((process) => <RecordRow key={process.id}>
+            <td><Link data-row-action className="text-link" href={`/processes/${process.id}/edit`}>{processTitle(process.name)}</Link></td>
             <td>{process.ownerName}<small className="row-compact-meta">{process.version ? `Version ${process.version}` : "Draft"}</small></td>
             <td>{process.version ? `Version ${process.version}` : "Draft"}</td>
-          </tr>)}</tbody>
+          </RecordRow>)}</tbody>
         </table></div> : <p className="account-ownership-empty muted">No apps have been created yet.</p>}
     </section>
   </Shell>;

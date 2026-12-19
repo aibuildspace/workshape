@@ -3,7 +3,7 @@ import { createAccount, accountById, type Actor, type Role } from "./accounts";
 import { db, transaction } from "./db";
 
 export const devProfiles = [
-  { key: "admin", name: "Alex Example", role: "function_owner", label: "Admin (HR function owner)" },
+  { key: "admin", name: "Admin", role: "function_owner", label: "Admin (HR function owner)" },
   { key: "hr", name: "Harper Example", role: "hr", label: "HR reviewer" },
   { key: "manager", name: "Morgan Example", role: "manager", label: "Manager" },
   { key: "employee", name: "Emery Example", role: "employee", label: "Employee" },
@@ -29,7 +29,13 @@ export function devProfile(key: string) {
     db().exec("CREATE TABLE IF NOT EXISTS dev_profiles (profile_key TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id))");
     for (const profile of devProfiles) {
       const existing = db().prepare("SELECT user_id FROM dev_profiles WHERE profile_key = ?").get(profile.key) as { user_id: string } | undefined;
-      if (existing) continue;
+      if (existing) {
+        if (profile.key === "admin") {
+          db().prepare("UPDATE users SET name = ? WHERE id = ? AND role = ? AND name = 'Alex Example'")
+            .run(profile.name, existing.user_id, profile.role);
+        }
+        continue;
+      }
       const manager = db().prepare("SELECT user_id FROM dev_profiles WHERE profile_key = 'manager'").get() as { user_id: string } | undefined;
       const id = createAccount({ name: profile.name, role: profile.role, email: `${randomUUID()}@example.invalid`,
         password: randomBytes(32).toString("base64url"),

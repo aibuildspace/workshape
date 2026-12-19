@@ -1,0 +1,67 @@
+1
+00:00:00,000 --> 00:00:04,750
+How do you explain an overspend before you close the month?
+
+2
+00:00:04,800 --> 00:00:11,050
+I’m Maya, a Finance administrator. From Home, I choose Browse tools.
+
+3
+00:00:11,100 --> 00:00:16,450
+I search for actuals and open Budget vs actuals in Finance.
+
+4
+00:00:16,500 --> 00:00:23,100
+November’s approved budget allows 1,000 for travel. We spent 1,250.
+
+5
+00:00:23,150 --> 00:00:28,850
+That puts Travel 250 over budget for the OPS cost centre.
+
+6
+00:00:28,900 --> 00:00:35,250
+To check the charges, I enter Travel and OPS, then choose View postings.
+
+7
+00:00:35,300 --> 00:00:43,100
+The flights cost 1,000. The extra 250 is a change fee on journal TR-102.
+
+8
+00:00:43,150 --> 00:00:49,150
+Opening the journal shows both sides. The Travel debit matches the Bank credit.
+
+9
+00:00:49,200 --> 00:00:54,200
+I go back up to Month-end review. November is still selected.
+
+10
+00:00:54,250 --> 00:01:01,000
+I enter Travel and OPS again, then include the journal number in my explanation.
+
+11
+00:01:01,050 --> 00:01:05,900
+Saving the explanation opens a review. It’s assigned to me.
+
+12
+00:01:05,950 --> 00:01:11,300
+What happens if I try to sign off while the review is open?
+
+13
+00:01:11,350 --> 00:01:17,400
+Daywide blocks sign-off and keeps my note. I still need to record the evidence.
+
+14
+00:01:17,450 --> 00:01:23,800
+I describe the matching entries on TR-102 and choose Resolve with evidence.
+
+15
+00:01:23,850 --> 00:01:29,400
+The review now says resolved, but the old warning is still there.
+
+16
+00:01:29,450 --> 00:01:34,150
+With the only variance resolved, I can sign off November.
+
+17
+00:01:34,200 --> 00:01:41,150
+Even after a refresh, I can see who signed, the evidence and the sign-off note.

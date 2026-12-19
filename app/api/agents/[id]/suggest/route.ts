@@ -47,7 +47,7 @@ export async function POST(request: Request, { params }: RouteContext<"/api/agen
   } catch (error) {
     if (error instanceof WorkflowError) return Response.json({ error: error.message }, { status: error.status });
     const status = APICallError.isInstance(error) ? error.statusCode : undefined;
-    console.error("Workshape agent suggestion failed.", { status: status ?? "unavailable" });
+    console.error("Daywide agent suggestion failed.", { status: status ?? "unavailable" });
     return Response.json({ error: "AI could not review this file. Add obligations manually or try later." }, { status: 502 });
   }
 }

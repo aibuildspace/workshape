@@ -4,7 +4,7 @@ import test from "node:test";
 import { accountByEmail, createAccount, type Role } from "../src/lib/accounts";
 import { assignedLifecycleWork, cancelLifecyclePlan, changeLifecycleTask, createLifecyclePlan, lifecyclePlanDetail,
   lifecyclePlanOptions, lifecycleTaskDetail, lifecycleWorkspace } from "../src/lib/hr-lifecycle";
-import { lifecycleDueDate } from "../src/lib/hr-lifecycle-fields";
+import { lifecycleDueDate, weekdayAlternative } from "../src/lib/hr-lifecycle-fields";
 import { approveWorkspaceTemplate, moduleDetail } from "../src/lib/module-setup";
 import { createDirectoryPerson, setDirectoryPersonArchived } from "../src/lib/organisation";
 import { resourcePermissions } from "../src/lib/resource-permissions";
@@ -71,6 +71,7 @@ test("transition plans preserve the coordinator and task boundaries across assig
   const [row] = listAssignedWork(member, []).filter(({ kind }) => kind === "lifecycle");
   assert.equal(row.href, `/hr/${people.id}?task=${equipment.id}`);
   assert.doesNotMatch(JSON.stringify(row), /Fictional starter/);
+  assert.equal(row.title, `Plan #${planId.slice(0, 8).toUpperCase()} · Confirm equipment`);
   assert.deepEqual(assignedLifecycleWork(outsider), []);
 
   const completion = { action: "complete", id: equipment.id, revision: equipment.revision };
@@ -120,4 +121,14 @@ test("offboarding cancellation retains history while blocking further work, and 
   setDirectoryPersonArchived(owner, employee.id, employee.revision, true);
   assert.equal(lifecyclePlanDetail(owner, people.id, planId).plan.employeeName, "Fictional colleague");
   assert.throws(() => createLifecyclePlan(owner, people.id, { ...input, id: randomUUID() }), /active employee/);
+});
+
+test("weekend suggestions respect the target, leap years and the offset limit", () => {
+  assert.deepEqual(weekdayAlternative("2027-01-18", -2), { date: "2027-01-15", offset: -3 });
+  assert.deepEqual(weekdayAlternative("2027-01-18", -1), { date: "2027-01-15", offset: -3 });
+  assert.deepEqual(weekdayAlternative("2027-01-17", 0), { date: "2027-01-15", offset: -2 });
+  assert.deepEqual(weekdayAlternative("2027-01-15", 1), { date: "2027-01-18", offset: 3 });
+  assert.deepEqual(weekdayAlternative("2020-02-28", 2), { date: "2020-03-02", offset: 3 });
+  assert.equal(weekdayAlternative("2027-01-18", -3), null);
+  assert.equal(weekdayAlternative("2026-01-16", 365)?.date, null);
 });

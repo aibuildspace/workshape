@@ -1,3 +1,6 @@
+import type { ReportAnswer, ReportReply } from "./report-chat";
+import { reportDefinition } from "@/lib/report-fields";
+import type { WorkspaceLink } from "@/lib/workspace-lookup";
 import { z } from "zod";
 import { chatContextSchema, emptyChatContext, type ChatContext } from "@/lib/chat-context";
 import type { DepartmentRenameDraft } from "@/lib/department-navigation";
@@ -6,7 +9,18 @@ import type { ChatChecks } from "@/lib/ai-activity-types";
 import type { AppLinkScore } from "@/lib/ai-chat-scoring";
 import { interruptedChatError, type ChatFailure } from "@/lib/chat-error";
 
+const replaySchema=z.object({
+  definition:reportDefinition.optional(),
+  report:z.object({id:z.uuid(),version:z.number().int().positive()}).optional(),
+});
+
 export type ChatMessage = {
+  reportTurn?:boolean;
+  reportReplay?:z.infer<typeof replaySchema>;
+  // Live report evidence belongs to this tab only. Never serialize it or send it to general chat.
+  reportReply?:ReportReply;
+  reportingDraft?: import("@/lib/organisation").ReportingDraft;
+  titleDraft?: import("@/lib/organisation").TitleDraft;
   conversationContext?: ChatContext;
   failed?: boolean;
   role: "user" | "assistant";
@@ -23,11 +37,12 @@ export type ChatMessage = {
   table?: ChatTable;
   links?: { id: string; name: string }[];
   createProcessDescription?: string;
-  createMap?: { domainId: string; description: string };
+  createMap?: { domainId: string; description: string; mapId?: string };
   openLandscape?: boolean;
   openAgentBuilderDomainId?: string;
   openTemplateSetupDomainId?: string;
   departmentRename?: DepartmentRenameDraft;
+  destinations?: WorkspaceLink[];
   showWorkQueue?: boolean;
 };
 
@@ -48,7 +63,7 @@ type ChatState = {
   messages: ChatMessage[];
   draft: string;
   draftInFlight: boolean;
-  sent: (ChatMessage & { choiceFor?: string; files: readonly File[] }) | null;
+  sent: (ChatMessage & { analysisContext?:import("@/lib/assistant-analysis").AnalysisContext; choiceFor?: string; files: readonly File[] }) | null;
   files: readonly File[];
   table: ChatTable | null;
   completedTurns: number;
@@ -96,15 +111,29 @@ function restoreChat(key: string, legacyKey: string, storage: StorageLike): { st
   }
 }
 
+function storedMessage(message:ChatMessage):ChatMessage {
+  if (message.titleDraft || message.reportingDraft) {
+    const {titleDraft, reportingDraft, ...safe} = message;
+    if (reportingDraft) return {...safe, content: "The reporting preview expired. Ask again to review the current reporting line."};
+    return {...safe, content: "The job title preview expired. Ask again to review current employees."};
+  }
+  if (!message.reportReply) return message;
+  const {reportReply,...safe}=message;
+  return safe;
+}
+
 const messageSchema = z.object({
+  reportTurn:z.boolean().optional(), reportReplay:replaySchema.optional(),
   failed: z.boolean().optional(), role: z.enum(["user", "assistant"]), content: z.string().max(1200), turnId: z.string().optional(),
   attachments: z.array(z.string().max(1000)).max(3).optional(),
   conversationContext: chatContextSchema.optional(), table: z.object({ model: z.string(), title: z.string() }).optional(),
   links: z.array(z.object({ id: z.uuid(), name: z.string() })).max(3).optional(),
+  destinations: z.array(z.object({ name: z.string(), department: z.string().optional(),
+    href: z.string().regex(/^\/[a-z][^\s\\]*$/) })).max(5).optional(),
   showWorkQueue: z.boolean().optional(), openLandscape: z.boolean().optional(),
   openAgentBuilderDomainId: z.uuid().optional(), openTemplateSetupDomainId: z.uuid().optional(),
   departmentRename: z.object({ domainId: z.uuid(), currentName: z.string(), name: z.string() }).optional(),
-  createMap: z.object({ domainId: z.uuid(), description: z.string() }).optional(), createProcessDescription: z.string().optional(),
+  createMap: z.object({ domainId: z.uuid(), description: z.string(), mapId: z.uuid().optional() }).optional(), createProcessDescription: z.string().optional(),
   clarification: z.object({ reason: z.enum(["department", "managed_department", "app", "scope"]), choices: z.array(z.string()).max(3) }).optional(),
   replyTraceId: z.uuid().optional(), workspaceHandoff: z.boolean().optional(), namedAppLinkCorrected: z.literal(true).optional(),
   checks: z.object({ reply: z.enum(["passed", "failed", "skipped"]), appLinks: z.enum(["passed", "failed", "skipped"]), workspaceActions: z.enum(["passed", "failed", "skipped"]) }).optional(),
@@ -126,7 +155,7 @@ function recoverUnanswered(messages: ChatMessage[], candidate?: unknown): Pick<C
 }
 
 function failedMessage(sent: NonNullable<ChatState["sent"]>): ChatMessage {
-  return { role: sent.role, content: sent.content, attachments: sent.attachments, turnId: sent.turnId, table: sent.table, failed: true };
+  return { role: sent.role, content: sent.content, reportTurn:sent.reportTurn, attachments: sent.attachments, turnId: sent.turnId, table: sent.table, failed: true };
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
@@ -142,8 +171,8 @@ export function createChatStore(actorId?: string, storage?: { session: StorageLi
   const recovered = key && legacyKey && session ? restoreChat(key, legacyKey, session) : undefined;
   let state = recovered?.state ?? emptyChat;
   const listeners = new Set<() => void>();
-  // Raw files remain in this tab's memory only, and only match the version we left.
-  const transient = new Map<string, { signature: string; files: readonly File[]; sent: ChatState["sent"]; error: ChatState["error"] }>();
+  // Files and report snapshots stay in tab memory and match only the version we left.
+  const transient = new Map<string, { signature: string; reports: Map<string,ReportAnswer>; files: readonly File[]; sent: ChatState["sent"]; error: ChatState["error"] }>();
   function readHistory(): SavedConversation[] {
     if (!history || !historyKey) return [];
     try {
@@ -176,7 +205,7 @@ export function createChatStore(actorId?: string, storage?: { session: StorageLi
         const failed = state.sent ? failedMessage(state.sent) : null;
         let record: SavedConversation = { id: state.conversationId, title: state.title === "New conversation" ?
           (state.messages.find((message) => message.role === "user")?.content || state.sent?.content || state.draft || `File draft: ${state.files[0].name}`).slice(0, 70) : state.title,
-          updatedAt: new Date().toISOString(), messages: failed && state.error ? [...state.messages, failed] : state.messages,
+          updatedAt: new Date().toISOString(), messages: (failed && state.error ? [...state.messages, failed] : state.messages).map(storedMessage),
           draft: state.draft, context: state.context, table: state.table };
         if (signature(record) !== lastSaved || state.storageError) {
           const onDisk = readHistory().find(({ id }) => id === record.id);
@@ -196,14 +225,20 @@ export function createChatStore(actorId?: string, storage?: { session: StorageLi
       }
       const { open, messages, draft, completedTurns, table, questionTurnId, assessReplies, conversationId, title, context } = state;
       const unanswered = state.sent ? { ...failedMessage(state.sent), choiceFor: state.sent.choiceFor } : null;
-      try { session?.setItem(key, JSON.stringify({ open, messages, sent: unanswered, draft, completedTurns, table, questionTurnId, assessReplies, conversationId, title, context, historySignature: lastSaved })); }
+      try { session?.setItem(key, JSON.stringify({ open, messages:messages.map(storedMessage), sent: unanswered, draft, completedTurns, table, questionTurnId, assessReplies, conversationId, title, context, historySignature: lastSaved })); }
       catch { /* The active conversation remains in memory. */ }
     }
     emit();
   }
   function reset(record?: SavedConversation) {
     const previous = library().find(({ id }) => id === state.conversationId);
-    if (previous) transient.set(previous.id, { signature: signature(previous), files: state.files, sent: state.sent, error: state.error });
+    if (previous) {
+      const reports=new Map<string,ReportAnswer>();
+      for (const message of state.messages) {
+        if (message.turnId && message.reportReply?.answer) reports.set(message.turnId,message.reportReply.answer);
+      }
+      transient.set(previous.id, { signature: signature(previous),reports,files:state.files,sent:state.sent,error:state.error });
+    }
     const cached = record && transient.get(record.id);
     const retained = cached && cached.signature === signature(record!) ? cached : undefined;
     if (record) transient.delete(record.id);
@@ -215,6 +250,7 @@ export function createChatStore(actorId?: string, storage?: { session: StorageLi
           ...(retained.sent ? { sent: retained.sent, error: retained.error } : {}) } : {}) } : {}) };
     lastSaved = record && readHistory().some(({ id }) => id === record.id) ? signature(record) : "";
     update({});
+    return retained?.reports;
   }
   return {
     getSnapshot: () => state,
@@ -222,13 +258,25 @@ export function createChatStore(actorId?: string, storage?: { session: StorageLi
     update,
     refreshHistory() { state = { ...state, conversations: library() }; emit(); },
     newConversation() { if (state.pending) return false; update({}); reset(); return true; },
-    openConversation(id: string) {
+    openConversation(id: string, recheck?:(snapshot:ReportAnswer)=>Promise<ReportReply|undefined>) {
       if (state.pending) return false;
       if (id === state.conversationId) return true;
       update({});
       const record = library().find((item) => item.id === id);
       if (!record) return false;
-      reset(record); return true;
+      const reports=reset(record);
+      if (recheck && reports?.size) {
+        for (const message of state.messages) {
+          const snapshot=message.role==="assistant" && message.turnId && reports.get(message.turnId);
+          if (!snapshot) continue;
+          // A later navigation or a manual refresh supersedes the pending read.
+          void recheck(snapshot).then(reportReply=>{
+            if (reportReply && state.conversationId===id && state.messages.includes(message))
+              update({messages:state.messages.map(item=>item===message ? {...item,reportReply} : item)});
+          });
+        }
+      }
+      return true;
     },
     renameConversation(title: string) { if (title.trim()) update({ title: title.trim().slice(0, 80) }); },
     editMessage(index: number) {
@@ -249,7 +297,7 @@ const serverStore = createChatStore();
 // The sidebar can remount on a route change while a chat request is still in flight.
 const browserStores = new Map<string, ReturnType<typeof createChatStore>>();
 
-export function getWorkshapeChat(actorId: string) {
+export function getWorkspaceChat(actorId: string) {
   if (typeof window === "undefined") return serverStore;
   const existing = browserStores.get(actorId);
   if (existing) return existing;

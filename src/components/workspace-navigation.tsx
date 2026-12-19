@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { NavIcon } from "./sidebar-icons";
 import { FirstPaint } from "./first-paint";
 
 const sidebarPreferenceKey = "workshape-sidebar-expanded:v2";
@@ -49,7 +50,7 @@ export function WorkspaceNavigation({ children }: { children: ReactNode }) {
         if (event.target instanceof Element && event.target.closest("a")) setOpen(false);
       }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
+        if (event.key !== "Escape" || !open || (event.target instanceof Element && event.target.closest("dialog"))) return;
         setOpen(false);
         if (toggle.current?.getClientRects().length) toggle.current.focus();
       }}>
@@ -58,12 +59,7 @@ export function WorkspaceNavigation({ children }: { children: ReactNode }) {
     </nav>
     <button type="button" className="workspace-collapse-toggle" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       aria-expanded={!collapsed} aria-controls="workspace-navigation" onClick={toggleSidebar}>
-      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
-        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="16" rx="3" />
-        <path d="M9 4v16" />
-        <path d="m13 9 3 3-3 3" />
-      </svg>
+      <NavIcon name="collapse" />
       <span className="workspace-collapse-tooltip" aria-hidden="true">{collapsed ? "Expand sidebar" : "Collapse sidebar"}</span>
     </button>
   </>;

@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { changeDepartmentTool, changeModulePlacement } from "../../app/actions";
 import type { toolObjectCatalog } from "@/lib/resource-links";
 import { workspaceTemplates } from "@/lib/workspace-templates";
 import { ToolObjectAttachments } from "./tool-object-attachments";
 import { ToolManifestSummary } from "./tool-manifest-summary";
-import { installationManifest } from "@/lib/tool-manifests";
+import { installationManifest, toolManifest } from "@/lib/tool-manifests";
 
 type Catalog = ReturnType<typeof toolObjectCatalog>;
 type Resource = { id: string; name: string; kind: "tool" | "object" };
@@ -76,9 +77,12 @@ export function DepartmentLibrarySettings({ domainId, catalog }: { domainId: str
         <ul className="department-settings-list">{installed.map((template) => {
           const item = { id: template.id, name: template.title, kind: "tool" } as const;
           const partial = template.toolIds.some((id) => !toolIds.has(id));
-          return <li key={template.id}>
+          return <li key={template.id} id={`tool-${template.id}`}>
             <div><strong>{template.title}</strong><small>{template.description}</small>
-              {partial && <small>Some tools in this bundle are missing.</small>}
+              {partial && <small>Missing tools · {template.toolIds.filter(id => !toolIds.has(id))
+                .map(id => toolManifest(id)?.name ?? id).join(", ")}</small>}
+              {template.id === "finance-suite" && toolIds.has("finance-reports") && toolIds.has("finance-actuals") &&
+                <Link className="text-link" href={`/finance/${domainId}?view=reports&report=ledger`}>Open general ledger</Link>}
               <ToolManifestSummary toolId={template.id} /></div>
             <div className="button-group">
               {partial && <button className="button button-secondary" type="button" disabled={pending}

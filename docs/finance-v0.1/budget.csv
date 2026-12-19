@@ -1,0 +1,4 @@
+period,account,cost_center,amount
+2026-11,Travel,OPS,1000
+2026-11,Software,OPS,600
+2026-11,Bank,OPS,-1600

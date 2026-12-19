@@ -8,7 +8,7 @@ export async function POST(request: Request) {
   const session = await currentWebSession();
   if (!session || session.impersonating || session.signedIn.role !== "function_owner")
     return Response.json({ error: "Table permissions are unavailable." }, { status: 404 });
-  if (!allowsWebMutation(request)) return Response.json({ error: "Open Workshape directly before changing a policy." }, { status: 403 });
+  if (!allowsWebMutation(request)) return Response.json({ error: "Open Daywide directly before changing a policy." }, { status: 403 });
   try {
     const input = await request.json().catch(() => null);
     const result = input?.action === "inspect"

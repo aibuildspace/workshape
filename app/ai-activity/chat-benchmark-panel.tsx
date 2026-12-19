@@ -46,7 +46,7 @@ function JudgeScore({ assessment }: { assessment?: JevAssessment }) {
     {assessment.score === null ? "Jev abstained" : `Jev task fit ${assessment.score}/3`}
     {assessment.reason && ` · ${jevFailureLabels[assessment.reason]}`}
     <br />{assessment.model ?? "Jev"} · {assessment.rubric} · {assessment.durationMs} ms
-    {assessment.tuningId && " · Workshape calibration"}
+    {assessment.tuningId && " · Daywide calibration"}
     {assessment.inputTokens !== null && ` · ${assessment.inputTokens} input tokens`}
   </small>;
 }

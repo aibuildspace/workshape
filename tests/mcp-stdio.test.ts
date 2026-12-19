@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { accountByEmail, createAccount, issueMcpToken } from "../src/lib/accounts";
 import { db } from "../src/lib/db";
-import { caseDetail, decideCase, saveDefinition, submitRequest } from "../src/lib/workflow";
+import { caseDetail, createDomain, decideCase, editableProcess, saveDefinition, setAppTemplateInstalled, setDomainMember, submitRequest } from "../src/lib/workflow";
 
 const directory = mkdtempSync(join(tmpdir(), "workshape-stdio-"));
 process.env.WORKSHAPE_DB = join(directory, "pilot.sqlite");
@@ -109,6 +109,36 @@ test("local stdio serves the shared tools and rechecks participant access and to
         note: "Tuesday every week.", answers: { schedule: "Tuesday every week" } } });
     assert.equal(response.result?.structuredContent?.status, "manager_review");
     assert.equal(caseDetail(requester, caseId).answers.schedule, "Tuesday every week");
+    const serviceDepartment = createDomain(owner, "Stdio service");
+    setDomainMember(owner, serviceDepartment.id, other.id, "user");
+    const service = setAppTemplateInstalled(owner, { templateId: "service-requests", domainId: serviceDepartment.id,
+      installed: true, expectedRevision: null, processId: null });
+    saveDefinition(owner, { ...editableProcess(owner, service.id), responderId: owner.id, backupId: other.id }, true);
+    const serviceForm = await mine.call("tools/call", { name: "get_process", arguments: { processId: service.id } });
+    assert.equal(serviceForm.result?.structuredContent?.responderName, owner.name);
+    assert.equal(serviceForm.result?.structuredContent?.canSubmit, true);
+    assert.ok(!JSON.stringify(serviceForm.result).includes(other.id));
+    const serviceAnswers = { request_type: "Incident", urgency: "High", impact: "A team",
+      summary: "Private ticket summary", details: "Fictional service disruption" };
+    const ticket = await mine.call("tools/call", { name: "submit_request", arguments: {
+      processId: service.id, version: 1, requestKey: randomUUID(), answers: serviceAnswers } });
+    const requestId = ticket.result?.structuredContent?.id as string;
+    assert.ok(requestId);
+    for (const name of ["get_request", "get_request_status"]) {
+      const forbidden = await stranger.call("tools/call", { name, arguments: { requestId } });
+      assert.equal(forbidden.result?.isError, true);
+    }
+    const listings = await stranger.call("tools/call", { name: "list_my_requests", arguments: {} });
+    assert.ok(!JSON.stringify(listings.result).includes(requestId));
+    const status = await mine.call("tools/call", { name: "get_request_status", arguments: { requestId } });
+    assert.equal(status.result?.structuredContent?.status, "service_assigned");
+    const requests = await mine.call("tools/call", { name: "list_my_requests", arguments: {} });
+    assert.doesNotMatch(JSON.stringify([requests, status]), /Private ticket|Fictional service disruption|Incident/);
+    const question = decideCase(owner, requestId, caseDetail(owner, requestId).events.at(-1)!.id,
+      "request_information", "Confirm scope", undefined, "confirm_answer");
+    const reply = await mine.call("tools/call", { name: "respond_to_request", arguments: {
+      requestId, expectedEvent: question.eventId, note: "Confirmed.", answers: serviceAnswers } });
+    assert.equal(reply.result?.structuredContent?.assignedName, owner.name);
     db().prepare("UPDATE mcp_tokens SET expires_at = 0 WHERE user_id = ?").run(requester.id);
     const expired = await mine.call("tools/call", { name: "list_my_requests", arguments: {} });
     assert.equal(expired.result?.isError, true);

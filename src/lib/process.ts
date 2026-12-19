@@ -16,15 +16,24 @@ const escalationSchema = z.object({
   value: z.string(),
 });
 
-export const draftSchema = z.object({
+const approvalDraftSchema = z.object({
   name: z.string(),
   purpose: z.string(),
   fields: z.array(draftFieldSchema),
   escalation: escalationSchema.nullable(),
 });
 
+export const draftSchema = approvalDraftSchema.extend({ service: z.literal(true).optional() });
+export const serviceTypes = ["Service request", "Incident"];
+export const serviceUrgencies = ["Low", "Normal", "High", "Critical"];
+export const serviceFields: z.infer<typeof draftFieldSchema>[] = [
+  { key: "request_type", label: "Request type", type: "select", required: true, options: serviceTypes },
+  { key: "summary", label: "Summary", type: "text", required: true, options: [] },
+  { key: "urgency", label: "Urgency", type: "select", required: true, options: serviceUrgencies },
+];
+
 export const aiDraftSchema = z.object({
-  process: draftSchema,
+  process: approvalDraftSchema,
   questions: z.array(z.string()),
 });
 
@@ -32,6 +41,7 @@ export type Draft = z.infer<typeof draftSchema>;
 
 export function normalizeDraft(draft: Draft): Draft {
   return {
+    ...(draft.service && { service: true as const }),
     name: draft.name.trim(),
     purpose: draft.purpose.trim(),
     fields: draft.fields.map((field) => ({ ...field, label: field.label.trim(),
@@ -89,6 +99,14 @@ export const definitionSchema = draftSchema.superRefine((draft, ctx) => {
     if (field.type === "select" && (field.options.length < 2 || field.options.length > 30 ||
       new Set(field.options).size !== field.options.length || field.options.some((option) => !option.trim() || option.length > 100))) {
       ctx.addIssue({ code: "custom", path: ["fields", index], message: "Dropdowns need 2–30 unique choices of up to 100 characters." });
+    }
+  }
+  if (draft.service) {
+    if (draft.escalation) ctx.addIssue({ code: "custom", path: ["escalation"], message: "Service requests go directly to a department responder." });
+    for (const required of serviceFields) {
+      const field = draft.fields.find((item) => item.key === required.key);
+      if (!field?.required || field.type !== required.type || JSON.stringify(field.options) !== JSON.stringify(required.options))
+        ctx.addIssue({ code: "custom", path: ["fields"], message: `Keep the required ${required.label} field and its original choices.` });
     }
   }
   if (draft.escalation) {
@@ -154,6 +172,8 @@ export type EditorInput = {
   draft: Draft;
   ownerId: string;
   hrReviewerId: string;
+  responderId?: string;
+  backupId?: string;
   questions: string[];
 };
 
@@ -165,6 +185,7 @@ export function needsHr(definition: Draft, answers: Record<string, string>) {
 }
 
 export function ruleLabel(definition: Draft) {
+  if (definition.service) return "The department responder handles the request.";
   const rule = definition.escalation;
   if (!rule) return "The manager makes the final decision.";
   const field = definition.fields.find((item) => item.key === rule.field);

@@ -1,6 +1,6 @@
-# Working on Workshape
+# Working on Daywide
 
-Workshape is an open-source, AI-assisted builder for governed internal work. The working pilot is HR, but the design should support other functions without turning each request into a custom app. Read [product purpose](docs/product-purpose.md), [technology review](docs/technology-review.md), and [local setup](README.md) when the change touches those areas. Use the current code and user decisions as the source of truth; do not rebuild an existing feature from an older chat or plan.
+Daywide is an open-source, AI-assisted builder for governed internal work. The working pilot is HR, but the design should support other functions without turning each request into a custom app. Read [product purpose](docs/product-purpose.md), [technology review](docs/technology-review.md), and [local setup](README.md) when the change touches those areas. Use the current code and user decisions as the source of truth; do not rebuild an existing feature from an older chat or plan.
 
 ## Product model
 

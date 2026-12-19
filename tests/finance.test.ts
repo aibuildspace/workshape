@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { financeToolCatalog } from "../src/lib/finance";
+import { financialReport, saveReportingAccounts } from "../src/lib/finance-reports";
+import { exportFinancialReport } from "../src/lib/finance-report-export";
 import ExcelJS from "exceljs";
 import { accountByEmail, createAccount } from "../src/lib/accounts";
 import { db } from "../src/lib/db";
@@ -81,8 +84,8 @@ test("Finance tools share governed objects and keep an auditable month-end path"
   assert.equal(moduleDetail(outsider, domain.id).tools.length, 0);
   assert.throws(() => financeDetail(outsider, domain.id), /unavailable/);
   assert.equal(financeDetail(member, domain.id, "2026-11").hasActualLines, false);
-  assert.equal((db().prepare("SELECT COUNT(*) AS n FROM module_tools WHERE domain_id = ?").get(domain.id) as { n: number }).n, 5);
-  assert.equal((db().prepare("SELECT COUNT(*) AS n FROM module_objects WHERE domain_id = ?").get(domain.id) as { n: number }).n, 4);
+  assert.equal((db().prepare("SELECT COUNT(*) AS n FROM module_tools WHERE domain_id = ?").get(domain.id) as { n: number }).n, 6);
+  assert.equal((db().prepare("SELECT COUNT(*) AS n FROM module_objects WHERE domain_id = ?").get(domain.id) as { n: number }).n, 5);
 
   const ledger = "journal,period,account,cost_center,description,debit,credit\nJ1,2026-11,Travel,OPS,Trip,100,0\nJ1,2026-11,Cash,OPS,Payment,0,100";
   assert.throws(() => importLedger(member, domain.id, "ledger.csv", ledger), /unavailable/);
@@ -131,9 +134,16 @@ test("Finance tools share governed objects and keep an auditable month-end path"
   assert.throws(() => reconcileSpend(admin, domain.id, spend, "J1"), /must match/);
   reconcileSpend(admin, domain.id, spend, "J2");
   assert.equal(financeDetail(member, domain.id).spends.find((item) => item.id === spend)?.postedJournal, "J2");
-  const variance = addVariance(member, domain.id, { period: "2026-11", account: "Travel", costCenter: "OPS",
+  const review = { period: "2026-11", account: "Travel", costCenter: "OPS", note: "Check the fare" };
+  assert.throws(() => addVariance(member, domain.id, { ...review, account: "Travle" }), /unmatched/);
+  assert.throws(() => addVariance(member, domain.id, { ...review, journal: "J2", confirmUnmatched: "yes" }), /journal reference/);
+  assert.throws(() => addVariance(outsider, domain.id, review), /unavailable/);
+  const variance = addVariance(member, domain.id, { ...review, journal: "J1",
     note: "Trips cost more than planned" });
-  assert.equal(financeDetail(member, domain.id).variances.find(({ id }) => id === variance)?.source, null);
+  const saved = financeDetail(member, domain.id).variances.find(({ id }) => id === variance);
+  assert.equal(saved?.journal, "J1");
+  assert.equal(saved?.source?.variance, 1000);
+  assert.equal(financeDetail(admin, domain.id).outstanding?.open, 1);
   assert.throws(() => signClose(admin, domain.id, "2026-11", "Reviewed month"), /open variances/);
   assert.throws(() => assignVariance(member, domain.id, variance, admin.id), /unavailable/);
   assert.throws(() => assignVariance(admin, domain.id, variance, outsider.id), /Choose a member/);
@@ -224,6 +234,11 @@ test("ledger analysis scopes figures and postings, preserves missing comparisons
   submitFinanceVersion(owner, domain.id, budget.id);
   approveFinanceVersion(owner, domain.id, budget.id);
   const scope = { period: "2027-01", account: "0100", costCenter: "North" };
+  const range = { ...scope, start: "2026-12" };
+  assert.deepEqual(financeLedgerPostings(member, domain.id, range).rows.map(row => row.period), ["2026-12", "2027-01"]);
+  assert.throws(() => financeLedgerPostings(member, domain.id, { ...range, start: "2027-02" }), /valid ledger period/);
+  assert.throws(() => financeLedgerPostings(member, domain.id, { ...range, journal: "P2" }), /single journal month/);
+  assert.throws(() => financeLedgerPostings(outsider, domain.id, range), /unavailable/);
   const previous = financeLedgerEvidence(member, domain.id, { ...scope, comparison: "previous" });
   assert.equal(previous.basisPeriod, "2026-12");
   assert.deepEqual(previous.evidence, [{ reference: "L1", account: "0100", costCenter: "North",
@@ -362,4 +377,200 @@ test("finance uploads read XLSX and TSV using the same ledger and plan checks as
   await assert.rejects(uploadFinanceFile(member, domain.id, "forecast", await asExcel(forecast, "ambiguous.xlsx"), "Forecast"),
     /exactly one visible worksheet/);
   assert.equal(financeDetail(member, domain.id, "2026-11").versions.length, 2);
+});
+
+test("Financial reports reconcile opening balances, unclosed earnings, non-cash costs and cash transfers",async () => {
+  const owner=account("report-owner","function_owner"), admin=account("report-admin"), member=account("report-reader");
+  const outsider=account("report-outsider");
+  const {id}=createDomain(owner,"Report testing");
+  setDomainMember(owner,id,admin.id,"admin");
+  setDomainMember(owner,id,member.id,"user");
+  installFinance(owner,id);
+  const q={start:"2026-10",period:"2026-11"};
+  const read=(report:string,extra={})=>financialReport(member,id,{report,...q,...extra});
+  assert.match(read("trial").issues[0],/No ledger/);
+  const postings=[
+    ["OPEN","2026-09","Bank","Capital",1000],["PRIOR","2026-09","Bank","Sales",50],
+    ["SALE","2026-10","Bank","Sales",500],["ACCRUAL","2026-10","Wages","Accrued",200],
+    ["PAY","2026-11","Accrued","Bank",180],["BUY","2026-11","Equipment","Bank",120],
+    ["LOAN","2026-11","Bank","Debt",250],["TRANSFER","2026-11","Petty","Bank",150],
+    ["FUTURE","2026-12","Wages","Bank",9999],
+  ];
+  importLedger(admin,id,"test.csv",[ledgerHeaders.join(","),...postings.flatMap(([journal,period,dr,cr,total])=>[
+    [journal,period,dr,"OPS","Debit",total,0].join(","),[journal,period,cr,"OPS","Credit",0,total].join(",")])].join("\n"));
+  const value=(report:string,label:string,extra={})=>{
+    const result=read(report,extra);
+    assert.deepEqual(result.issues,[]);
+    return result.rows.find(r=>r.label===label)!.values;
+  };
+  assert.deepEqual(value("trial","Total"),[105000,105000,140000,140000,182000,182000]);
+  assert.deepEqual(value("ledger","Bank"),[105000,75000,45000,135000]);
+  assert.match(read("profit").issues[0],/Classify/);
+  assert.throws(()=>read("cash",{center:"OPS"}),/Check/);
+  assert.throws(()=>read("ledger",{period:"2026-01"}),/Check/);
+  await assert.rejects(exportFinancialReport(member,id,{...q,report:"balance"},"pdf"),/warnings/);
+  const changes=[
+    ["Bank","cash",""],["Petty","cash",""],["Sales","income","operating"],["Wages","expense",""],
+    ["Capital","equity","financing"],["Debt","liability","financing"],["Equipment","asset","investing"],
+    ["Accrued","liability","operating"],
+  ].map(([account,category,activity])=>({account,category,activity,label:"",group:account==="Wages"?"People":"",subgroup:""}));
+  const input={revision:0,changes};
+  assert.throws(()=>saveReportingAccounts(member,id,input),/unavailable/);
+  assert.throws(()=>saveReportingAccounts(admin,id,{...input,changes:[changes[0],changes[0]]}),/once/);
+  assert.throws(()=>saveReportingAccounts(admin,id,{...input,changes:[{...changes[0],account:"Fake"}]}),/once/);
+  assert.equal(saveReportingAccounts(admin,id,input),1);
+  assert.throws(()=>saveReportingAccounts(admin,id,input),/changed/);
+  assert.deepEqual(read("profit").accounts,[]);
+  assert.deepEqual(value("profit","People"),[20000]);
+  assert.deepEqual(value("profit","Net profit / (loss)"),[30000]);
+  assert.deepEqual(value("balance","Unclosed earnings"),[5000,35000]);
+  assert.deepEqual(value("balance","Total assets"),[105000,162000]);
+  assert.deepEqual(value("balance","Liabilities and equity"),[105000,162000]);
+  assert.deepEqual(value("cash","Operating"),[32000]);
+  assert.deepEqual(value("cash","Investing"),[-12000]);
+  assert.deepEqual(value("cash","Financing"),[25000]);
+  assert.deepEqual(value("cash","Closing cash"),[150000]);
+  assert.equal(saveReportingAccounts(admin,id,{revision:1,changes:[{...changes[7],activity:""}]}),2);
+  assert.match(read("cash").issues[0],/Accrued/);
+  assert.deepEqual(value("cash","Net change in cash",{chart:"1"}),[45000]);
+  const query={...q,report:"cash",chart:"1"};
+  const excel=await exportFinancialReport(member,id,query,"xlsx");
+  const workbook=new ExcelJS.Workbook();
+  await workbook.xlsx.load(excel.bytes.buffer);
+  const sheet=workbook.worksheets[0];
+  assert.equal(sheet.getCell("A1").value,"Cash flow");
+  assert.equal(sheet.getRow(sheet.rowCount).getCell(2).value,1500);
+  const pdf=await exportFinancialReport(member,id,query,"pdf");
+  assert.equal(Buffer.from(pdf.bytes).subarray(0,5).toString(),"%PDF-");
+  const forged={...outsider,role:"function_owner" as const};
+  assert.throws(()=>financialReport(forged,id,query),/unavailable/);
+  assert.equal(financeToolCatalog(forged).some(t=>t.domain.id===id),false);
+  await assert.rejects(exportFinancialReport(forged,id,query,"pdf"),/unavailable/);
+  setDomainMember(owner,id,member.id,null);
+  assert.throws(()=>read("ledger"),/unavailable/);
+  await assert.rejects(exportFinancialReport(member,id,query,"xlsx"),/unavailable/);
+  db().prepare("DELETE FROM module_tools WHERE domain_id=? AND tool_id='finance-reports'").run(id);
+  assert.throws(()=>financialReport(admin,id,query),/unavailable/);
+  assert.throws(()=>saveReportingAccounts(admin,id,input),/unavailable/);
+  assert.equal(financeToolCatalog(admin).some(t=>t.id==="finance-reports" && t.domain.id===id),false);
+  installFinance(owner,id);
+  assert.equal(financialReport(admin,id,query).revision,1);
+});
+
+test("Cost breakdown reconciles both hierarchies, refunds, unknown centres and prior versions", async () => {
+  const owner = account("cost-owner","function_owner"), admin = account("cost-admin");
+  const reader = account("cost-reader"), outsider = account("cost-outsider");
+  const {id} = createDomain(owner,"Cost reporting");
+  setDomainMember(owner,id,admin.id,"admin");
+  setDomainMember(owner,id,reader.id,"user");
+  installFinance(owner,id);
+  importLedger(admin,id,"costs.csv",[
+    ledgerHeaders.join(","),
+    "PRE,2026-09,Travel,A,Earlier,999,0","PRE,2026-09,Bank,A,Earlier,0,999",
+    "J1,2026-10,Travel,A,Journey,200,0","J1,2026-10,Bank,A,Payment,0,200",
+    "J2,2026-11,Travel,B,Journey,100,0","J2,2026-11,Bank,B,Payment,0,100",
+    "J3,2026-11,Travel,A,Refund,0,50","J3,2026-11,Bank,A,Receipt,50,0",
+    "J4,2026-11,Hiring,C,Training,40,0","J4,2026-11,Bank,C,Payment,0,40",
+    "J5,2026-11,Sales,A,Income,0,400","J5,2026-11,Bank,A,Receipt,400,0",
+  ].join("\n"));
+  const q = {report:"costs",start:"2026-10",period:"2026-11"};
+  const read = (extra={}) => financialReport(reader,id,{...q,...extra});
+  assert.match(read().issues[0],/Classify/);
+  await assert.rejects(exportFinancialReport(reader,id,q,"xlsx"),/warnings/);
+  const changes = [["Travel","expense"],["Bank","cash"],["Sales","income"],["Hiring","expense"]]
+    .map(([account,category])=>({account,category,label:"",group:account==="Travel"?"Operations":"",subgroup:"",activity:""}));
+  saveReportingAccounts(admin,id,{revision:0,changes});
+  const centers = ["A","B"].map(center=>({center,label:"Team "+center,team:"Delivery",division:center==="A"?"East":"West"}));
+  const update = {revision:1,changes:[],centers};
+  assert.throws(()=>saveReportingAccounts(reader,id,update),/unavailable/);
+  assert.throws(()=>saveReportingAccounts(admin,id,{...update,centers:[centers[0],centers[0]]}),/once/);
+  assert.throws(()=>saveReportingAccounts(admin,id,{...update,centers:[{...centers[0],center:"FOREIGN"}]}),/once/);
+  assert.throws(()=>saveReportingAccounts(admin,id,{...update,centers:[{...centers[0],division:""}]}),/division/);
+  assert.equal(saveReportingAccounts(admin,id,update),2);
+  assert.throws(()=>saveReportingAccounts(admin,id,update),/changed/);
+  const org = read(), category = read({breakdown:"category"});
+  assert.deepEqual(org.issues,[]);
+  assert.deepEqual(org.rows.at(-1)?.values,[34000,5000,29000]);
+  assert.deepEqual(category.rows.at(-1)?.values,org.rows.at(-1)?.values);
+  assert.deepEqual(read({report:"profit"}).rows.find(r=>r.label==="Expenses")?.values,[29000]);
+  assert.deepEqual(org.rows.filter(r=>r.label==="Delivery").map(r=>r.values[2]),[15000,10000]);
+  assert.deepEqual(org.rows.find(r=>r.label==="Unassigned division")?.values,[4000,0,4000]);
+  assert.deepEqual(category.rows.find(r=>r.label==="Operations")?.values,[30000,5000,25000]);
+  assert.deepEqual(read({center:"A"}).rows.at(-1)?.values,[20000,5000,15000]);
+  assert.deepEqual(read({chart:"1"}).rows[0].values,[34000,5000,29000]);
+  assert.deepEqual(read({chart:"1"}).centerRules,[]);
+  assert.throws(()=>read({report:"cash",breakdown:"category"}),/Check/);
+  assert.throws(()=>read({breakdown:"unknown"}),/Check/);
+  assert.throws(()=>financialReport(outsider,id,q),/unavailable/);
+  await assert.rejects(exportFinancialReport(outsider,id,q,"pdf"),/unavailable/);
+  const file = await exportFinancialReport(reader,id,{...q,breakdown:"category",center:"A"},"xlsx");
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(file.bytes.buffer);
+  const sheet = book.worksheets[0];
+  assert.equal(sheet.getCell("A5").value,"Category / cost centre");
+  assert.equal(sheet.lastRow?.getCell(4).value,150);
+  assert.equal(saveReportingAccounts(admin,id,{revision:2,changes:[changes[0]]}),3);
+  assert.deepEqual(read().centerRules,centers);
+  db().prepare("DELETE FROM module_tools WHERE domain_id=? AND tool_id='finance-reports'").run(id);
+  assert.throws(()=>read(),/unavailable/);
+  assert.throws(()=>saveReportingAccounts(admin,id,{...update,revision:3}),/unavailable/);
+});
+
+test("Executive dashboard uses signed budgets, keeps budget-only lines and withholds incomplete variances", async () => {
+  const owner = account("dashboard-owner","function_owner"), member = account("dashboard-member");
+  const outsider = account("dashboard-outsider");
+  const {id} = createDomain(owner,"Dashboard");
+  installFinance(owner,id);
+  setDomainMember(owner,id,member.id,"user");
+  importLedger(owner,id,"expenses.csv",[
+    ledgerHeaders.join(","),
+    "OLD,2025-12,Travel,A,Travel,150,0","OLD,2025-12,Bank,A,Bank,0,150",
+    "J1,2026-01,Travel,A,Travel,200,0","J1,2026-01,Bank,A,Bank,0,200",
+    "J2,2026-01,Travel,B,Travel,50,0","J2,2026-01,Bank,B,Bank,0,50",
+    "J3,2026-01,Travel,A,Refund,0,20","J3,2026-01,Bank,A,Bank,20,0",
+  ].join("\n"));
+  const approve = (label:string,lines:string[]) => {
+    const version = createFinanceVersion(owner,id,"budget",label,["period,account,cost_center,amount",...lines].join("\n"));
+    submitFinanceVersion(owner,id,version.id);
+    approveFinanceVersion(owner,id,version.id);
+  };
+  approve("Initial",["2025-12,Travel,A,160"]);
+  signClose(owner,id,"2025-12","Checked expenses");
+  approve("Revised",["2025-12,Travel,A,999","2026-01,Travel,A,0","2026-01,Training,C,40","2026-02,Training,C,10"]);
+  // The open month must pick the last approval even if both timestamps coincide.
+  db().prepare("UPDATE finance_versions SET approved_at = ? WHERE domain_id = ? AND status = 'approved'")
+    .run("2026-01-01T00:00:00.000Z",id);
+  createFinanceVersion(owner,id,"budget","Unapproved","period,account,cost_center,amount\n2026-01,Other,D,99");
+  const q = {report:"dashboard",start:"2026-01",period:"2026-01"};
+  const read = (extra={})=>financialReport(member,id,{...q,...extra});
+  assert.match(read().issues[0],/Training/);
+  assert.deepEqual(read().centers,["A","B","C"]);
+  assert.doesNotMatch(JSON.stringify(read()),/Unapproved|Other/);
+  saveReportingAccounts(owner,id,{revision:0,changes:["Travel","Training","Bank"].map(account=>({
+    account,label:"",category:account==="Bank"?"cash":"expense",group:"",subgroup:"",activity:"",
+  })),centers:[{center:"C",division:"West",team:"",label:"Training team"}]});
+  const report = read(), trend = report.trend!;
+  assert.equal(trend.length,6);
+  assert.equal(trend[0].period,"2025-08");
+  assert.deepEqual(trend[0].values,[null,null,null]);
+  assert.equal(trend[4].signed,true);
+  assert.deepEqual(trend[4].values,[15000,16000,-1000]);
+  assert.equal(trend[5].unbudgeted,1);
+  assert.deepEqual(trend[5].values,[23000,4000,null]);
+  assert.deepEqual(report.rows.at(-1)?.values,trend[5].values);
+  assert.deepEqual(read({center:"A"}).rows.at(-1)?.values,[18000,0,18000]);
+  assert.deepEqual(read({center:"B"}).rows.at(-1)?.values,[5000,null,null]);
+  assert.deepEqual(read({center:"C"}).rows.at(-1)?.values,[0,4000,-4000]);
+  assert.deepEqual(read({breakdown:"category"}).rows.at(-1)?.values,trend[5].values);
+  assert.deepEqual(read({start:"2026-02",period:"2026-02"}).rows.at(-1)?.values,[null,1000,null]);
+  assert.throws(()=>read({start:"2025-12"}),/Check/);
+  assert.throws(()=>financialReport(outsider,id,q),/unavailable/);
+  await assert.rejects(exportFinancialReport(outsider,id,q,"xlsx"),/unavailable/);
+  const file = await exportFinancialReport(member,id,q,"xlsx");
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(file.bytes.buffer);
+  const sheet = book.worksheets[0];
+  assert.equal(sheet.lastRow?.getCell(4).value,"—");
+  assert.equal(sheet.getRow(sheet.rowCount-1).getCell(3).value,160);
+  assert.equal(sheet.getRow(sheet.rowCount-1).getCell(4).value,-10);
 });

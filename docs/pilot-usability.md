@@ -4,7 +4,7 @@ Use this guide with prospective HR process owners, employees, managers, and HR r
 
 ## Prepare one session
 
-1. Use an isolated database and provision individual owner, employee, manager, and HR accounts using the [README](../README.md#provision-individual-accounts). Keep the research server bound to loopback.
+1. Use an isolated database and provision individual owner, employee, manager, and HR accounts using the [account setup guide](guide/setup.md#provision-individual-accounts). Keep the research server bound to loopback.
 2. Give the participant a goal, not UI instructions. Ask them to think aloud. Have an observer record steps and moments of uncertainty without recording submitted answers or shared notes.
 3. Have each participant sign in with their own account when the task reaches their role. Reset to a fresh isolated database for the next independent participant, or clearly mark repeated runs so they are not counted as new people.
 4. Let participants use their usual device and input method. Include a narrow screen and keyboard-only run in the round.
@@ -31,7 +31,7 @@ Create one row per participant and task. Use a random session code; do not write
 | Session code | Role and task | Started? | Completed without help? | Needed a hint? | Time to finish | Where they stopped or hesitated |
 | --- | --- | --- | --- | --- | --- | --- |
 
-**Started** means the participant has heard the task goal and begins trying it in Workshape. **Completed without help** means they reach the task's completion evidence before a facilitator gives a hint. Record a hint as assisted even if the participant later finishes. Count every started task, including abandoned tasks. For each task, calculate `unassisted completions / starts`; report the numerator and denominator alongside the percentage. Compare the same task and participant type across rounds. With small pilot groups, inspect individual observations instead of treating a percentage as a product-wide result.
+**Started** means the participant has heard the task goal and begins trying it in Daywide. **Completed without help** means they reach the task's completion evidence before a facilitator gives a hint. Record a hint as assisted even if the participant later finishes. Count every started task, including abandoned tasks. For each task, calculate `unassisted completions / starts`; report the numerator and denominator alongside the percentage. Compare the same task and participant type across rounds. With small pilot groups, inspect individual observations instead of treating a percentage as a product-wide result.
 
 The Management page reports **submitted requests** and **decisions recorded**, with small monthly groups suppressed. Those are workflow counts, not form-start or usability completion rates. Do not divide decisions in one month by submissions in that month: the decisions can belong to requests from earlier months. The observation worksheet measures whether people could complete their assigned task. Add automated attempt tracking only after defining retention, consent, repeat-visit handling, and access to the resulting data.
 

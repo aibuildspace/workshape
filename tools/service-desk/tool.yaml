@@ -1,0 +1,69 @@
+schema_version: 1
+id: service-desk
+version: 2
+name: Service desk
+kind: service_desk
+description: Triage your incidents and requests by urgency, status and who needs to act.
+template:
+  description: Open your department’s service cases in one queue. New intake uses the separately published Service requests form.
+  suggested_department: Operations
+objects:
+  service-cases:
+    id: service-cases
+    kind: service_cases
+    name: Service cases
+    description: Incidents and requests visible only to their participants
+table_bindings:
+  adapter: service-desk.sqlite.v1
+  operational:
+    - processes
+    - process_versions
+    - service_routes
+    - cases
+    - case_events
+    - team_handoffs
+  dbt_models: []
+  dbt_usage: none
+access_policy: service.participants.v1
+role_assignment: existing_policy
+access_summary: Department members see only their own requests and cases they handle. Only the current assignee can act.
+roles:
+  member:
+    name: Department member
+    description: Open the desk for this department.
+  participant:
+    name: Case participant
+    description: View your cases and act on your current assignments.
+forms:
+  request:
+    title: Report an incident or request a service
+    implementation: service.request
+    contract: service.intake.v1
+    audience: signed_in
+  respond:
+    title: Handle a case
+    implementation: service.respond
+    contract: service.decision.v1
+    audience: assigned_participant
+  followup:
+    title: Review a follow-up action for an assigned incident
+    implementation: service.followup
+    contract: service.followup.v1
+    audience: assigned_participant
+views:
+  workspace:
+    title: Service desk
+    implementation: service.workspace
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: service.transitions.v1
+  states:
+    service_assigned: Assigned
+    in_progress: In progress
+    needs_information: Needs information
+    resolved: Resolved
+    closed: Closed
+  summary: Use published routing and the original case history. Start work, ask for details, resolve or close.
+defaults: {}

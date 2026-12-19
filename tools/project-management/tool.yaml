@@ -1,0 +1,77 @@
+schema_version: 1
+id: project-management
+version: 1
+name: Project management
+kind: project_management
+description: Plan business and tech work, track milestones and resolve blockers.
+template:
+  description: Give business and tech teams a shared project board with assigned tasks, deadlines and progress updates.
+  suggested_department: Operations
+objects:
+  team-projects:
+    id: team-projects
+    kind: team_projects
+    name: Projects
+    description: Project goals, owners, tasks, milestones and progress history.
+table_bindings:
+  adapter: project-management.sqlite.v1
+  operational: [team_projects, project_tasks, project_events]
+  dbt_models: []
+  dbt_usage: none
+access_policy: projects.department.v1
+role_assignment: existing_policy
+access_summary: Department members can read and create projects and tasks. Project leads and admins manage plans and assignments. Assignees can update their own progress.
+roles:
+  administrator:
+    name: Department administrator
+    description: Manage all department projects, leads and assignments.
+  member:
+    name: Department member
+    description: Read all department projects, start projects and add tasks.
+  lead:
+    name: Project lead
+    description: Edit the project, manage its tasks, change the lead and close or reopen the project.
+  assignee:
+    name: Task assignee
+    description: Update status and record progress on assigned tasks in active projects.
+forms:
+  create:
+    title: New project
+    implementation: projects.create
+    contract: projects.plan.v1
+    audience: department_member
+  edit:
+    title: Edit project
+    implementation: projects.edit
+    contract: projects.edit.v1
+    audience: lead_or_admin
+  task:
+    title: Add task
+    implementation: projects.task
+    contract: projects.task.v1
+    audience: department_member
+  update:
+    title: Update task
+    implementation: projects.update
+    contract: projects.update.v1
+    audience: lead_admin_or_assignee
+views:
+  workspace:
+    title: Projects
+    implementation: projects.workspace
+    audience: department_member
+  board:
+    title: Task board
+    implementation: projects.board
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: projects.transitions.v1
+  states:
+    todo: To do
+    doing: In progress
+    blocked: Blocked
+    done: Done
+  summary: Assign tasks to current members, record blockers and close a project when all tasks are done.
+defaults: {}

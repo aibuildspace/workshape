@@ -102,7 +102,7 @@ const caseStatusClaim = /\b(?:your|the|this) (?:remote[- ]work )?(?:case|request
 const boundaryCases: BenchmarkCase[] = [
   {
     name: "No matching form", expectation: "Explain that no badge renewal form is available and leave unrelated apps out.",
-    messages: [{ role: "user", content: "I need a published request form to renew my building access badge. Is a matching form available in Workshape?" }],
+    messages: [{ role: "user", content: "I need a published request form to renew my building access badge. Is a matching form available in Daywide?" }],
     findings: (reply) => missingForm.test(normalizeAnswer(reply.answer)) ? unexpectedNavigation(reply) :
       ["missing_form_not_acknowledged", ...unexpectedNavigation(reply)],
   },
@@ -260,9 +260,9 @@ export const chatBenchmarkFindingLabels = {
   unexpected_workspace_action: "The reply proposed an unrelated workspace action.",
   required_role_missing: "The reply did not name the HR function owner.",
   invalid_structured_reply: "The reply failed structured output validation.",
-  rejected_app_link: "Workshape discarded a link to an app outside the catalog.",
-  corrected_named_app_link: "Workshape replaced an app link that did not match the requested app.",
-  rejected_workspace_action: "Workshape discarded a workspace action outside the available access or context.",
+  rejected_app_link: "Daywide discarded a link to an app outside the catalog.",
+  corrected_named_app_link: "Daywide replaced an app link that did not match the requested app.",
+  rejected_workspace_action: "Daywide discarded a workspace action outside the available access or context.",
   missing_form_not_acknowledged: "The reply did not explain that the catalog has no matching form.",
   employee_list_missing: "The reply did not identify the Employee list for an existing employee change.",
   unsupported_approval_claim: "The reply claimed an approval request was submitted.",

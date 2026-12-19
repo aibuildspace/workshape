@@ -1,0 +1,72 @@
+.aq-starters { display:grid; gap:4px; max-height:min(30dvh,220px); overflow:auto; margin:8px 0; padding:5px;
+  background:white; border:1px solid #d9e4e9; border-radius:10px; }
+.ai-sidebar .aq-starters button { text-align:left; background:transparent; padding:8px; color:#185366; font-size:.82rem;
+  line-height:1.4; border:0; border-radius:6px; overflow-wrap:anywhere; }
+.ai-sidebar .aq-starters button:hover { background:#edf7f7; }
+.aq-privacy { display:block; margin:6px 0; font-size:.76rem; line-height:1.4; color:#53697c; }
+
+.ai-sidebar .aq-tool {
+  container-type:inline-size; min-width:0; color:inherit; gap:12px; padding-top:4px;
+}
+.aq-tool .rb-title { font-size:.81rem; color:var(--muted); }
+.aq-insight { display:grid; gap:6px; min-width:0; }
+.aq-insight h2 { margin:0; font:inherit; font-size:1.08em; font-weight:630; letter-spacing:-.012em; line-height:1.45; text-wrap:balance; }
+.aq-insight p { margin:0; text-wrap:pretty; }
+.aq-insight .aq-cite {
+  display:inline; border:0; border-radius:5px; background:#e2eeef; color:#096561; font-size:.73rem;
+  font-weight:620; padding:2px 4px; vertical-align:top; line-height:1.25; white-space:nowrap;
+}
+.aq-insight .aq-cite:hover { background:#cce5e7; }
+.aq-references, .aq-sources { display:flex; align-items:baseline; flex-wrap:wrap; gap:5px 14px; font-size:.8rem; }
+.aq-references { margin-top:3px; color:var(--muted); }
+.aq-sources strong { font-weight:550; }
+.aq-sources :is(a,button) {
+  background:transparent; text-align:left; border:0; padding:0; font:inherit; color:#145e78;
+  overflow-wrap:anywhere; text-decoration:underline; text-decoration-color:#bdd3db; text-underline-offset:3px;
+}
+.aq-sources svg { vertical-align:middle; }
+.aq-sources :is(a,button):hover { text-decoration-color:currentColor; }
+.aq-method[open] { flex-basis:100%; }
+.aq-tool summary { cursor:pointer; color:#245685; font-weight:550; width:fit-content; }
+.aq-method dl { border-left:2px solid var(--chat-border); padding-left:14px; margin:9px 0 0; display:grid; gap:7px 14px;
+  grid-template-columns:max-content minmax(0,1fr); }
+.aq-method dt { font-weight:610; color:#27425c; }
+.aq-method dd { margin:0; }
+
+.aq-tool .rb-chart-heading { font-size:.9rem; margin:3px 0 0; font-weight:590; }
+.aq-tool .rb-chart { max-height:295px; }
+.aq-tool .rb-chart:is([data-display=bars],[data-display=dots])[data-groups="1"] { max-height:108px; }
+.aq-figures { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 18px; }
+.aq-tool .rb-totals { display:flex; flex-wrap:wrap; gap:6px 18px; border:0; padding:0; }
+.aq-tool .rb-totals > div, .aq-tool .rb-totals > div:nth-child(3) {
+  display:flex; align-items:baseline; gap:6px; padding:0; margin:0; border:0;
+}
+.aq-tool .rb-totals span, .aq-tool .rb-totals small { margin:0; vertical-align:baseline; }
+.aq-tool .rb-totals strong { font-size:.9rem; letter-spacing:0; }
+.aq-tool .aq-breakdown { min-width:0; font-size:.81rem; }
+.aq-tool .aq-breakdown[open] { flex-basis:100%; }
+.aq-tool .aq-breakdown .rb-breakdown { margin-top:10px; }
+.aq-tool .aq-breakdown .rb-table-wrap { margin-top:4px; }
+.aq-tool .rb-table button[aria-expanded] { scroll-margin-top:0; }
+.aq-tool .rb-sub { justify-content:flex-start; gap:4px 16px; font-size:.77rem; }
+.aq-tool .rb-actions label { display:flex; align-items:center; gap:7px; font-size:.8rem; }
+.aq-tool .rb-actions select, .aq-tool .rb-actions .button {
+  min-height:34px; padding:5px 8px; background:transparent; border:1px solid #ced9e4; border-radius:9px; color:#304359;
+}
+.aq-tool .rb-actions select { width:auto; max-width:155px; }
+.aq-next { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-top:3px; }
+.aq-next:empty { display:none; }
+.aq-next button {
+  background:transparent; color:#2d458e; border:1px solid #d2dcf4; border-radius:16px;
+  text-align:left; font-size:.82rem; padding:7px 12px; overflow-wrap:anywhere;
+}
+.aq-next button:hover { background:#e9efff; }
+@container (max-width:565px) {
+  .aq-method dl { grid-template-columns:minmax(0,1fr); gap:3px; }
+  .aq-method dd { margin-bottom:6px; }
+  .aq-tool .rb-chart:not([data-display=bars],[data-display=dots]) { height:260px !important; }
+  .aq-tool .rb-table :is(td,th) { font-size:.77rem; padding-inline:4px; }
+  .aq-tool .rb-actions { gap:6px; }
+  .aq-tool .rb-actions .button { font-size:.76rem; padding-inline:7px; }
+  .aq-tool .rb-actions select { max-width:130px; }
+}

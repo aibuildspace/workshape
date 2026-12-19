@@ -7,7 +7,7 @@ import { answerProcessQuestion, assignDraftQuestion, revokeDraftQuestionAssignme
 import { appRegisterHref, appRegisterResourceHref, type AppRegisterOrigin, type AppRegisterSelection } from "@/lib/app-register";
 import { withDepartmentContext, type DepartmentSearch } from "@/lib/department-navigation";
 import { aiReviewReasons, appDraftGuidance, type AppDraftGuidance } from "@/lib/ai-activity-types";
-import { aiDraftSchema, definitionSchema, draftChanges, fieldTypes, needsHr, normalizeDraft, processFileSchema, ruleLabel, type Draft, type EditorInput } from "@/lib/process";
+import { aiDraftSchema, definitionSchema, draftChanges, fieldTypes, needsHr, normalizeDraft, processFileSchema, ruleLabel, serviceFields, type Draft, type EditorInput } from "@/lib/process";
 import { draftFromTemplate, processTemplates } from "@/lib/process-templates";
 import { ProcessPreview } from "./process-preview";
 import { RequestFields } from "./request-fields";
@@ -34,8 +34,9 @@ function formatEditorTimestamp(value: string) {
     timeZone: "Australia/Sydney" }).format(new Date(value));
 }
 
-export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publishedVersion, published, hasSavedChanges = false, initialNotice = "",
+export function ProcessEditor({ initial, accounts, service, canPublish, aiAvailable, publishedVersion, published, hasSavedChanges = false, initialNotice = "",
   ownershipEvents, questionHistory, questionAssignments, initialStartMode = "blank", initialTemplate = null, initialDomainId = null, departmentName, returnTo }: {
+  service?: { members: Account[]; canChoose: boolean; published: { responderId: string; backupId: string } | null };
   initial: EditorInput; accounts: Account[]; canPublish: boolean; aiAvailable: boolean; publishedVersion: number | null;
   published?: PublishedDraft; hasSavedChanges?: boolean; initialNotice?: string;
   ownershipEvents: { id: number; fromName: string | null; toName: string; changedBy: string; when: string }[];
@@ -95,6 +96,11 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   const hrSample = rule && sampleChoices.find((choice) => needsHr(draft, { [rule.field]: choice }));
   const managerSample = rule && sampleChoices.find((choice) => !needsHr(draft, { [rule.field]: choice }));
   const hrName = accounts.find((account) => account.id === input.hrReviewerId)?.name ?? "";
+  const responder = service?.members.find((person) => person.id === input.responderId);
+  const backup = service?.members.find((person) => person.id === input.backupId);
+  const servicePath = `${responder?.name || "The selected responder"} receives new incidents and service requests directly. ` +
+    (backup ? `${backup.name} handles new cases when the primary responder is the requester or has left the department.` :
+      "Without a backup, the responder cannot submit to this form.");
   const ownerName = accounts.find((account) => account.id === input.ownerId)?.name;
   const busy = saving || generating || resolvingIndex !== null;
   const unsaved = savedDraft !== JSON.stringify(input);
@@ -104,7 +110,10 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   const setupSteps = [
     { id: "process-details", label: "Details", issues: definitionIssues.filter(({ path }) => path[0] === "name" || path[0] === "purpose").map(({ message }) => message) },
     { id: "intake-fields", label: "Form questions", issues: definitionIssues.filter(({ path }) => path[0] === "fields").map(({ message }) => message) },
-    { id: "decision-path", label: "Reviewers", issues: [
+    { id: "decision-path", label: service ? "Responders" : "Reviewers", issues: [
+      ...(service && !service.canChoose ? ["Ask the function owner to review department routing."] : []),
+      ...(service?.canChoose && !responder ? ["Choose a department responder."] : []),
+      ...(service && input.backupId && (!backup || backup.id === responder?.id) ? ["Choose a different backup responder or clear it."] : []),
       ...definitionIssues.filter(({ path }) => path[0] === "escalation").map(({ message }) => message),
       ...(rule && !input.hrReviewerId ? ["Assign an HR reviewer for exceptions."] : []),
     ] },
@@ -117,6 +126,8 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   const alreadyPublished = Boolean(version && !savedChanges && !unsaved);
   const changes = baseline ? [
     ...draftChanges(baseline.definition, cleanDraft),
+    ...(service?.published && (service.published.responderId !== input.responderId || service.published.backupId !== input.backupId)
+      ? ["Changed service responders"] : []),
     ...((ownerName ?? null) !== baseline.ownerName ? [`Form owner is now ${ownerName}`] : []),
     ...((hrName || null) !== baseline.hrReviewerName ? [hrName ? `HR reviewer is now ${hrName}` : "Removed the HR reviewer"] : []),
   ] : [];
@@ -219,7 +230,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
     const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `${(draft.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "process")}.workshape.json`;
+    anchor.download = `${(draft.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "process")}.daywide.json`;
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
@@ -227,13 +238,17 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
   async function importDefinition(file: File | undefined) {
     if (!file) return;
     if (file.size > 256_000) {
-      report("Choose a Workshape JSON definition smaller than 256 KB.");
+      report("Choose a Daywide JSON definition smaller than 256 KB.");
       return;
     }
     try {
       const parsed = processFileSchema.safeParse(JSON.parse(await file.text()));
       if (!parsed.success) {
-        report("This file is not a valid Workshape process definition. Check the file and try again.");
+        report("This file is not a valid Daywide process definition. Check the file and try again.");
+        return;
+      }
+      if (Boolean(parsed.data.definition.service) !== Boolean(draft.service)) {
+        report("Import a service form into a Service requests draft and an approval form into an approval draft.");
         return;
       }
       if ((draft.name || draft.purpose || draft.fields.length) &&
@@ -245,7 +260,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
       setError("");
       setNotice("Definition imported.");
     } catch {
-      report("Could not read this JSON file. Choose a Workshape process definition and try again.");
+      report("Could not read this JSON file. Choose a Daywide process definition and try again.");
     }
   }
 
@@ -441,7 +456,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
         {!input.id && <section className="editor-section" aria-label="Starting point">
           <div className="editor-source">
             {showStartOptions ? <h2>Starting point</h2> :
-              <p>{processTemplates.find((template) => template.id === selectedTemplate)?.title ?? { template: "Templates", blank: "Blank form", import: "Workshape file", ai: "AI draft" }[startMode]}</p>}
+              <p>{processTemplates.find((template) => template.id === selectedTemplate)?.title ?? { template: "Templates", blank: "Blank form", import: "Daywide file", ai: "AI draft" }[startMode]}</p>}
             <button type="button" className="button button-text" aria-expanded={showStartOptions} aria-controls="draft-source-options"
               onClick={() => setShowStartOptions(!showStartOptions)}>{showStartOptions ? "Hide options" : "Change starting point"}</button>
           </div>
@@ -452,7 +467,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
                 .map(([mode, label]) => <button key={mode} type="button"
                   aria-pressed={startMode === mode} disabled={busy} onClick={() => chooseStartMode(mode)}>{label}</button>)}
             </div>
-            {startMode === "template" && <ul className="template-list">{processTemplates.map((template) => <li key={template.id}>
+            {startMode === "template" && <ul className="template-list">{processTemplates.filter((item) => !item.draft.service).map((template) => <li key={template.id}>
               <button type="button" disabled={busy || selectedTemplate === template.id} onClick={() => useTemplate(template.id)}>
                 <span><strong>{template.title}</strong><small>{template.route}</small></span>
                 <span className="template-action">{selectedTemplate === template.id ? "Selected" : "Use template"}</span>
@@ -461,8 +476,8 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
           </div>
         </section>}
         {(input.id || startMode === "import") && <details id="import-process" className="editor-section editor-ai" open={!input.id}>
-          <summary>Import a Workshape form</summary>
-          <label>Workshape JSON file
+          <summary>Import a Daywide form</summary>
+          <label>Daywide JSON file
             <input type="file" accept=".json,application/json" onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
@@ -470,7 +485,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
             }} disabled={busy} />
           </label>
         </details>}
-        {aiAvailable && (input.id || startMode === "ai") && <details className="editor-section editor-ai" open={!input.id}>
+        {!service && aiAvailable && (input.id || startMode === "ai") && <details className="editor-section editor-ai" open={!input.id}>
           <summary>Draft with AI</summary>
           <form className="stack" onSubmit={generate}>
             <label>What should people be able to request?
@@ -514,11 +529,17 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
             <div className="section-heading"><h2>Form questions</h2><button type="button" className="button button-secondary"
               onClick={addField} disabled={draft.fields.length >= 20}>Add question</button></div>
             {!draft.fields.length && <p className="muted">Add the questions employees will answer.</p>}
-            {draft.fields.length > 0 && <div className="editor-field-row editor-field-columns" aria-hidden="true">
+            {draft.fields.length > 0 && !service && <div className="editor-field-row editor-field-columns" aria-hidden="true">
               <span>Field label</span><span>Type</span><span>Required</span><span />
             </div>}
             <div className="editor-field-list">
-              {draft.fields.map((field, index) => <fieldset className="field-card" key={field.key}>
+              {draft.fields.map((field, index) => service && serviceFields.some((item) => item.key === field.key) ?
+                <div className="field-card" key={field.key}>
+                  <label>{field.key === "summary" ? "Summary" : field.key === "request_type" ? "Request type" : "Urgency"} label
+                    <input value={field.label} maxLength={120} onChange={(event) => changeField(field.key, { label: event.target.value })} />
+                  </label>
+                  <small className="muted">Required for the work queue · {field.options.join(", ") || "Short text"}</small>
+                </div> : <fieldset className={service ? "field-card service-field" : "field-card"} key={field.key}>
                 <legend className="sr-only">Field {index + 1}</legend>
                 <div className="editor-field-row">
                   <label><span className="editor-field-label">Label</span><input value={field.label} maxLength={120} onChange={(event) => changeField(field.key, { label: event.target.value })} /></label>
@@ -536,8 +557,24 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
             </div>
           </section>
           <section id="decision-path" className="editor-section" tabIndex={-1}>
-            <h2>Who reviews requests?</h2>
-            <div className="stack">
+            <h2>{service ? "Who handles service requests?" : "Who reviews requests?"}</h2>
+            {service && !service.canChoose ? <p className="muted">The function owner can set responders. You can still edit the form questions.</p> : service ? <div className="stack">
+              <p className="field-hint">Anyone signed in can submit. Only the requester and assigned responder can read each case.</p>
+              <label>Department responder<select value={input.responderId ?? ""} onChange={(event) => {
+                setInput({ ...input, responderId: event.target.value });
+                setPreviewView("routing");
+              }}>
+                <option value="">Choose a member</option>
+                {input.responderId && !responder && <option value={input.responderId}>Former member · choose a replacement</option>}
+                {service.members.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+              </select></label>
+              <label>Backup responder<select value={input.backupId ?? ""} onChange={(event) => setInput({ ...input, backupId: event.target.value })}>
+                <option value="">No backup</option>
+                {input.backupId && !backup && <option value={input.backupId}>Former member · choose a replacement</option>}
+                {service.members.map((person) => <option key={person.id} value={person.id} disabled={person.id === input.responderId}>{person.name}</option>)}
+              </select></label>
+              <p className="field-hint">{responder ? servicePath : "Choose a current department member. Add members in Department settings."}</p>
+            </div> : <div className="stack">
               <fieldset className="workflow-mode"><legend>After manager approval</legend><div className="workflow-options">
                 <label className="workflow-option"><input type="radio" name="workflow-mode"
                   checked={!rule} onChange={() => { setDraft({ ...draft, escalation: null }); setPreviewView("routing"); }} />
@@ -564,7 +601,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
                 <label>HR reviewer<select value={input.hrReviewerId} onChange={(event) => setInput({ ...input, hrReviewerId: event.target.value })}>
                   <option value="">Assign a reviewer</option>{accounts.map((account) => <option value={account.id} key={account.id}>{account.name}</option>)}</select></label>
               </>}
-            </div>
+            </div>}
           </section>
         </fieldset>
         {(input.questions.length > 0 || resolutions.length > 0) && <section id="draft-questions" className="editor-section editor-questions" tabIndex={-1}>
@@ -629,7 +666,7 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
             <button type="button" className="button button-text" disabled={!hrSample}
               onClick={() => tryRoute(hrSample)}>HR exception</button>
           </div>}
-          {previewView === "routing" ? <ProcessPreview draft={draft} hrName={hrName} /> :
+          {previewView === "routing" ? <ProcessPreview draft={draft} hrName={hrName} servicePath={servicePath} /> :
             draft.fields.length ? <div className="stack">
               <RequestFields fields={draft.fields} values={samples}
                 onValueChange={(key, value) => setSamples((current) => ({ ...current, [key]: value }))} />
@@ -671,8 +708,8 @@ export function ProcessEditor({ initial, accounts, canPublish, aiAvailable, publ
           <ul>{changes.map((change, index) => <li key={index}>{change}</li>)}</ul>
         </div>}
         {!alreadyPublished && publishReady && <div className="publish-dialog-section">
-          <h3>Approval path</h3>
-          <p>{rule ? `The manager reviews first. When ${ruleLabel(cleanDraft)}, an approved request goes to ${hrName} for the final decision.` :
+          <h3>{service ? "Service routing" : "Approval path"}</h3>
+          <p>{service ? servicePath : rule ? `The manager reviews first. When ${ruleLabel(cleanDraft)}, an approved request goes to ${hrName} for the final decision.` :
             "The requester’s manager makes the final decision."}</p>
         </div>}
         {error && reviewingPublish && <p ref={errorRef} tabIndex={-1} className="notice error" role="alert">{error}</p>}

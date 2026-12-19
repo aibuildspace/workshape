@@ -1,11 +1,11 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import { accountById } from "@/lib/accounts";
 import { allowsMcpOrigin, resourceMetadataPath, resourceUrl, verifyMcpToken } from "@/lib/mcp-auth";
-import { mcpInstructions, mcpServerInfo, registerWorkshapeTools } from "@/lib/mcp-tools";
+import { mcpInstructions, mcpServerInfo, registerWorkspaceTools } from "@/lib/mcp-tools";
 
 export const runtime = "nodejs";
 
-const handler = createMcpHandler((server) => registerWorkshapeTools(server, (context) => {
+const handler = createMcpHandler((server) => registerWorkspaceTools(server, (context) => {
   const actorId = context.http?.authInfo?.extra?.actorId;
   return typeof actorId === "string" ? accountById(actorId) : undefined;
 }), { serverInfo: mcpServerInfo, instructions: mcpInstructions });

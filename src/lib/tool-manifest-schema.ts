@@ -157,8 +157,8 @@ export function validateToolManifest(raw: unknown): ToolManifest {
 
 export const financeBundleSchema = z.object({ schema_version: z.literal(1), id: z.literal("finance-suite"),
   version: z.number().int().positive().max(1_000_000), name, description, suggested_department: name,
-  tool_ids: z.tuple([z.literal("finance-actuals"), z.literal("finance-planner"), z.literal("finance-forecast"), z.literal("finance-spend-tool"), z.literal("finance-close")]),
-  object_ids: z.tuple([z.literal("finance-ledger"), z.literal("finance-budgets"), z.literal("finance-spend"), z.literal("finance-reviews")]),
+  tool_ids: z.tuple([z.literal("finance-actuals"), z.literal("finance-planner"), z.literal("finance-forecast"), z.literal("finance-spend-tool"), z.literal("finance-close"), z.literal("finance-reports")]),
+  object_ids: z.tuple([z.literal("finance-ledger"), z.literal("finance-budgets"), z.literal("finance-spend"), z.literal("finance-reviews"), z.literal("finance-dashboard")]),
   tool_names: name, object_names: name,
 }).strict();
 export type ToolBundle = z.infer<typeof financeBundleSchema>;

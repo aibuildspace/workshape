@@ -1,4 +1,4 @@
-# Workshape UI review
+# Daywide UI review
 
 The review used synthetic records and the local owner, employee, manager, and HR profiles. It covered sign-in, Home, Work, case review, the app register and editor, intake, department navigation and dialogs, process maps and landscape, the Library, Agents, team tools, Finance, Tables, Permissions, Administration, AI activity, and Management.
 
@@ -14,14 +14,14 @@ The review used synthetic records and the local owner, employee, manager, and HR
 | The map toolbar used a generic approval label. An approved map with local edits looked like an approved map with a newer saved draft. | Label approval for AI context. Distinguish local edits from a newer saved draft, show progress while saving or approving, and name the field when a process or box label is too short. |
 | An AI proposal showed a replacement map, leaving the editor to work out which boxes, links, and questions it would change. | Compare against the current draft. Show additions, edits, and removals with current and proposed values, keep unresolved questions in view, and offer the full proposed process for inspection. Applying, saving, and approval are separate actions. |
 | The canvas opened first on phones, where labels and links were small and several edits required opening the diagram. | Open process maps in Text view at 640 px or below. List steps in flow order with owners, outgoing links, and controls for adding and editing boxes. Keep Canvas available with the same draft and restore its zoom and pan when switching back. |
-| Ask Workshape displayed catalog responses in the chat when the AI provider was unavailable, including for questions unrelated to the catalog. | Use the AI provider for chat, even with an empty catalog. Show setup guidance when the provider is missing and keep a failed question available to retry. Keep Apps browsing available through a direct link. |
+| Ask Daywide displayed catalog responses in the chat when the AI provider was unavailable, including for questions unrelated to the catalog. | Use the AI provider for chat, even with an empty catalog. Show setup guidance when the provider is missing and keep a failed question available to retry. Keep Apps browsing available through a direct link. |
 
 ## Verification
 
 - Reviewed 58 page states at both 1,440 px and 320 px in Chromium. Checked for page overflow at both sizes and ran automated accessibility scans at 320 px.
 - Exercised the box chooser with pointer, keyboard, and emulated touch. Checked inserting before and after, renaming, drag and keyboard movement, undo and redo, inline link validation, saving, reopening, and owner approval.
 - Submitted a synthetic employee request and approved it as the assigned manager. Verified that unrelated users were denied access to private cases, maps, and administration.
-- Repeated the whiteboard, landscape, and employee-to-manager workflows in Firefox. Confirmed the running local Workshape server serves the updated stylesheet.
+- Repeated the whiteboard, landscape, and employee-to-manager workflows in Firefox. Confirmed the running local Daywide server serves the updated stylesheet.
 - Followed review findings to box settings, link conditions, missing connections, and questions in Chromium and a 320 px Firefox view. Checked recovery from an invalid name, saved versus approved state, and member and stale-revision approval rejection.
 - Used a synthetic loopback provider to check proposal success, invalid output, and provider failure. Exercised comparison, dismissal, explicit apply, undo and redo, draft saving, and department and revision checks in Chromium and a 320 px Firefox view.
 - Tested touch editing in the phone Text view and keyboard navigation at 320 px. Checked edits across both views, zoom restoration, Review links, duplicate-link recovery, draft save and reload, and approval boundaries.
@@ -83,7 +83,7 @@ The review used synthetic records and the local owner, employee, manager, and HR
 | Finding | Action taken |
 | --- | --- |
 | Revising a returned proposal opened a blank form for one obligation, even when the proposal had several. | Open the full proposal with its review feedback and original source. Save the edits as a new proposal for review and close the feedback for that revision. |
-| Saved obligations offered a download, and moving from a proposal to evidence made returning to the same item difficult. | Open the source in Workshape with the exact quote highlighted. Return keyboard focus to the proposal or record that opened the evidence. Keep the original download available. |
+| Saved obligations offered a download, and moving from a proposal to evidence made returning to the same item difficult. | Open the source in Daywide with the exact quote highlighted. Return keyboard focus to the proposal or record that opened the evidence. Keep the original download available. |
 
 - Checked upload, multi-obligation revision, quote matching and validation, approval, record evidence, and department access in Chromium and Firefox.
 - A synthetic provider returned a proposal with a trace. A simulated provider outage preserved the uploaded source and manual entry.

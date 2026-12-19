@@ -6,8 +6,8 @@ export function traceValidationMessage(row: AiActivity) {
   if (row.spans.some(({ kind, status }) => kind === "read_source" && status === "failed"))
     return "The source document could not be prepared. Check the file and your access.";
   if (row.spans.some(({ kind, status }) => kind === "check_evidence" && status === "failed"))
-    return "Workshape could not verify the response against its source evidence.";
-  return "The result failed Workshape’s output checks.";
+    return "Daywide could not verify the response against its source evidence.";
+  return "The result failed Daywide’s output checks.";
 }
 
 export function traceFailureTarget(spans: DisplaySpan[], category: AiActivity["errorCategory"]) {

@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Actor } from "./accounts";
-import { db, transaction } from "./db";
-import { filterDocumentList, type DocumentList } from "./team-views";
+import { db, joinOrStartTransaction, transaction } from "./db";
+import { filterDocumentList, teamViews, type DocumentList } from "./team-views";
+import { registerToolIds, type RegisterToolId } from "./tool-adapters";
 import { canManageDomain, canReadDomain, domainGrant, WorkflowError } from "./workflow";
 
 import { libraryToolManifest } from "./tool-manifests";
 
-type ToolId = "action-tracker" | "document-review" | "document-registry";
+type ToolId = keyof typeof teamViews;
 const unavailable = () => new WorkflowError("This tool or record is unavailable or you do not have access.", 404);
 
-function scope(actor: Actor, domainId: string, toolId: ToolId, manage = false) {
+export function teamToolScope(actor: Actor, domainId: string, toolId: ToolId, manage = false) {
   const domain = db().prepare("SELECT id, name FROM domains WHERE id = ?")
     .get(domainId) as { id: string; name: string } | undefined;
   if (!domain || !db().prepare("SELECT 1 FROM module_tools WHERE domain_id = ? AND tool_id = ?")
@@ -25,7 +26,7 @@ function documentScope(actor: Actor, domainId: string, manage = false) {
     AND tool_id IN ('document-review', 'document-registry') LIMIT 1`)
     .get(domainId) as { tool_id: "document-review" | "document-registry" } | undefined;
   if (!installed) throw unavailable();
-  return scope(actor, domainId, installed.tool_id, manage);
+  return teamToolScope(actor, domainId, installed.tool_id, manage);
 }
 
 export function workDate(date = new Date()) {
@@ -42,12 +43,14 @@ function reviewWindowEnd(today: string) {
 }
 
 export function teamToolCatalog(actor: Actor) {
+  const ids = Object.keys(teamViews);
   const rows = db().prepare(`SELECT mt.domain_id AS domainId, d.name AS domainName, t.id, t.name, t.description,
-    o.id AS objectId, o.name AS objectName FROM module_tools mt JOIN domains d ON d.id = mt.domain_id
+    o.id AS objectId, o.name AS objectName, o.description AS objectDescription
+    FROM module_tools mt JOIN domains d ON d.id = mt.domain_id
     JOIN tools t ON t.id = mt.tool_id JOIN tool_object_links link ON link.tool_id = t.id
-    JOIN objects o ON o.id = link.object_id WHERE t.id IN ('action-tracker', 'document-review', 'document-registry')
-    ORDER BY d.name, t.name`).all() as { domainId: string; domainName: string; id: ToolId;
-      name: string; description: string; objectId: string; objectName: string }[];
+    JOIN objects o ON o.id = link.object_id WHERE t.id IN (${ids.map(() => "?").join(", ")})
+    ORDER BY d.name, t.name`).all(...ids) as { domainId: string; domainName: string; id: ToolId;
+      name: string; description: string; objectId: string; objectName: string; objectDescription: string }[];
   return rows.filter((row) => canReadDomain(actor, row.domainId));
 }
 
@@ -84,7 +87,7 @@ export function listTeamWork(actor: Actor) {
     .map((item) => ({ ...item, overdue: item.reviewDueDate < today })) };
 }
 
-const actionInput = z.object({ title: z.string().trim().min(2).max(160),
+export const actionInput = z.object({ title: z.string().trim().min(2).max(160),
   details: z.string().trim().max(2000), assigneeId: z.uuid(), dueDate: z.iso.date().nullable() });
 function eligibleAssignee(domainId: string, userId: string) {
   return Boolean(db().prepare(`SELECT 1 FROM users u WHERE u.id = ? AND
@@ -92,11 +95,20 @@ function eligibleAssignee(domainId: string, userId: string) {
       WHERE m.domain_id = ? AND m.user_id = u.id))`).get(userId, domainId));
 }
 
-export function actionWorkspace(actor: Actor, domainId: string, actionId?: string) {
-  const domain = scope(actor, domainId, "action-tracker");
-  const people = actionId !== undefined && !domain.canManage ? [] : db().prepare(`SELECT u.id, u.name FROM users u WHERE u.role = 'function_owner' OR
+export function actionAssignees(actor: Actor, domainId: string) {
+  return teamAssignees(actor, domainId, "action-tracker");
+}
+
+export function teamAssignees(actor: Actor, domainId: string, tool: "action-tracker" | "project-management") {
+  teamToolScope(actor, domainId, tool);
+  return db().prepare(`SELECT u.id, u.name FROM users u WHERE u.role = 'function_owner' OR
     EXISTS (SELECT 1 FROM domain_memberships m WHERE m.domain_id = ? AND m.user_id = u.id)
     ORDER BY u.name`).all(domainId) as { id: string; name: string }[];
+}
+
+export function actionWorkspace(actor: Actor, domainId: string, actionId?: string) {
+  const domain = teamToolScope(actor, domainId, "action-tracker");
+  const people = actionId !== undefined && !domain.canManage ? [] : actionAssignees(actor, domainId);
   const rows = db().prepare(`SELECT a.id, a.title, a.details, a.assignee_id AS assigneeId, u.name AS assigneeName,
     a.due_date AS dueDate, a.status, a.revision, a.created_at AS createdAt, a.updated_at AS updatedAt
     FROM team_actions a JOIN users u ON u.id = a.assignee_id WHERE a.domain_id = ? AND (? IS NULL OR a.id = ?)
@@ -116,11 +128,11 @@ export function actionWorkspace(actor: Actor, domainId: string, actionId?: strin
 }
 
 export function createTeamAction(actor: Actor, domainId: string, raw: unknown) {
-  scope(actor, domainId, "action-tracker");
+  teamToolScope(actor, domainId, "action-tracker");
   const parsed = actionInput.safeParse(raw);
   if (!parsed.success) throw new WorkflowError("Enter a title, department assignee, and valid due date.");
-  if (!eligibleAssignee(domainId, parsed.data.assigneeId)) throw new WorkflowError("Choose a member of this department.");
-  return transaction(() => {
+  return joinOrStartTransaction(() => {
+    if (!eligibleAssignee(domainId, parsed.data.assigneeId)) throw new WorkflowError("Choose a member of this department.");
     const id = randomUUID();
     const at = new Date().toISOString();
     db().prepare(`INSERT INTO team_actions
@@ -134,7 +146,7 @@ export function createTeamAction(actor: Actor, domainId: string, raw: unknown) {
 }
 
 export function changeTeamAction(actor: Actor, domainId: string, raw: unknown) {
-  const domain = scope(actor, domainId, "action-tracker");
+  const domain = teamToolScope(actor, domainId, "action-tracker");
   const parsed = z.object({ id: z.uuid(), expectedRevision: z.number().int().positive(),
     operation: z.enum(["complete", "reopen", "assign"]), note: z.string().trim().max(2000),
     assigneeId: z.uuid().nullable() }).safeParse(raw);
@@ -165,6 +177,74 @@ export function changeTeamAction(actor: Actor, domainId: string, raw: unknown) {
         input.operation === "assign" ? "assigned" : input.operation === "complete" ? "completed" : "reopened",
         input.note, assigneeId, at);
     return { revision: current.revision + 1 };
+  });
+}
+
+export const registerEntrySchema = z.object({
+  title: z.string().trim().min(2).max(160), details: z.string().trim().max(2000),
+  person: z.string().trim().max(120), date: z.iso.date().nullable(),
+}).strict();
+export type RegisterEntry = z.infer<typeof registerEntrySchema>;
+type EntryStatus = "active" | "closed";
+
+export function registerScope(actor: Actor, domainId: string, toolId: RegisterToolId, manage = false) {
+  if (!z.uuid().safeParse(domainId).success || !registerToolIds.includes(toolId)) throw unavailable();
+  return teamToolScope(actor, domainId, toolId, manage);
+}
+
+export function registerWorkspace(actor: Actor, domainId: string, toolId: RegisterToolId) {
+  const domain = registerScope(actor, domainId, toolId);
+  const rows = db().prepare(`SELECT e.id, e.title, e.details, e.person, e.entry_date AS date, e.status, e.revision,
+    u.name AS createdBy, e.created_at AS createdAt FROM team_entries e JOIN users u ON u.id = e.created_by
+    WHERE e.domain_id = ? AND e.tool_id = ? ORDER BY e.created_at DESC, e.rowid DESC`).all(domainId, toolId) as
+    (RegisterEntry & { id: string; status: EntryStatus; revision: number; createdBy: string; createdAt: string })[];
+  const events = db().prepare(`SELECT ev.entry_id AS entryId, ev.status, ev.reason, ev.next_review_date AS nextReviewDate,
+    u.name AS actorName, ev.created_at AS createdAt
+    FROM team_entry_events ev JOIN team_entries e ON e.id = ev.entry_id JOIN users u ON u.id = ev.actor_id
+    WHERE e.domain_id = ? AND e.tool_id = ? ORDER BY ev.id`).all(domainId, toolId) as
+    { entryId: string; status: EntryStatus; reason: string; nextReviewDate: string | null; actorName: string; createdAt: string }[];
+  const byEntry = new Map<string, typeof events>();
+  for (const event of events) {
+    const history = byEntry.get(event.entryId) ?? [];
+    history.push({ ...event });
+    byEntry.set(event.entryId, history);
+  }
+  return { domain, toolId, today: workDate(), entries: rows.map((row) => {
+    const history = byEntry.get(row.id) ?? [];
+    const date = history.findLast((event) => event.nextReviewDate)?.nextReviewDate ?? row.date;
+    return { ...row, date, originalDate: row.date, events: history };
+  }) };
+}
+
+export function createRegisterEntry(actor: Actor, domainId: string, toolId: RegisterToolId, raw: unknown) {
+  registerScope(actor, domainId, toolId);
+  const parsed = registerEntrySchema.safeParse(raw);
+  if (!parsed.success) throw new WorkflowError("Enter a title of 2 to 160 characters and check the other fields.");
+  const { title, details, person, date } = parsed.data;
+  const id = randomUUID();
+  db().prepare(`INSERT INTO team_entries (id, domain_id, tool_id, title, details, person, entry_date, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, domainId, toolId, title, details, person, date, actor.id, new Date().toISOString());
+  return { id };
+}
+
+export function updateRegisterEntry(actor: Actor, domainId: string, toolId: RegisterToolId, raw: unknown) {
+  registerScope(actor, domainId, toolId, true);
+  const parsed = z.object({ id: z.uuid(), expectedRevision: z.number().int().positive(),
+    status: z.enum(["active", "closed"]), reason: z.string().trim().min(5).max(1000),
+    nextReviewDate: z.iso.date().optional() }).strict().safeParse(raw);
+  if (!parsed.success) throw new WorkflowError("Check the date and give a reason of 5 to 1,000 characters.");
+  const { id, expectedRevision, status, reason, nextReviewDate } = parsed.data;
+  if (nextReviewDate && (toolId !== "risk-register" || status !== "active" || nextReviewDate <= workDate()))
+    throw new WorkflowError("Choose a future review date for an open risk.");
+  return transaction(() => {
+    const current = db().prepare("SELECT revision, status FROM team_entries WHERE domain_id = ? AND tool_id = ? AND id = ?")
+      .get(domainId, toolId, id);
+    if (!current) throw unavailable();
+    if (current.revision !== expectedRevision || (nextReviewDate ? current.status !== "active" : current.status === status))
+      throw new WorkflowError("This entry changed. Reload to review the latest status.", 409);
+    db().prepare("UPDATE team_entries SET status = ?, revision = revision + 1 WHERE id = ?").run(status, id);
+    db().prepare(`INSERT INTO team_entry_events (entry_id, actor_id, status, reason, created_at, next_review_date)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(id, actor.id, status, reason, new Date().toISOString(), nextReviewDate ?? null);
   });
 }
 
@@ -219,6 +299,8 @@ export function documentWorkspace(actor: Actor, domainId: string, selectedId?: s
     WHERE c.document_id = ? ORDER BY c.id DESC`).all(chosen.id) as { createdAt: string; note: string;
       version: number; previousReviewDueDate: string; nextReviewDueDate: string; actorName: string }[];
   return { ...workspace, selected: { ...chosen,
+    canDraftArticle: domain.canManage && chosen.status === "approved" && !chosen.archivedAt &&
+      Boolean(db().prepare("SELECT 1 FROM module_tools WHERE domain_id = ? AND tool_id = 'knowledge-base'").get(domainId)),
     canUploadVersion: domain.canManage || record.created_by === actor.id || chosen.ownerId === actor.id,
     canEditMetadata: domain.canManage || record.created_by === actor.id,
     canConfirmCurrent: (domain.canManage || chosen.ownerId === actor.id) && chosen.status === "approved" &&
@@ -364,7 +446,7 @@ export function setDocumentArchived(actor: Actor, domainId: string, raw: unknown
 }
 
 export function documentRegistryRows(actor: Actor, domainId: string, list?: DocumentList) {
-  scope(actor, domainId, "document-registry");
+  teamToolScope(actor, domainId, "document-registry");
   const rows = documentSummaries(domainId);
   const today = workDate();
   const filtered = list ? filterDocumentList(rows, list, today, reviewWindowEnd(today)) : rows;
@@ -374,7 +456,7 @@ export function documentRegistryRows(actor: Actor, domainId: string, list?: Docu
 }
 
 export function canSuggestRegistryDetails(actor: Actor, domainId: string) {
-  scope(actor, domainId, "document-registry");
+  teamToolScope(actor, domainId, "document-registry");
 }
 
 export function confirmDocumentCurrent(actor: Actor, domainId: string, raw: unknown) {
@@ -442,6 +524,19 @@ export function addDocumentComment(actor: Actor, domainId: string, raw: unknown)
   db().prepare(`INSERT INTO review_document_comments (document_id, version, actor_id, text, created_at)
     VALUES (?, ?, ?, ?, ?)`).run(parsed.data.documentId, parsed.data.version, actor.id,
       parsed.data.text, new Date().toISOString());
+}
+
+export function documentSkillSource(actor: Actor, input: { domainId: string; documentId: string; version: number;
+  toolId: "document-review" | "document-registry" }, comparePrevious: boolean) {
+  if (input.toolId !== "document-review" && input.toolId !== "document-registry") throw unavailable();
+  teamToolScope(actor, input.domainId, input.toolId);
+  const rows = db().prepare(`SELECT v.extracted_text AS text FROM review_documents d
+    JOIN review_document_versions v ON v.document_id = d.id
+    WHERE d.domain_id = ? AND d.id = ? AND d.current_version = ? AND d.archived_at IS NULL
+      AND v.version BETWEEN ? AND d.current_version ORDER BY v.version DESC`)
+    .all(input.domainId, input.documentId, input.version, input.version - Number(comparePrevious)) as { text: string }[];
+  if (rows.length !== (comparePrevious ? 2 : 1)) throw unavailable();
+  return { A: rows[0].text, B: rows[1]?.text };
 }
 
 export function documentFile(actor: Actor, domainId: string, documentId: string, version: number) {

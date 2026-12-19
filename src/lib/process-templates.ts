@@ -1,4 +1,6 @@
-import type { Draft } from "./process";
+import { serviceFields, type Draft } from "./process";
+
+export const serviceTemplateId = "service-requests";
 
 export type ProcessTemplate = {
   id: string;
@@ -9,6 +11,22 @@ export type ProcessTemplate = {
 };
 
 export const processTemplates: ProcessTemplate[] = [
+  {
+    id: serviceTemplateId, title: "Service requests", description: "Report an incident or request a service from any department.",
+    route: "Department responder → resolution",
+    draft: {
+      service: true, name: "Service requests", escalation: null,
+      purpose: "Report an incident when something has gone wrong, or request a service, access or assistance.",
+      fields: [
+        ...serviceFields,
+        { key: "details", label: "What happened or what do you need?", type: "textarea", required: true, options: [] },
+        { key: "impact", label: "Who or what is affected?", type: "select", required: true,
+          options: ["One person", "A team", "Multiple teams", "Whole organisation", "Customers or partners"] },
+        { key: "location", label: "Location, system or service", type: "text", required: false, options: [] },
+        { key: "date", label: "Incident date or requested completion date", type: "date", required: false, options: [] },
+      ],
+    },
+  },
   {
     id: "flexible-work", title: "Flexible work", description: "Collect work dates and location, with HR review for international requests.",
     route: "Manager → HR for international work",

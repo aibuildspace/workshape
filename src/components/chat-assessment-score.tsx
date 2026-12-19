@@ -31,7 +31,7 @@ export function ChatAssessmentScore({ score, label, title, reason, calibrated = 
       <div className="workspace-dialog-body ai-chat-assessment-explanation">
         <p>{stars}<strong>{scoreLabel}</strong></p>
         <p>{reason ?? "Jev did not return a specific reason for this score."}</p>
-        <p className="muted">{calibrated ? "Scored by Jev with Workshape calibration" : "Scored by Jev"}</p>
+        <p className="muted">{calibrated ? "Scored by Jev with Daywide calibration" : "Scored by Jev"}</p>
       </div>
     </dialog>
   </>;

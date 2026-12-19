@@ -1,3 +1,4 @@
+import { RecordRow } from "@/components/record-row";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -33,13 +34,13 @@ export default async function ManagementPage() {
           <thead><tr><th scope="col">Process</th><th scope="col">Owner</th><th scope="col">Publication</th>
             <th scope="col">Active</th><th scope="col">Inactive 48h+</th><th scope="col">Open questions</th><th scope="col">Total cases</th>
             <th scope="col">Next step</th></tr></thead>
-          <tbody>{rows.map((item) => { const signal = managementSignals(item, actor.role === "function_owner")[0]; return <tr key={item.id}>
-            <td><Link className="text-link" href={`/manage/${item.id}`}>{item.name}</Link></td>
+          <tbody>{rows.map((item) => { const signal = managementSignals(item, actor.role === "function_owner")[0]; return <RecordRow key={item.id}>
+            <td><Link data-row-action className="text-link" href={`/manage/${item.id}`}>{item.name}</Link></td>
             <td>{item.ownerName}</td>
             <td>{item.version === null ? "Draft" : item.hasUnpublishedChanges ? `Version ${item.version} · Draft changes` : `Version ${item.version}`}</td>
             <td>{item.activeCases}</td><td>{item.waiting48h}</td><td>{item.openQuestions}</td><td>{item.totalCases}</td>
             <td>{signal ? <Link className="text-link" href={signal.href}>{signal.title}</Link> : "—"}</td>
-          </tr>; })}</tbody></table></div></> : <div className="empty"><h2>No processes to manage yet</h2>
+          </RecordRow>; })}</tbody></table></div></> : <div className="empty"><h2>No processes to manage yet</h2>
         <p>{actor.role === "function_owner" ? "Create a process to begin tracking its work." : "Ask the HR function owner to assign you a process."}</p>
         {actor.role === "function_owner" && <Link className="button button-primary" href="/processes/new">New process</Link>}</div>}
     </section>

@@ -1,6 +1,6 @@
 # HR and payroll evaluation
 
-Evaluated on 13 December 2026 with fictional records. Payment means Payroll-to-Finance approval and recording an external payment. Workshape does not execute a bank transfer. Onboarding plans and payroll batches remain separate records; this test does not establish an automatic onboarding-to-payroll integration.
+Evaluated on 13 December 2026 with fictional records. Payment means Payroll-to-Finance approval and recording an external payment. Daywide does not execute a bank transfer. Onboarding plans and payroll batches remain separate records; this test does not establish an automatic onboarding-to-payroll integration.
 
 ## Browser journey
 

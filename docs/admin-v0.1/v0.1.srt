@@ -1,0 +1,83 @@
+1
+00:00:00,000 --> 00:00:04,750
+Can Erin help with onboarding without managing every plan?
+
+2
+00:00:04,800 --> 00:00:09,450
+Sam is the function owner. He opens his account menu.
+
+3
+00:00:09,500 --> 00:00:13,250
+He chooses Administration to review access.
+
+4
+00:00:13,300 --> 00:00:18,300
+Permissions sits below the provider settings. Sam opens it.
+
+5
+00:00:18,350 --> 00:00:22,900
+He switches from Table policies to Department access.
+
+6
+00:00:22,950 --> 00:00:28,150
+Erin needs access to People. Sam starts with Review access.
+
+7
+00:00:28,200 --> 00:00:34,200
+He selects Erin Fox. The results still show Sam until he runs the review.
+
+8
+00:00:34,250 --> 00:00:39,700
+Erin currently has no access to onboarding plans or assigned tasks.
+
+9
+00:00:39,750 --> 00:00:44,900
+Sam checks the name above the results, then chooses Manage members.
+
+10
+00:00:44,950 --> 00:00:48,700
+In People, he chooses Add member.
+
+11
+00:00:48,750 --> 00:00:52,650
+He searches again for Erin and checks the account.
+
+12
+00:00:52,700 --> 00:00:58,350
+Sam keeps the Member role, leaves app organisation off and confirms.
+
+13
+00:00:58,400 --> 00:01:03,800
+The members list now shows Erin. Sam reopens her access review.
+
+14
+00:01:03,850 --> 00:01:09,550
+Erin can work on tasks assigned to her. Managing plans is still denied.
+
+15
+00:01:09,600 --> 00:01:14,900
+In Erin’s own session, Onboarding and offboarding now appears in Tools.
+
+16
+00:01:14,950 --> 00:01:19,850
+Her task list is empty because nobody has assigned her work yet.
+
+17
+00:01:19,900 --> 00:01:25,900
+When the assignment ends, Priya, the People admin, opens Manage members.
+
+18
+00:01:25,950 --> 00:01:29,700
+Priya chooses Edit access on Erin’s row.
+
+19
+00:01:29,750 --> 00:01:33,500
+She chooses Remove from department.
+
+20
+00:01:33,550 --> 00:01:37,550
+Priya checks Erin’s name and confirms the removal.
+
+21
+00:01:37,600 --> 00:01:42,500
+Erin opens the same link again. Daywide blocks access.

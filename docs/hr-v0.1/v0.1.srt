@@ -1,0 +1,55 @@
+1
+00:00:00,000 --> 00:00:04,750
+How does HR know a new starter’s equipment is ready?
+
+2
+00:00:04,800 --> 00:00:10,500
+Priya coordinates onboarding. She starts at Home and chooses Browse tools.
+
+3
+00:00:10,550 --> 00:00:15,800
+In People, she opens Onboarding and offboarding.
+
+4
+00:00:15,850 --> 00:00:20,750
+She chooses New onboarding to prepare a checklist for Jamie Reid.
+
+5
+00:00:20,800 --> 00:00:27,000
+The plan starts with four tasks. Priya chooses Jamie and sets the start date.
+
+6
+00:00:27,050 --> 00:00:34,100
+Jamie starts on Monday, 18 January. The equipment check falls on Saturday.
+
+7
+00:00:34,150 --> 00:00:39,350
+Priya assigns that check to Alex Bell and keeps the other three tasks.
+
+8
+00:00:39,400 --> 00:00:43,150
+She reviews the due dates and creates the plan.
+
+9
+00:00:43,200 --> 00:00:48,800
+The plan shows four tasks open. Alex now owns the equipment check.
+
+10
+00:00:48,850 --> 00:00:54,400
+Here’s Alex’s Home screen. The new task appears under Needs action.
+
+11
+00:00:54,450 --> 00:01:00,000
+The queue shows the task and due date. Alex opens it to see who it’s for.
+
+12
+00:01:00,050 --> 00:01:06,250
+Alex confirms the task is for Jamie, checks the equipment and marks it complete.
+
+13
+00:01:06,300 --> 00:01:11,350
+Daywide records the completion time and offers a way back to Work.
+
+14
+00:01:11,400 --> 00:01:17,350
+Priya refreshes the plan. One task is complete, and three are still open.

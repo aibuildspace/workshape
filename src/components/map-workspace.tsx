@@ -22,8 +22,9 @@ export type MapEditorStart = {
   imported?: DepartmentMap; suggestion?: MapSuggestion; initialStep?: string | null;
 };
 
-export function MapWorkspace({ actorId, firstName, model, directory, editor }: {
-  actorId: string; firstName: string; model: string | null; directory: MapDirectory; editor?: MapEditorStart;
+export function MapWorkspace({ actorId, model, directory, editor, showChats=false }: {
+  showChats?: boolean;
+  actorId: string; model: string | null; directory: MapDirectory; editor?: MapEditorStart;
 }) {
   const [started, setStarted] = useState<MapEditorStart>();
   const params = useSearchParams();
@@ -70,6 +71,11 @@ export function MapWorkspace({ actorId, firstName, model, directory, editor }: {
   }).filter((dept) => dept.items.length);
   const showPanel = !narrow && !collapsed;
   const closeDrawer = () => drawer.current?.close();
+  function browse() {
+    if (narrow) drawer.current?.showModal();
+    else setCollapsed(false);
+    requestAnimationFrame(() => (narrow ? drawer : dock).current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus());
+  }
   const library = <div className="map-library">
     <div className="map-library-top">
       <MapScope departments={departments} value={scope} onChange={setScope} disabled={pending} />
@@ -100,7 +106,7 @@ export function MapWorkspace({ actorId, firstName, model, directory, editor }: {
             onClick={closeDrawer} aria-current={map.id === activeId ? "page" : undefined}><span>{map.name}</span></Link>)}
         </details>)}
       </details>
-      {model && <MapChatLinks actorId={actorId} onOpen={closeDrawer} />}
+      {showChats && model && !editing && <MapChatLinks actorId={actorId} onOpen={closeDrawer} />}
     </div>
     <Link className="map-landscape-link" href="/process-landscape"><Network /> Process landscape</Link>
   </div>;
@@ -119,9 +125,9 @@ export function MapWorkspace({ actorId, firstName, model, directory, editor }: {
           <Link href={current.backHref} title={current.backLabel}>{current.backLabel}</Link></> :
           <strong>Processes</strong>}
       </div>
-      {current ? <Editor key={current.initial.id ?? current.domainId} {...current} actorId={actorId} aiAvailable={!!model}
+      {current ? <Editor key={current.initial.id ?? current.domainId} {...current} compose={compose} actorId={actorId} aiAvailable={!!model}
         onSaved={setSaved} /> :
-        <MapLanding key={compose} compose={compose} actorId={actorId} firstName={firstName} model={model} departments={departments} scope={scope}
+        <MapLanding key={compose} compose={compose} actorId={actorId} model={model} departments={departments} maps={maps} browse={browse} scope={scope}
           setScope={setScope} open={(value) => {
             setStarted(value);
             setSaved(undefined);

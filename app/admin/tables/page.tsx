@@ -12,7 +12,7 @@ export default async function AdminTablesPage() {
   if (session.impersonating || session.signedIn.role !== "function_owner") notFound();
   return <Shell actor={session.signedIn} section="admin">
     <div className="admin-table-heading"><div><Link className="text-link" href="/admin">← Administration</Link>
-      <h1>Table configuration</h1><p className="muted">Edit the local dbt schema and run data tests. Ask Workshape uses saved table and column descriptions to explain what the data represents.</p></div>
+      <h1>Table configuration</h1><p className="muted">Edit the local dbt schema and run data tests. Ask Daywide uses saved table and column descriptions to explain what the data represents.</p></div>
       <div className="button-group">
         <Link className="button button-secondary" href="/admin/permissions">Table permissions</Link>
         <Link className="button button-secondary" href="/tables">Open tables</Link>

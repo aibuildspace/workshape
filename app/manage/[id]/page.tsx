@@ -20,7 +20,11 @@ export default async function ManagedProcessPage({ params }: PageProps<"/manage/
   try { item = managedProcess(actor, id); trends = managedProcessTrends(actor, id);
     reasons = managedClarificationReasons(actor, id); }
   catch (error) { if (error instanceof WorkflowError && error.status === 404) notFound(); throw error; }
-  const statusRows = [
+  const statusRows = item.service ? [
+    ["Assigned", item.service.assigned], ["In progress", item.service.inProgress],
+    ["Waiting for information", item.needsInformation], ["Resolved", item.service.resolved],
+    ["Closed without resolution", item.service.closed],
+  ] as const : [
     ["Manager review", item.managerReview], ["HR review", item.hrReview],
     ["Waiting for information", item.needsInformation], ["Approved", item.approved], ["Declined", item.declined],
   ] as const;
@@ -51,9 +55,9 @@ export default async function ManagedProcessPage({ params }: PageProps<"/manage/
     <div className="manage-detail-grid manage-trends">
       <section className="panel manage-detail-panel" aria-labelledby="management-monthly-title">
         <h2 id="management-monthly-title">Activity by month</h2>
-        <p className="muted">Submissions and decisions in the last six UTC calendar months.</p>
+        <p className="muted">Submissions and completed cases in the last six UTC calendar months.</p>
         <div className="case-table-scroll" role="region" aria-label="Monthly process activity" tabIndex={0}><table className="case-table manage-trend-table">
-          <thead><tr><th scope="col">Month</th><th scope="col">Submitted</th><th scope="col">Decided</th></tr></thead>
+          <thead><tr><th scope="col">Month</th><th scope="col">Submitted</th><th scope="col">Completed</th></tr></thead>
           <tbody>{trends.monthly.map((month) => <tr key={month.key}><th scope="row">{month.label}</th>
             <td>{displayCount(month.submitted)}</td><td>{displayCount(month.decided)}</td></tr>)}</tbody>
         </table></div>

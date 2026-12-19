@@ -1,3 +1,4 @@
+import { RecordRow } from "@/components/record-row";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AgentBuilderDialog } from "@/components/agent-builder";
@@ -6,6 +7,7 @@ import { formatDate } from "@/components/case-display";
 import { CatalogSearch } from "@/components/catalog-search";
 import { RequestFormCard } from "@/components/request-form-card";
 import { Shell } from "@/components/shell";
+import { ToolIcon } from "@/components/tool-icons";
 import { requestManagerId } from "@/lib/accounts";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { agentTemplate } from "@/lib/agent-templates";
@@ -18,7 +20,7 @@ import { moduleDetail } from "@/lib/module-setup";
 import { processTitle } from "@/lib/process";
 import { toolObjectCatalog } from "@/lib/resource-links";
 import { requireActor } from "@/lib/web-auth";
-import { latestOpenRequestsByProcess, WorkflowError } from "@/lib/workflow";
+import { latestOpenRequestsByProcess, serviceResponderName, WorkflowError } from "@/lib/workflow";
 
 const sections = [
   { id: "apps", label: "Request forms" },
@@ -53,7 +55,7 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
     context, { fromAgent: from === "agent" }));
   const matches = catalogSearch(query);
   const canCreateApp = actor.role === "function_owner";
-  const canSubmit = Boolean(requestManagerId(actor));
+  const hasManager = Boolean(requestManagerId(actor));
   const apps = department.apps.filter((app) => matches(processTitle(app.name), app.purpose));
   const maps = department.canReadMap && (query || section === "processes")
     ? listDepartmentMaps(actor, id).filter((map) => matches(map.name, map.purpose)) : [];
@@ -127,12 +129,12 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
               <h2 id="department-processes-title" className={query ? "department-group-title" : "sr-only"}>Process maps</h2>
               {maps.length ? <div className="department-process-table" role="region" aria-label="Department processes" tabIndex={0}>
                 <table><thead><tr><th scope="col">Process</th><th scope="col">Last edited</th><th scope="col">Status</th></tr></thead>
-                  <tbody>{maps.map((map) => <tr key={map.id}><td><Link href={withDepartmentContext(`/modules/${id}/maps/${map.id}`, context)}>{map.name}</Link>
+                  <tbody>{maps.map((map) => <RecordRow key={map.id}><td><Link data-row-action href={withDepartmentContext(`/modules/${id}/maps/${map.id}`, context)}>{map.name}</Link>
                     {map.purpose && <small>{map.purpose}</small>}</td>
                     <td><time dateTime={map.updatedAt}>{formatDate(map.updatedAt)}</time></td>
                     <td><span className="department-process-status" data-approved={Boolean(map.approvedVersion)}>
                       {map.approvedVersion ? `Approved v${map.approvedVersion}` : "Draft"}</span>
-                      {map.hasDraftChanges && map.approvedVersion && <small>Draft changes</small>}</td></tr>)}</tbody></table></div>
+                      {map.hasDraftChanges && map.approvedVersion && <small>Draft changes</small>}</td></RecordRow>)}</tbody></table></div>
                 : <p className="department-empty muted">No processes yet. Create a map of the steps and handoffs your department manages.</p>}
             </section>}
           {showForms && <section aria-labelledby="department-apps-title">
@@ -143,6 +145,7 @@ export default async function ModulePage({ params, searchParams }: PageProps<"/m
               if (app.version === null) return <RequestFormCard key={app.id} name={name} purpose={app.purpose} note="Draft"
                 primary={app.canEdit ? { href: editHref, label: "Continue draft" } : undefined} />;
               const open = openRequests?.get(app.id);
+              const canSubmit = app.service ? Boolean(serviceResponderName(actor, app.id, app.version)) : hasManager;
               return <RequestFormCard key={app.id} name={name} purpose={app.purpose} open={open}
                 primary={{ href: withDepartmentContext(`/processes/${app.id}/request`, context),
                   label: canSubmit ? open ? "Start another request" : "Start request" : "View form" }}
@@ -190,7 +193,7 @@ function DepartmentLibrary({ id, actor, tools, objects, context }: {
       <ul className="module-resource-list department-resource-list">{tools.map((tool) => {
         const href = links.get(`tool:${tool.id}`);
         return <DepartmentResourceRow key={tool.id} name={tool.name} description={tool.description}
-          href={href && withDepartmentContext(href, context)} />;
+          icon={<ToolIcon id={tool.id} />} href={href && withDepartmentContext(href, context)} />;
       })}</ul>
     </section>}
     {objects.length > 0 && <section aria-labelledby="department-objects-title">

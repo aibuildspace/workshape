@@ -11,6 +11,7 @@ import type { actionWorkspace, documentWorkspace } from "@/lib/team-tools";
 import { documentFilters, teamActionHref } from "@/lib/team-views";
 import { withWorkOrigin, type WorkOrigin } from "@/lib/work-navigation";
 import { WorkCompletion, type CompletionLink } from "./work-completion";
+import { SourceSkills } from "./skill-library";
 
 type Actions = ReturnType<typeof actionWorkspace>;
 type Documents = ReturnType<typeof documentWorkspace>;
@@ -435,6 +436,11 @@ export function DocumentReview({ domainId, detail, navigation, workOrigin, compl
           {previous && <div><h3>Previous · v{previous.version}</h3><pre tabIndex={0} className="agent-source-text">{previous.text}</pre></div>}
           <div><h3>Current · v{current.version}</h3><pre tabIndex={0} className="agent-source-text">{current.text}</pre></div>
         </div>
+        {!selected.archivedAt && <SourceSkills key={`${selected.id}:${current.version}:${view}`} aiAvailable={aiAvailable}
+          context={{ filename: current.filename,
+            article: selected.canDraftArticle ? { title: selected.title, topic: selected.category || detail.domain.name } : undefined,
+            source: { kind: "document", toolId: registryMode ? "document-registry" : "document-review",
+            domainId, documentId: selected.id, version: current.version } }} />}
         {canReview && <div id="review-document" tabIndex={-1} className="team-review-controls">
           <h3>Review this version</h3><label>Decision note<textarea value={note} maxLength={1000}
             onChange={(event) => setNote(event.target.value)} placeholder="Explain what to change if returning this version." /></label>

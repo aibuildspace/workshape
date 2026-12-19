@@ -202,7 +202,7 @@ export function TablePermissions({ initial, people, aiAvailable }: { initial: Pe
       </section>
       <section className="panel content-panel permissions-effective" id="effective-table-access" aria-labelledby="effective-table-heading">
         <h2 id="effective-table-heading">{proposal && dirty ? "Proposed access" : "Effective access"}</h2>
-        <p className="muted">Workshape enforces these grants when it serves table data. Delete and export grants are unavailable for the local tables.</p>
+        <p className="muted">Daywide enforces these grants when it serves table data. Delete and export grants are unavailable for the local tables.</p>
         <div className="admin-policy-scroll" role="region" aria-label="Table access by role" tabIndex={0}><table><thead><tr>
           <th scope="col">Workspace role</th><th scope="col">Read rows</th><th scope="col">Insert</th><th scope="col">Update columns</th>
         </tr></thead><tbody>{shown.roles.map((access) => <tr key={access.role}>

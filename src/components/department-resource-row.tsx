@@ -1,8 +1,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-export function DepartmentResourceRow({ name, href, action = "Open", description, status, children, secondary }: {
+export function DepartmentResourceRow({ name, icon, href, action = "Open", description, status, children, secondary }: {
   name: string;
+  icon?: ReactNode;
   href?: string;
   action?: string;
   description?: string;
@@ -11,6 +12,7 @@ export function DepartmentResourceRow({ name, href, action = "Open", description
   secondary?: { label: string; href: string };
 }) {
   return <li className="department-resource-row">
+    {icon}
     <div>
       {href ? <Link className="text-link department-resource-title" href={href} aria-label={`${action} ${name}`}>
         {name}

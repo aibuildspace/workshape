@@ -10,7 +10,7 @@ import { appRegisterFilters, appRegisterFiltersFrom, appRegisterHref, appRegiste
 import { catalogSearch } from "@/lib/department-navigation";
 import { processTitle } from "@/lib/process";
 import { requireActor } from "@/lib/web-auth";
-import { canManageDomain, canOrganizeDomain, latestOpenRequestsByProcess, listDomains, listEditableProcesses,
+import { availableServiceForms, canManageDomain, canOrganizeDomain, latestOpenRequestsByProcess, listDomains, listEditableProcesses,
   listProcessLinks, listPublishedProcesses, processDomainAssignments } from "@/lib/workflow";
 
 function FormSearch({ filters, manage = false }: { filters: AppRegisterSelection; manage?: boolean }) {
@@ -22,7 +22,8 @@ function FormSearch({ filters, manage = false }: { filters: AppRegisterSelection
 
 export default async function ProcessesPage({ searchParams }: PageProps<"/processes">) {
   const actor = await requireActor();
-  const canSubmit = Boolean(requestManagerId(actor));
+  const hasManager = Boolean(requestManagerId(actor));
+  const services = availableServiceForms(actor);
   const params = await searchParams;
   const { view, process: selectedProcess } = params;
   const filters = appRegisterFiltersFrom(params);
@@ -32,7 +33,8 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
   const editableById = new Map(editable.map((item) => [item.id, item]));
   const published = listPublishedProcesses()
     .map((item) => ({
-      id: item.id, name: processTitle(item.definition.name), ownerName: item.ownerName,
+      canSubmit: item.definition.service ? services.has(item.id) : hasManager,
+      id: item.id, service: Boolean(item.definition.service), name: processTitle(item.definition.name), ownerName: item.ownerName,
       purpose: item.definition.purpose, version: item.version, canEdit: editableById.has(item.id),
       dirty: editableById.get(item.id)?.dirty ?? false,
     }))
@@ -45,7 +47,7 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
   const manage = !map && canManageForms && (view === "manage" || filter === "needs-publishing");
   const browseFilters = { query, filter: filter === "published" ? "published" : "all" } as const;
   const drafts = manage ? editable.filter((item) => item.version === null).map((item) => ({
-    ...item, name: processTitle(item.name), canEdit: true,
+    ...item, name: processTitle(item.name), canEdit: true, canSubmit: false,
   })) : [];
   const publishedRows = manage && filter === "needs-publishing" ? published.flatMap((item) => {
     const draft = editableById.get(item.id);
@@ -59,7 +61,7 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
     .filter((item) => (!manage || filter !== "published" || item.version !== null)
       && matches(item.name, item.purpose, departmentNames.get(assignments.get(item.id) ?? "") ?? "Unassigned", item.ownerName))
     .sort((first, second) => first.name.localeCompare(second.name));
-  const canMove = (item: typeof rows[number]) => item.canEdit || organizedIds.has(assignments.get(item.id) ?? "");
+  const canMove = (item: typeof rows[number]) => !item.service && (item.canEdit || organizedIds.has(assignments.get(item.id) ?? ""));
   const canDrag = manage && rows.some(canMove);
   const filtered = Boolean(query) || (manage && filter !== "all");
   const groups = [...domains.map((domain) => ({ ...domain, apps: rows.filter((item) => assignments.get(item.id) === domain.id) })),
@@ -84,9 +86,9 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
       <Link href={appRegisterHref(filters, { view: "map" })} aria-current={map ? "page" : undefined}>Form map</Link>
     </nav>
     {map ? <section className="panel workspace-surface" aria-label="Published form map">
-      <ProcessMap key={selectedId ?? "map"} initialSelectedId={selectedId} canSubmit={canSubmit}
+      <ProcessMap key={selectedId ?? "map"} initialSelectedId={selectedId}
         aiAvailable={aiProviderAvailable()} registerFilters={filters}
-        processes={published.map(({ id, name, purpose, ownerName, version, canEdit }) => ({ id, name, purpose, ownerName, version, canEdit }))}
+        processes={published}
         links={listProcessLinks().filter(({ sourceId, targetId }) => publishedIds.has(sourceId) && publishedIds.has(targetId))} />
     </section> : manage ? <section className="panel workspace-surface process-register" aria-label="Manage request forms">
       <div className="process-register-tools">
@@ -140,7 +142,7 @@ export default async function ProcessesPage({ searchParams }: PageProps<"/proces
           const open = openRequests?.get(item.id);
           return <RequestFormCard key={item.id} name={item.name} purpose={item.purpose} open={open}
             primary={{ href: appRegisterResourceHref(`/processes/${item.id}/request`, browseFilters),
-              label: canSubmit ? open ? "Start another request" : "Start request" : "View form" }} />;
+              label: item.canSubmit ? open ? "Start another request" : "Start request" : "View form" }} />;
         })}</ul>
       </section>) : <div className="panel process-register-empty">
         <h2>{published.length ? "No matching forms" : "No published forms"}</h2>

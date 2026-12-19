@@ -1,0 +1,60 @@
+[
+  {
+    "code":"AU", "name":"Australia", "currency":"AUD", "digits":2,
+    "annual":4, "personal":2, "contribution":12, "loading":0, "holidayRate":1,
+    "minimumAnnual":4, "minimumPersonal":2, "allowCap":false,
+    "source":"https://www.fairwork.gov.au/leave/annual-leave",
+    "calendar":"https://www.fairwork.gov.au/employment-conditions/public-holidays/{year}-public-holidays",
+    "guidance":"Ordinary hours from July 2025. Check the award, shiftwork, leave loading and qualifying earnings. Add local holidays separately. Check Melbourne Cup in Victoria and King’s Birthday in WA."
+  },
+  {
+    "code":"JP", "name":"Japan", "currency":"JPY", "digits":0,
+    "annual":0, "personal":null, "contribution":null, "loading":0, "holidayRate":1,
+    "minimumAnnual":0, "minimumPersonal":0, "allowCap":true,
+    "source":"https://www.mhlw.go.jp/content/11200000/001471591.pdf#page=8",
+    "service":{
+      "method":"anniversary", "qualifyingMonths":6, "attendance":80, "weeklyDays":5, "weeklyHours":30,
+      "bands":[{"month":6,"days":10},{"month":18,"days":11},{"month":30,"days":12},{"month":42,"days":14},{"month":54,"days":16},{"month":66,"days":18},{"month":78,"days":20}]
+    },
+    "scope":"General schedule of at least five days or 30 hours a week. Check attendance for each grant and use the separate part-time schedule where applicable.",
+    "calendar":"https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html",
+    "guidance":"Review the service schedule for annual grants. Confirm attendance and which national holidays the employer pays."
+  },
+  {
+    "code":"US", "name":"United States", "currency":"USD", "digits":2,
+    "annual":null, "personal":null, "contribution":null, "loading":0, "holidayRate":1,
+    "minimumAnnual":0, "minimumPersonal":0, "allowCap":true,
+    "source":"https://www.dol.gov/general/topic/benefits-leave/personal_leave",
+    "calendar":"https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/",
+    "guidance":"Federal observed dates are a reference for Monday–Friday schedules. Confirm employer-paid dates, state and city leave rules, carryover and payroll contributions."
+  },
+  {
+    "code":"SG", "name":"Singapore", "currency":"SGD", "digits":2,
+    "annual":0, "personal":null, "contribution":null, "loading":0, "holidayRate":1,
+    "minimumAnnual":0, "minimumPersonal":0, "allowCap":true,
+    "source":"https://www.mom.gov.sg/employment-practices/leave/annual-leave/eligibility-and-entitlement",
+    "service":{
+      "method":"prorated", "qualifyingMonths":3, "attendance":null, "weeklyDays":null, "weeklyHours":null,
+      "bands":[{"month":0,"days":7},{"month":12,"days":8},{"month":24,"days":9},{"month":36,"days":10},{"month":48,"days":11},{"month":60,"days":12},{"month":72,"days":13},{"month":84,"days":14}]
+    },
+    "scope":"Full-year reference for eligible employees. Check completed months, proration and work pattern before crediting any hours.",
+    "calendar":"https://www.mom.gov.sg/employment-practices/public-holidays",
+    "guidance":"Check Employment Act coverage, completed months and rest-day substitutes. Calculate CPF separately."
+  },
+  {
+    "code":"IN", "name":"India", "currency":"INR", "digits":2,
+    "annual":null, "personal":null, "contribution":null, "loading":0, "holidayRate":1,
+    "minimumAnnual":0, "minimumPersonal":0, "allowCap":true,
+    "source":"https://www.labour.gov.in/static/uploads/2026/11/da640b1558a315e81e22ce5ac12f463f.pdf#page=40",
+    "calendar":"https://www.indiapost.gov.in/holidays-list",
+    "guidance":"Only three fixed dates are suggested. Add state and establishment holidays. Verify worker coverage, qualifying days and earned leave. Check provident fund and insurance separately."
+  },
+  {
+    "code":"GB", "name":"United Kingdom", "currency":"GBP", "digits":2,
+    "annual":5.6, "personal":null, "contribution":null, "loading":0, "holidayRate":1,
+    "minimumAnnual":0, "minimumPersonal":0, "allowCap":true,
+    "source":"https://www.gov.uk/holiday-entitlement-rights",
+    "calendar":"https://www.gov.uk/bank-holidays",
+    "guidance":"Check the 28-day cap and work pattern. Bank holidays can count towards the 5.6 weeks. Only list dates paid in addition to the leave balance. Check holiday pay, sick pay and pension bases separately."
+  }
+]

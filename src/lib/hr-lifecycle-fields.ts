@@ -27,3 +27,18 @@ export function lifecycleDueDate(target: string, offset: number) {
   const due = date.toISOString().split("T", 1)[0];
   return /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(due) && !due.startsWith("0000-") ? due : null;
 }
+
+export function planReference(planId: string) {
+  return `Plan #${planId.slice(0, 8).toUpperCase()}`;
+}
+
+// Calendar offsets stay editable. Offer a weekday without moving the task across the target.
+export function weekdayAlternative(target: string, offset: number) {
+  const due = lifecycleDueDate(target, offset);
+  if (!due) return null;
+  const day = new Date(due).getUTCDay();
+  if (day !== 0 && day !== 6) return null;
+  const adjusted = offset + (offset > 0 ? (day === 6 ? 2 : 1) : (day === 6 ? -1 : -2));
+  const date = lifecycleDueDate(target, adjusted);
+  return { date, offset: adjusted };
+}

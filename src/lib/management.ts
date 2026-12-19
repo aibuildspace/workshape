@@ -45,10 +45,11 @@ function csvCell(value: string | number) {
 export function managementCsv(rows: ManagedProcess[]) {
   const header = ["Process", "Owner", "Version", "Publication state", "Open draft questions",
     "Total cases", "Active cases", "Waiting 48h", "Manager review", "HR review",
-    "Waiting for information", "Approved", "Declined", "Needed clarification"];
+    "Waiting for information", "Approved", "Declined", "Needed clarification", "Assigned", "In progress", "Resolved", "Closed without resolution"];
   const lines = rows.map((item) => [item.name, item.ownerName, item.version ?? "",
     item.version === null ? "Draft" : item.hasUnpublishedChanges ? "Published with draft changes" : "Published",
     item.openQuestions, item.totalCases, item.activeCases, item.waiting48h, item.managerReview,
-    item.hrReview, item.needsInformation, item.approved, item.declined, item.clarifiedCases]);
+    item.hrReview, item.needsInformation, item.approved, item.declined, item.clarifiedCases,
+    item.service?.assigned ?? 0, item.service?.inProgress ?? 0, item.service?.resolved ?? 0, item.service?.closed ?? 0]);
   return "\ufeff" + [header, ...lines].map((line) => line.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }

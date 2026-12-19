@@ -3,12 +3,12 @@
 import { useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { lifecycleMutation } from "../../app/hr/actions";
-import { lifecycleArrangements, lifecycleDueDate, lifecycleLabels, starterChecklists,
+import { lifecycleArrangements, lifecycleDueDate, lifecycleLabels, starterChecklists, weekdayAlternative,
   type ChecklistItem, type LifecycleKind } from "@/lib/hr-lifecycle-fields";
 
 type Person = { id: string; name: string };
 type DraftTask = { key: number; title: string; offset: string; assigneeId: string };
-const dateLabel = new Intl.DateTimeFormat("en-AU", { dateStyle: "medium", timeZone: "UTC" });
+const dateLabel = new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const offsetLabel = (offset: number) => offset === 0 ? "On the target date" :
   `${Math.abs(offset)} ${Math.abs(offset) === 1 ? "day" : "days"} ${offset < 0 ? "before" : "after"}`;
 
@@ -110,11 +110,22 @@ export function LifecycleBuilder({ domainId, baseHref, kind, employees, assignee
       <legend>Tasks</legend>
       {tasks.map(({ key, title, offset, assigneeId }) => {
         const due = offset.trim() ? lifecycleDueDate(targetDate, Number(offset)) : null;
+        const weekend = due ? weekdayAlternative(targetDate, Number(offset)) : null;
+        const dueId = `${fieldId}-due-${key}`;
         return <div key={key} className="hr-draft-task">
           <label>Task<input value={title} required minLength={2} maxLength={120} onChange={(event) => edit(key, { title: event.target.value })} /></label>
-          <label>Days from target<input type="number" min={-365} max={365} required value={offset}
-            onChange={(event) => edit(key, { offset: event.target.value })} />
-            {due && <small>Due {dateLabel.format(new Date(due))}</small>}</label>
+          <div className="hr-task-date">
+            <label>Days from target<input type="number" min={-365} max={365} required value={offset}
+              aria-describedby={dueId} onChange={(event) => edit(key, { offset: event.target.value })} /></label>
+            <small id={dueId} aria-live="polite">{due && <>Due {dateLabel.format(new Date(due))}
+              {weekend && <strong> · Weekend</strong>}</>}</small>
+            {weekend?.date && <button type="button" className="button button-text"
+              aria-label={`Use ${dateLabel.format(new Date(weekend.date))} for ${title || "task"}`}
+              onClick={event => {
+                event.currentTarget.parentElement?.querySelector("input")?.focus();
+                edit(key, { offset: String(weekend.offset) });
+              }}>Use {dateLabel.format(new Date(weekend.date))}</button>}
+          </div>
           <label><span id={`${fieldId}-assignee-${key}`}>Assignee</span>
             <select aria-labelledby={`${fieldId}-assignee-${key}`} value={assigneeId} required onChange={(event) => edit(key, { assigneeId: event.target.value })}>
             {assignees.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -123,7 +134,7 @@ export function LifecycleBuilder({ domainId, baseHref, kind, employees, assignee
             aria-label={`Remove ${title || "task"}`} onClick={() => setTasks((current) => current.filter((task) => task.key !== key))}>Remove</button>
         </div>;
       })}
-      <p className="muted">Use a negative number for a task due before the target date.</p>
+      <p className="muted">Offsets use calendar days. Use a negative number for a task due before the target date.</p>
       <button type="button" className="button button-secondary" disabled={tasks.length >= 20}
         onClick={() => setTasks([...tasks, { key: nextKey.current++, title: "", offset: "0", assigneeId: coordinatorId }])}>Add task</button>
     </fieldset>

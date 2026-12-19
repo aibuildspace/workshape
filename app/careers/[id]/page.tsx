@@ -15,6 +15,6 @@ export default async function CareersPage({ params }: PageProps<"/careers/[id]">
       <section id="open-roles" className="recruit-open-roles"><div className="recruit-open-heading"><div><p className="recruit-eyebrow">Opportunities</p><h2>Find your place.</h2></div><span>{roles.length} open {roles.length === 1 ? "role" : "roles"}</span></div>
         {roles.map((role) => <Link key={role.id} className="recruit-opening" href={`/careers/${id}/roles/${role.id}`}><div><h3>{role.title}</h3><p>{role.location} <span>·</span> {role.arrangement} <span>·</span> {role.employment}</p></div><span aria-hidden="true">↗</span></Link>)}
         {!roles.length && <div className="recruit-opening"><div><h3>No open roles right now</h3><p>Thank you for your interest. Please check back for future opportunities.</p></div></div>}</section>
-      <footer className="recruit-public-footer"><span>{design.brandName}</span><span>Careers · Powered by Workshape</span></footer>
+      <footer className="recruit-public-footer"><span>{design.brandName}</span><span>Careers · Powered by Daywide</span></footer>
     </div></main>;
 }

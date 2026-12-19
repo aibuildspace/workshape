@@ -24,9 +24,10 @@ export const departmentSettingsTabs = [
 export type DepartmentSettingsTab = (typeof departmentSettingsTabs)[number]["id"];
 
 export function departmentSettingsHref(id: string, tab: DepartmentSettingsTab = "general", context: DepartmentSearch = {},
-  options?: { rename?: boolean; fromAgent?: boolean }) {
+  options?: { rename?: boolean; fromAgent?: boolean; person?: string }) {
   const params = new URLSearchParams();
   if (tab !== "general") params.set("tab", tab);
+  if (tab === "members" && options?.person) params.set("person", options.person);
   if (options?.rename) params.set("rename", "1");
   if (options?.fromAgent) params.set("from", "agent");
   return withDepartmentContext(`/modules/${id}/settings${params.size ? `?${params}` : ""}`, context);

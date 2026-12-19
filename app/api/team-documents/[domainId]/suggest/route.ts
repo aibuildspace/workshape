@@ -27,7 +27,7 @@ export async function POST(request: Request, { params }: RouteContext<"/api/team
   } catch (error) {
     if (error instanceof WorkflowError) return Response.json({ error: error.message }, { status: error.status });
     const status = APICallError.isInstance(error) ? error.statusCode : undefined;
-    console.error("Workshape registry suggestion failed.", { status: status ?? "unavailable" });
+    console.error("Daywide registry suggestion failed.", { status: status ?? "unavailable" });
     return Response.json({ error: "AI could not read this file. Enter details manually or try again." }, { status: 502 });
   }
 }

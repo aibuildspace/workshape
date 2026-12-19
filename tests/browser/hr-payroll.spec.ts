@@ -83,3 +83,48 @@ test("Payroll return, correction and Finance payment preserve input and clear as
   await hr.goto(hrURL);
   await expect(hr.getByText(`BANK-${w.suffix}`, { exact: false }).first()).toBeVisible();
 });
+
+test("same-day onboarding tasks use plan references and weekend changes stay optional", async ({workspace:w, signIn}) => {
+  const hr = await signIn(w.hr), worker = await signIn(w.worker);
+  await hr.setViewportSize({width:375,height:812});
+  const refs = [];
+  for (const employee of [w.worker, w.manager]) {
+    await openTool(hr, "Onboarding and offboarding", w.people.name);
+    await hr.getByRole("link", {name:"New onboarding",exact:true}).click();
+    await hr.getByRole("combobox", {name:"Employee",exact:true}).selectOption(employee.id);
+    await hr.getByLabel("Start date", {exact:true}).fill("2027-01-18");
+    const offset = hr.getByRole("spinbutton", {name:"Days from target"}).nth(1);
+    await expect(hr.getByText(/Due Sat, 16 Jan 2027 · Weekend/)).toBeVisible();
+    const friday = hr.getByRole("button", {name:/Use Fri, 15 Jan 2027/});
+    await friday.click();
+    await expect(offset).toHaveValue("-3");
+    await expect(offset).toBeFocused();
+    await expect(hr.getByText("Due Fri, 15 Jan 2027")).toBeVisible();
+    await expect(hr.getByText("Due Mon, 11 Jan 2027")).toBeVisible();
+    await offset.fill("-2");
+    await expect(friday).toBeVisible();
+    expect(await hr.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+    await hr.getByRole("combobox", {name:"Assignee",exact:true}).nth(1).selectOption(w.worker.id);
+    await hr.getByRole("button", {name:"Create plan"}).click();
+    const summary = hr.getByText(/0 of 4 tasks done/);
+    await expect(summary).toBeVisible();
+    refs.push((await summary.innerText()).split(" · ")[0]);
+  }
+  expect(new Set(refs).size).toBe(2);
+  await worker.goto("/");
+  const home = worker.getByRole("region", {name:"Assigned work"});
+  for (const ref of refs) await expect(home).toContainText(ref);
+  await home.getByRole("link", {name:"Work queue"}).click();
+  const work = worker.getByRole("region", {name:"Assigned work"});
+  await expect(work).not.toContainText(w.manager.name);
+  for (const ref of refs) await expect(work.getByText(ref, {exact:false})).toHaveCount(1);
+  await work.getByRole("link", {name:/Match plans to employees/}).click();
+  const target = worker.getByRole("link").filter({hasText:w.manager.name});
+  await expect(target).toContainText(refs[1]);
+  await target.click();
+  await expect(worker.getByRole("region", {name:"Task details"})).toContainText(refs[1]);
+  await worker.getByRole("button", {name:"Mark complete"}).click();
+  await worker.getByRole("link", {name:"Back to work queue"}).click();
+  await expect(work).toContainText(refs[0]);
+  await expect(work).not.toContainText(refs[1]);
+});

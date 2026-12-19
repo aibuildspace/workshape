@@ -11,22 +11,29 @@ import { db } from "../src/lib/db";
 import { registryMetadataPromptVersion, suggestDocumentRegistryDetails } from "../src/lib/document-registry-ai";
 import { approveFinanceVersion, createFinanceVersion, importLedger, submitFinanceVersion } from "../src/lib/finance";
 import { lifecycleChecklistPromptVersion, suggestLifecycleChecklist } from "../src/lib/hr-lifecycle-ai";
+import { suggestRules } from "../src/lib/hris-references";
 import { approveWorkspaceTemplate } from "../src/lib/module-setup";
 import { recruitmentDesignPromptVersion, suggestRecruitmentDesign } from "../src/lib/recruitment-ai";
 import { defaultRecruitmentDesign } from "../src/lib/recruitment-fields";
+import { suggestRegisterEntries } from "../src/lib/register-ai";
+import { registerToolIds } from "../src/lib/tool-adapters";
+import { libraryToolManifest } from "../src/lib/tool-manifests";
+import { runWorkspaceSkill } from "../src/lib/skill-run";
+import { workspaceSkill } from "../src/lib/workspace-skills";
 import { createDomain } from "../src/lib/workflow";
 
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === "--help") {
-    console.log("Check the four implemented tool AI skills using synthetic input and the configured provider. Fixture records stay in memory. Prints JSON lines with output checks and metadata-only trace spans for later review. Checks requested design settings, evidence references, explicit metadata and absence of automatic saves. Passing does not establish general output quality.");
+    console.log("Check the seven tool AI skills using synthetic input and the configured provider. Use --hris for rule extraction, --registers for just decisions and risks or --library for three reusable skills. Fixture records stay in memory. Prints JSON lines with output checks and metadata-only trace spans for later review. Passing does not establish general output quality.");
     return;
   }
-  if (args.length && !(args.length === 1 && args[0] === "--isolated")) throw new Error("Use --help for usage.");
-  if (!args.length) {
+  if (args.some((flag) => !["--isolated", "--registers", "--library", "--hris"].includes(flag)) ||
+      args.filter(arg => arg !== "--isolated").length > 1) throw new Error("Use --help for usage.");
+  if (!args.includes("--isolated")) {
     const apiKey = getAiApiKey();
     if (!apiKey) throw new Error("Configure a provider before running the live tool checks.");
-    const child = spawn(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url), "--isolated"], {
+    const child = spawn(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url), "--isolated", ...args], {
       stdio: "inherit", env: { ...process.env, WORKSHAPE_DB: ":memory:", OPENAI_API_KEY: apiKey,
         OPENAI_MODEL: defaultAiModel(), OPENAI_FAST_MODEL: aiModelRoute("fast").model, OPENAI_REASONING_MODEL: aiModelRoute("reasoning").model },
     });
@@ -67,6 +74,48 @@ async function main() {
       assert.equal(output.suggestion.referenceCode, "FICTIONAL-42"); assert.equal(output.suggestion.reviewDueDate, "2027-01-15");
     } },
   ];
+  if (args.includes("--registers")) checks.length = 0;
+  for (const toolId of registerToolIds) {
+    approveWorkspaceTemplate(actor, { templateId: toolId, domainId: operations.id, newDomainName: "", proposalId: null });
+    const skill = libraryToolManifest(toolId).skills.extract;
+    checks.push({ skill: skill.name, version: skill.prompt_version, span: "check_evidence", run: async () => {
+      const notes = "On 2027-02-01 the board decided to open the fictional depot. A delayed shipment may postpone launch. Review this risk on 2027-02-14.";
+      const suggestions = await suggestRegisterEntries(actor, operations.id, toolId, notes, AbortSignal.timeout(25_000));
+      assert.equal(suggestions.length, 1);
+      const [item] = suggestions;
+      assert.ok(notes.includes(item.evidence));
+      assert.match(item.evidence, toolId === "decision-log" ? /depot/i : /shipment/i);
+      assert.equal(item.date, toolId === "decision-log" ? "2027-02-01" : "2027-02-14");
+    } });
+  }
+  if (args.includes("--hris")) checks.length = 0;
+  if (!args.includes("--registers") && !args.includes("--library")) {
+    approveWorkspaceTemplate(actor, { templateId: "hris", domainId: people.id, newDomainName: "", proposalId: null });
+    const skill = libraryToolManifest("hris").skills.policy;
+    checks.push({ skill: skill.name, version: skill.prompt_version, span: "check_evidence", run: async () => {
+      const text = "Fictional employer example. Standard annual leave is 5 weeks per year. The employer contribution is 14% of earnings.";
+      const output = await suggestRules(actor, people.id, { region: "AU-NSW", text }, AbortSignal.timeout(40_000));
+      assert.ok(output.some(item => item.field === "annual" && item.value === 5));
+      assert.ok(output.some(item => item.field === "contribution" && item.value === 14));
+    } });
+  }
+  if (args.includes("--library")) {
+    checks.length = 0;
+    const samples = [
+      { id: "summarise", text: "The fictional depot opens on 15 April. The board approved a pilot with 16 vans. The training date remains open.", match: /16/ },
+      { id: "invoice-match", text: "Invoice 42. Ten blue crates, AUD 18 each. Delivery included.",
+        comparison: "Order 42. Ten blue crates, AUD 15 each. Delivery included.", match: /18.*15|15.*18/s },
+      { id: "department-handoff", text: "When a starter signs, HR sends the signed form to IT. IT checks the start date and emails a receipt to HR. No escalation route is defined.", match: /receipt|acknowledge/i },
+    ];
+    for (const sample of samples) {
+      const skill = workspaceSkill(sample.id)!;
+      checks.push({ skill: skill.name, version: `skill-${skill.id}-v${skill.version}`, span: "check_evidence", run: async () => {
+        const { sections } = await runWorkspaceSkill(actor, { skillId: skill.id, version: skill.version,
+          source: { kind: "paste", text: sample.text }, comparison: sample.comparison }, AbortSignal.timeout(45_000));
+        assert.match(sections.map(({ text }) => text).join(" "), sample.match);
+      } });
+    }
+  }
   for (const check of checks) {
     const previous = listAiActivities(actor).rows[0]?.id;
     const started = performance.now();
@@ -85,7 +134,7 @@ async function main() {
       trace: trace ? { startedAt: trace.startedAt, status: trace.status, durationMs: trace.durationMs, spans: trace.spans } : null }));
     if (!passed) process.exitCode = 1;
   }
-  for (const table of ["hr_lifecycle_plans", "recruitment_designs", "recruitment_candidates", "finance_variances", "review_documents"])
+  for (const table of ["hr_policies", "hr_lifecycle_plans", "recruitment_designs", "recruitment_candidates", "finance_variances", "review_documents", "team_entries"])
     assert.equal(db().prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, 0, `${table} must not be saved by a proposal`);
 }
 

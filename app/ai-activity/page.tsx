@@ -270,7 +270,7 @@ export default async function AiActivityPage({ searchParams }: PageProps<"/ai-ac
           linkedSpanId={linkedSpanId} unavailableSpanLink={unavailableSpanLink}
           pilotEvidenceHref={evidence ? regressionRunHref(evidence.runId, undefined, "chat-prompt-pilot") : undefined}
           evaluationCase={selected.kind === "chat" ? chatEvaluationCaseForTrace(actor, selected.id) : undefined} />
-        <p className="ai-trace-privacy">Your traces are private. Workshape stores timing, usage, and review metadata.</p>
+        <p className="ai-trace-privacy">Your traces are private. Daywide stores timing, usage, and review metadata.</p>
       </div>
     </Shell>;
   }

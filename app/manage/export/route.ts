@@ -8,7 +8,7 @@ export async function GET() {
   try {
     return new Response(managementCsv(listManagedProcesses(actor)), { headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": 'attachment; filename="workshape-management-summary.csv"',
+      "Content-Disposition": 'attachment; filename="daywide-management-summary.csv"',
       "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     } });
   } catch (error) {

@@ -1,3 +1,4 @@
+import { RecordRow } from "@/components/record-row";
 import Link from "next/link";
 import type { Actor } from "@/lib/accounts";
 import { aiReviewReasons, chatRegressionDecisions, type ChatRegressionDecision } from "@/lib/ai-activity-types";
@@ -33,9 +34,9 @@ export function RegressionRunHistory({ actor, activeRunId, selectedRunId, histor
       <table>
         <thead><tr><th scope="col">Completed</th><th scope="col">Prompt and guidance</th>
           <th scope="col">Cases</th><th scope="col">Review</th></tr></thead>
-        <tbody>{rows.map(({ id, model, promptVersion, suiteVersion, guidance, completedAt, caseCount, decision }) => <tr key={id}>
+        <tbody>{rows.map(({ id, model, promptVersion, suiteVersion, guidance, completedAt, caseCount, decision }) => <RecordRow key={id}>
           <th scope="row">
-            <Link className="text-link" href={regressionRunHref(id, historyPage ? page : undefined)}
+            <Link data-row-action className="text-link" href={regressionRunHref(id, historyPage ? page : undefined)}
               aria-current={activeRunId === id ? "true" : undefined}>
               <time dateTime={completedAt}>{date(completedAt)}</time>
             </Link>
@@ -44,7 +45,7 @@ export function RegressionRunHistory({ actor, activeRunId, selectedRunId, histor
           <td><code>{promptVersion}</code> · {benchmarkVersionOptions(suiteVersion).experiment ? followUpExperiment.label : aiReviewReasons[guidance]}</td>
           <td>{caseCount}</td>
           <td><RegressionReviewStatus decision={decision} /></td>
-        </tr>)}</tbody>
+        </RecordRow>)}</tbody>
       </table>
     </div>
     {pages > 1 && <nav className="ai-trace-pagination" aria-label="Regression history pages">

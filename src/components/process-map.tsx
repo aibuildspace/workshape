@@ -11,7 +11,7 @@ import "@xyflow/react/dist/style.css";
 import { changeProcessLink } from "../../app/actions";
 import { appRegisterResourceHref, type AppRegisterSelection } from "@/lib/app-register";
 
-type Process = { id: string; name: string; purpose: string; ownerName: string; version: number; canEdit: boolean };
+type Process = { canSubmit: boolean; id: string; name: string; purpose: string; ownerName: string; version: number; canEdit: boolean };
 type ProcessLink = { sourceId: string; targetId: string };
 type ProcessNode = Node<{
   process: Process;
@@ -35,8 +35,8 @@ const nodeTypes = { process: MapNode };
 const layoutKey = "workshape-process-map-layout:v1";
 type Point = { x: number; y: number };
 
-export function ProcessMap({ processes, links, initialSelectedId, canSubmit, aiAvailable, registerFilters }: {
-  processes: Process[]; links: ProcessLink[]; initialSelectedId?: string; canSubmit: boolean; aiAvailable: boolean;
+export function ProcessMap({ processes, links, initialSelectedId, aiAvailable, registerFilters }: {
+  processes: Process[]; links: ProcessLink[]; initialSelectedId?: string; aiAvailable: boolean;
   registerFilters: AppRegisterSelection;
 }) {
   const router = useRouter();
@@ -198,7 +198,7 @@ export function ProcessMap({ processes, links, initialSelectedId, canSubmit, aiA
       </div>
       <div className="process-row-actions">
         <Link className="button button-secondary"
-          href={appRegisterResourceHref(`/processes/${selected.id}/request`, registerFilters, "app-map")}>{canSubmit ? "Start request" : "View form"}</Link>
+          href={appRegisterResourceHref(`/processes/${selected.id}/request`, registerFilters, "app-map")}>{selected.canSubmit ? "Start request" : "View form"}</Link>
         {selected.canEdit && <Link className="button button-text"
           href={appRegisterResourceHref(`/processes/${selected.id}/edit`, registerFilters, "app-map")}>Edit</Link>}
       </div>

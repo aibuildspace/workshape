@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { saveAiApiKey } from "../../src/lib/ai-provider";
 import { db } from "../../src/lib/db";
-import { saveDepartmentMap } from "../../src/lib/department-process-maps";
+import { readDepartmentMap, saveDepartmentMap } from "../../src/lib/department-process-maps";
 import { importMapMarkdown } from "../../src/lib/map-markdown";
 import { saveDefinition, setDomainMember } from "../../src/lib/workflow";
 import { test, expect, upload } from "./fixtures";
@@ -22,7 +22,10 @@ test("Processes creates, edits and reimports Markdown maps with department acces
   await expect(title).toHaveValue(name);
   await expect(button("Approve for AI context")).toHaveCount(0);
   await expect(page.getByLabel("Label for Print badge")).toBeVisible();
-  // The file pane is measured after the board. Even the last step must be in view.
+  await expect(button("Files")).toHaveAttribute("aria-pressed", "false");
+  await expect(button("Improve with AI")).toHaveCount(0);
+  await button("Files").click();
+  // Opening the file pane should keep the last step in view.
   await expect(page.getByLabel("Label for Collect badge")).toBeInViewport({ ratio: 1 });
   const step = button("Focus step 2 · Print badge");
   await step.click();
@@ -42,6 +45,7 @@ test("Processes creates, edits and reimports Markdown maps with department acces
   await button("Save draft").click();
   await expect(page).toHaveURL(new RegExp(`/modules/${w.people.id}/maps/[0-9a-f-]+$`));
   const url = page.url(), id = url.split("/").at(-1)!;
+  await button("Files").click();
   await button("notes.md").click();
   await button("Edit").click();
   const notes = page.getByLabel("Markdown notes");
@@ -77,7 +81,7 @@ test("Processes creates, edits and reimports Markdown maps with department acces
   await page.goto("/maps");
   await button("Show map library").click();
   await page.getByLabel("Search maps").fill("visitor");
-  await page.getByRole("link", { name }).click();
+  await page.getByRole("dialog", { name: "Map library" }).getByRole("link", { name }).click();
   await expect(button("Text view")).toHaveAttribute("aria-pressed", "true");
   await button("Files").click();
   await step.click();
@@ -102,7 +106,7 @@ test("Processes creates, edits and reimports Markdown maps with department acces
   await expect(page.getByText("Saved draft", { exact: true })).toBeVisible();
 });
 
-test("Ask Workshape keeps a map brief editable when AI is offline and never repeats it on refresh", async ({ workspace: w, signIn }) => {
+test("Ask Daywide keeps a map brief editable when AI is offline and never repeats it on refresh", async ({ workspace: w, signIn }) => {
   const page = await signIn(w.worker);
   const description = "# Visitor entry\n- Check in\n- Issue a badge\n- Check out";
   // Restore a prior chat in a workspace whose provider has since been disabled.
@@ -154,13 +158,15 @@ test("a form opens its exact map step, with accessible resources and a mobile te
   await expect(editor).toHaveURL(`${mapUrl}?step=step_6`);
   const resources = editor.getByRole("navigation", { name: "Resources for Verify access" });
   const checkStep = async () => {
-    await expect(editor.getByRole("button", { name: "Focus step 6 · Verify access" })).toHaveAttribute("aria-current", "step");
+    await expect(editor.getByLabel("Jump to step").locator("option:checked")).toHaveText("Step 6 of 7");
     await expect(editor.getByLabel("Label for Verify access")).toBeInViewport({ ratio: 1 });
     await expect(editor.getByRole("button", { name: "Reset to 100%" })).toHaveText("100%");
     await expect(resources.getByRole("link", { name: "Request form Employee onboarding" })).toHaveAttribute("href", formUrl);
     await expect(resources.getByRole("link", { name: "Tool Onboarding and offboarding" })).toHaveAttribute("href", `/hr/${w.people.id}`);
     await expect(resources.getByRole("link", { name: "Object Employee list" })).toHaveAttribute("href", `/objects/employees?module=${w.people.id}`);
     await expect(resources.getByRole("link")).toHaveCount(3);
+    await expect(resources.getByText("Reference only")).toBeVisible();
+    await expect(editor.getByRole("button", { name: "Show resources for Verify access" })).toContainText("Employee onboarding");
   };
   await checkStep();
   await editor.reload();
@@ -169,6 +175,10 @@ test("a form opens its exact map step, with accessible resources and a mobile te
   await editor.reload();
   await expect(editor.locator('.process-text-step[aria-current="step"]')).toBeInViewport();
   await expect(resources.getByRole("link", { name: /Employee onboarding/ })).toBeInViewport();
+  const add = editor.getByRole("button", { name: "Insert step next to Verify access" });
+  await add.click();
+  await expect(editor.getByRole("button", { name: "Add after Verify access" })).toBeVisible();
+  await add.click();
   expect(await editor.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(390);
   await resources.getByRole("link", { name: /Employee onboarding/ }).click();
   await expect(editor).toHaveURL(formUrl);
@@ -279,7 +289,7 @@ test("Arrange boxes keeps the correction loop and row handoff clear of steps", a
   await page.getByRole("button", { name: "Arrange boxes" }).click();
   const canvas = page.getByRole("region", { name: "Process whiteboard" });
   await expect(canvas.locator(".react-flow__edge-path")).toHaveCount(map.connections.length);
-  await expect(page.getByRole("button", { name: "Focus step 4 · Prepare equipment" })).toBeVisible();
+  await expect(page.getByLabel("Jump to step").locator("option").nth(4)).toHaveText("4. Prepare equipment");
   await expect(canvas.locator(".react-flow__node[data-id=step_5] b")).toHaveText("4");
   // Chromium rounds the intersection ratio of a fully visible, scaled SVG label.
   await expect(canvas.getByText("Resubmit details", { exact: true })).toBeInViewport({ ratio: 0.9999 });
@@ -319,7 +329,8 @@ test("map chat uses the latest preview, keeps failed messages and applies only o
   const revised = structuredClone(initial);
   revised.steps[1].owner = "Security";
   revised.questions = [];
-  const first = { reply: "The visitor receives a pass after the ID check.", map: initial };
+  const first = { reply: "The visitor receives a pass after the ID check.", map: initial,
+    discovery: { references: [{ name: "Visitor handoff", version: 3 }], observations: [], gaps: [] } };
   const second = { reply: "Security now owns the ID check in the preview.", map: revised };
   const third = { reply: "Security checks the visitor ID.", map: null };
   const messages: string[] = [];
@@ -338,6 +349,8 @@ test("map chat uses the latest preview, keeps failed messages and applies only o
   await button("Draft process").click();
   await expect(chat.getByText(brief)).toBeVisible();
   await expect(chat.getByText(first.reply)).toBeVisible();
+  await chat.getByText("Approved maps checked").click();
+  await expect(chat.getByText(/Visitor handoff v3/)).toBeVisible();
   await button("Reply to " + question).click();
   await expect(composer).toBeFocused();
   await composer.fill("Security");
@@ -362,7 +375,7 @@ test("map chat uses the latest preview, keeps failed messages and applies only o
   await composer.fill("Keep this thought");
   await button("Close map chat").click();
   await expect(page.getByLabel("Process name", { exact: true })).toHaveValue("New process");
-  await button("Chat").click();
+  await button("View proposal").click();
   await expect(composer).toHaveValue("Keep this thought");
   await composer.clear();
   await page.setViewportSize({ width: 320, height: 720 });
@@ -416,7 +429,7 @@ test("map chat replies from Review and compares edits without replacing a change
   });
   await withChatFixture(w.owner, async () => {
     await page.goto(`/modules/${w.people.id}/maps/${saved.id}`);
-    await expect(button("Chat")).toBeVisible();
+    await expect(button("Improve with AI")).toBeVisible();
   });
   await page.getByRole("button", { name: /^Review/ }).click();
   await button("Reply in chat").click();
@@ -433,7 +446,7 @@ test("map chat replies from Review and compares edits without replacing a change
   await button("Close map chat").click();
   const name = page.getByLabel("Process name", { exact: true });
   await name.fill("Updated manually");
-  await button("Chat").click();
+  await button("View proposal").click();
   await expect(button("Apply to draft")).toBeDisabled();
   await expect(page.getByRole("region", { name: "Map chat" }).getByRole("alert")).toContainText("This draft changed");
   await button("Dismiss proposal").click();
@@ -450,4 +463,342 @@ test("map chat replies from Review and compares edits without replacing a change
   await button("Send map message").click();
   await expect(page.getByText("The outcome now specifies day one.")).toBeVisible();
   await expect(button("Apply to draft")).toBeEnabled();
+});
+
+test("enhance a process starts one saved-map preview from table chat and keeps failures editable", async ({ workspace: w, signIn }) => {
+  const map = importMapMarkdown("# New Hire\n- Offer signed\n- Prepare desk\n- First day", "hire.md");
+  const saved = saveDepartmentMap(w.worker, w.people.id, null, 0, map);
+  const page = await signIn(w.worker);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const description = "enhance the new hire process";
+  const proposed = structuredClone(map);
+  proposed.steps[1].label = "Prepare desk and badge";
+  const requests: unknown[] = [];
+  await page.route("**/api/department-map/*/suggest", async (route) => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) return route.fulfill({ json: { map: proposed, reply: "Added badge preparation." } });
+    return route.fulfill({ status: 502, json: { error: "Please retry your message." } });
+  });
+  await page.evaluate((id) => sessionStorage.setItem(`workshape-ai-sidebar:${id}:v2`, JSON.stringify({
+    open: true, table: { model: "journals", title: "Journal headers" },
+    messages: [{ role: "user", content: "sum total" }, { role: "assistant", content: "Check the table." }],
+  })), w.worker.id);
+  await withChatFixture(w.owner, async () => {
+    await page.goto("/work");
+    await expect(page.getByText("Journal headers", { exact: true })).toBeVisible();
+    const composer = page.getByLabel("Message Daywide", { exact: true });
+    await composer.fill(description);
+    await composer.press("Enter");
+    const chat = page.getByRole("region", { name: "Map chat" });
+    await expect(chat.getByText("Added badge preparation.")).toBeVisible();
+    await expect(page.locator("#ai-sidebar")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Ask Daywide" })).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toBe(`/modules/${w.people.id}/maps/${saved.id}`);
+    expect(page.url()).not.toContain("hire");
+    expect(requests).toEqual([{ mapId: saved.id, revision: 1, description, conversation: { history: [] } }]);
+    await expect(page.getByRole("button", { name: "Apply to draft" })).toBeEnabled();
+    await chat.getByRole("button", { name: "Dismiss proposal" }).click();
+    await page.reload();
+    await expect(page.getByLabel("Label for Prepare desk")).toBeVisible();
+    await expect(chat).toHaveCount(0);
+    expect(requests).toHaveLength(1);
+    await page.goto("/maps");
+    await page.getByLabel("Describe a process").fill(description);
+    await page.getByRole("button", { name: "Improve process" }).click();
+    await expect(chat.getByRole("alert")).toHaveText("Please retry your message.");
+    await expect(chat.getByLabel("Message about this map")).toHaveValue(description);
+    expect(requests).toHaveLength(2);
+    const outsider = await signIn(w.outsider);
+    const denial = await outsider.request.post("/api/home-chat", { data: { currentMapId: saved.id,
+      messages: [{ role: "user", content: description }] } });
+    expect(await denial.json()).toMatchObject({ source: "workspace", createMap: null });
+  });
+});
+
+test("Home starts a revision after department selection and a second request protects unsaved edits", async ({ workspace: w, signIn }) => {
+  const map = importMapMarkdown("# Badge return\n- Visit reception\n- Check badge\n- Close request", "badge.md");
+  const saved = saveDepartmentMap(w.worker, w.people.id, null, 0, map);
+  saveDepartmentMap(w.worker, w.ops.id, null, 0, map);
+  const page = await signIn(w.worker);
+  const composer = page.getByLabel("Message Daywide", { exact: true });
+  let requests = 0;
+  await page.route("**/api/department-map/*/suggest", async (route) => {
+    requests++;
+    const proposed = structuredClone(map);
+    proposed.steps[1].label = "Verify badge number";
+    await route.fulfill({ json: { map: proposed, reply: "Clarified the check." } });
+  });
+  await withChatFixture(w.owner, async () => {
+    await page.goto("/");
+    await composer.fill("Please improve the badge return workflow.");
+    await composer.press("Enter");
+    await page.getByRole("button", { name: w.people.name, exact: true }).click();
+    await page.getByRole("button", { name: "Apply to draft" }).click();
+    expect(new URL(page.url()).pathname).toBe(`/modules/${w.people.id}/maps/${saved.id}`);
+    await expect(page.getByText("Unsaved draft", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Improve with AI" }).click();
+    const message = page.getByLabel("Message about this map");
+    await message.fill("Enhance this process");
+    await message.press("Enter");
+    await expect(page.getByText("Save the draft to chat about your latest edits.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send map message" })).toBeDisabled();
+    await expect(message).toHaveValue("Enhance this process");
+    expect(requests).toBe(1);
+    await expect(page.getByText("Unsaved draft", { exact: true })).toBeVisible();
+  });
+});
+
+test("a single start offers a linked next step and one process assistant", async ({ workspace: w, signIn }) => {
+  const map = importMapMarkdown("# New hire\n- Offer accepted", "hire.md");
+  saveDepartmentMap(w.worker, w.people.id, null, 0, map);
+  const page = await signIn(w.worker);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withChatFixture(w.owner, async () => {
+    await page.goto("/maps");
+    await expect(button("Ask Daywide")).toHaveCount(0);
+    await page.getByRole("link", { name: "New hire", exact: true }).click();
+    await expect(button("Improve with AI")).toBeVisible();
+  });
+  await expect(page.getByRole("region", { name: "Process files" })).toHaveCount(0);
+  await expect(page.getByText("Recent chats")).toHaveCount(0);
+  await expect(button("Add next step")).toHaveCSS("opacity", "1");
+  await button("Add next step").press("Enter");
+  await button("Action").press("Enter");
+  await expect(page.getByLabel("Label for New action")).toBeFocused();
+  await expect(button("Offer accepted → New action")).toHaveCount(1);
+  await button("Undo last edit").click();
+  await button("Improve with AI").click();
+  await button("Complete process").click();
+  await expect(page.getByLabel("Message about this map")).toHaveValue("Complete this process from start to finish.");
+  await button("Close map chat").click();
+  await expect(button("Improve with AI")).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect(button("Text view")).toHaveAttribute("aria-pressed", "true");
+  await expect(button("Add next step")).toBeInViewport();
+  await button("Improve with AI").click();
+  await expect(page.getByLabel("Message about this map")).toHaveValue("Complete this process from start to finish.");
+  const complete = importMapMarkdown("# New hire\n- Hiring need identified\n- Select candidate\n- Complete onboarding\n- Ready for work", "hire.md");
+  complete.steps[1].sourceIds = ["tool:recruitment"];
+  complete.steps[2].sourceIds = ["tool:employee-lifecycle"];
+  await page.route("**/api/department-map/*/suggest", async (route) => {
+    expect(route.request().postDataJSON().description).toBe("complete new hire process");
+    await route.fulfill({ json: { map: complete, reply: "Included hiring through onboarding." } });
+  });
+  await page.getByLabel("Message about this map").fill("complete new hire process");
+  await button("Send map message").click();
+  await expect(page.getByText("Linked in this preview").locator("..")).toContainText("Recruitment");
+  await expect(page.getByText("Linked in this preview").locator("..")).toContainText("Onboarding and offboarding");
+  await expect(button("Apply to draft")).toBeEnabled();
+  await button("Map").click();
+  await expect(page.getByRole("region", { name: "Proposed process" }).getByText("Select candidate", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("Processes keeps workspace chat drafts on Home", async ({ workspace: w, signIn }) => {
+  const page = await signIn(w.worker);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const message = page.getByLabel("Message Daywide", { exact: true });
+  const draft = "Keep this workspace draft";
+  await withChatFixture(w.owner, async () => {
+    await page.goto("/");
+    await message.fill(draft);
+    await page.getByRole("link", { name: "Processes", exact: true }).click();
+    await expect(page.locator("#ai-sidebar")).toHaveCount(0);
+    await page.getByRole("link", { name: "New chat", exact: true }).click();
+    await expect(message).toHaveValue("");
+    await page.getByRole("link", { name: "Processes", exact: true }).click();
+    await page.getByRole("link", { name: draft, exact: true }).click();
+    await expect(page).toHaveURL("/");
+    await expect(message).toHaveValue(draft);
+  });
+});
+
+test("Find resources shows gaps even without matches and keeps new links in review until applied", async ({ workspace: w, signIn }) => {
+  const map = importMapMarkdown("# Hiring\n- Vacancy approved\n- Interview applicants\n- Register laptops\n- Ready to begin", "hire.md");
+  const saved = saveDepartmentMap(w.worker, w.people.id, null, 0, map);
+  const page = await signIn(w.worker);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withChatFixture(w.owner, async () => {
+    await page.goto(`/modules/${w.people.id}/maps/${saved.id}`);
+    await button("Improve with AI").click();
+  });
+  const linked = structuredClone(map);
+  linked.steps[1].sourceIds = ["tool:recruitment"];
+  let requests = 0;
+  const discovery = { references: [{ name: "Selection", version: 2 }], observations: [],
+    gaps: [{ stepId: map.steps[2].id, need: "Check for an asset register" }] };
+  await page.route("**/api/department-map/*/suggest", async (route) => {
+    const input = route.request().postDataJSON();
+    expect(input.description).toMatch(/^Find and link resources/);
+    expect(JSON.stringify(input)).not.toContain("Selection");
+    requests++;
+    await route.fulfill({ json: { map: requests === 1 ? null : linked, discovery,
+      reply: requests === 1 ? "No new links." : "One new link." } });
+  });
+  await button("Find resources").press("Enter");
+  const message = page.getByLabel("Message about this map");
+  const prompt = await message.inputValue();
+  await message.press("Enter");
+  const review = page.getByRole("region", { name: "Resource review" });
+  await expect(review.getByText(/Check for an asset register/)).toBeVisible();
+  await expect(button("Apply to draft")).toHaveCount(0);
+  const picker = review.getByLabel("Link a resource for Register laptops");
+  await picker.selectOption("tool:employee-lifecycle");
+  await expect(button("Apply to draft")).toBeEnabled();
+  await expect(review.getByText("Selected resources")).toBeVisible();
+  await button("Dismiss proposal").click();
+  await expect(review).toHaveCount(0);
+  expect(requests).toBe(1);
+  await message.fill(prompt);
+  await button("Send map message").click();
+  await review.getByText("Linked in this preview").click();
+  await expect(review.getByText(/Interview applicants/)).toBeVisible();
+  await expect(review.getByText("Recruitment · Tool · Reference only · New link")).toBeVisible();
+  await expect(review.getByRole("link", { name: "Recruitment" })).toHaveCount(0);
+  await expect(review.getByText(/Selection v2/)).toBeVisible();
+  const include = review.getByRole("checkbox", { name: "Include Recruitment for Interview applicants" });
+  await button("Current draft").click();
+  await include.press("Space");
+  await expect(button("Preview")).toHaveAttribute("aria-pressed", "true");
+  await expect(button("Apply to draft")).toBeDisabled();
+  await expect(review.getByText("Choose links")).toBeVisible();
+  await expect(page.getByText("No changes selected")).toBeVisible();
+  await include.press("Space");
+  await expect(button("Apply to draft")).toBeEnabled();
+  const draft = () => readDepartmentMap(w.worker, w.people.id, saved.id).map;
+  expect(draft()).toEqual(map);
+  await button("Apply to draft").click();
+  expect(draft()).toEqual(map);
+  await button("Undo last edit").click();
+  await expect(button("Save draft")).toBeDisabled();
+  await button("Redo last edit").click();
+  await button("Save draft").click();
+  await expect.poll(draft).toEqual(linked);
+});
+
+test("link choices stay with the preview across mobile, a failed follow-up, undo and save", async ({ workspace: w, signIn }) => {
+  const form = saveDefinition(w.owner, { id: null, revision: 0, ownerId: w.owner.id, hrReviewerId: "", questions: [],
+    draft: { name: "Equipment request", purpose: "Prepare a workstation.", escalation: null,
+      fields: [{ key: "kit", label: "Equipment", type: "text", required: true, options: [] }] } }, true, w.people.id);
+  const formId = `app:${form.id}:v1`;
+  const original = importMapMarkdown("# New hire\n- Offer signed\n- Enter employee details\n- Prepare laptop\n- Ready to start", "hire.md");
+  original.steps[1].sourceIds = ["object:employees"];
+  const saved = saveDepartmentMap(w.worker, w.people.id, null, 0, original);
+  const proposed = structuredClone(original);
+  proposed.steps[1].sourceIds.push("tool:employee-lifecycle");
+  proposed.steps[2].sourceIds.push("tool:employee-lifecycle");
+  const edited = structuredClone(proposed);
+  edited.steps[2].sourceIds = [formId];
+  const page = await signIn(w.worker);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withChatFixture(w.owner, async () => {
+    await page.goto(`/modules/${w.people.id}/maps/${saved.id}`);
+    await button("Improve with AI").click();
+  });
+  let requests = 0;
+  await page.route("**/api/department-map/*/suggest", async (route) => {
+    if (++requests === 1) return route.fulfill({ json: { map: proposed, reply: "I found links for two steps.",
+      discovery: { references: [], observations: [], gaps: [{ stepId: original.steps[2].id, need: "Confirm how to request equipment" }] } } });
+    expect(route.request().postDataJSON().conversation.proposal).toEqual(edited);
+    await route.fulfill({ status: 502, json: { error: "Try again later." } });
+  });
+  await button("Find resources").click();
+  await button("Send map message").click();
+  const review = page.getByRole("region", { name: "Resource review" });
+  await review.getByText("Linked in this preview").click();
+  await expect(review.getByRole("checkbox")).toHaveCount(2);
+  const choice = review.getByRole("checkbox", { name: "Include Onboarding and offboarding for Prepare laptop" });
+  await choice.uncheck();
+  const picker = review.getByLabel("Link a resource for Prepare laptop");
+  await picker.selectOption(formId);
+  await expect(review.getByRole("link", { name: "Equipment request" })).toHaveAttribute("href", `/processes/${form.id}/request`);
+  const preview = page.getByRole("region", { name: "Proposed process" });
+  await expect(preview.getByText("Equipment request", { exact: true })).toBeVisible();
+  await button("Close map chat").click();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await button("View proposal").click();
+  await expect(picker).toHaveValue(formId);
+  await button("Map").click();
+  await expect(preview.getByText("Equipment request", { exact: true })).toBeVisible();
+  await button("Chat").click();
+  await review.getByText("Linked in this preview").click();
+  await expect(choice).not.toBeChecked();
+  await expect(review.getByRole("checkbox", { name: /Enter employee details/ })).toBeChecked();
+  await choice.scrollIntoViewIfNeeded();
+  expect(await review.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  const message = page.getByLabel("Message about this map");
+  await message.fill("Who prepares the laptop?");
+  await message.press("Enter");
+  await expect(page.getByRole("region", { name: "Map chat" }).getByRole("alert")).toHaveText("Try again later.");
+  await expect(picker).toHaveValue(formId);
+  await message.clear();
+  await button("Apply to draft").click();
+  await button("Undo last edit").click();
+  await expect(button("Save draft")).toBeDisabled();
+  await button("Redo last edit").click();
+  await button("Save draft").click();
+  await expect.poll(() => readDepartmentMap(w.worker, w.people.id, saved.id).map).toEqual(edited);
+  expect(requests).toBe(2);
+});
+
+test("Processes shows recent maps and distinguishes questions from completing a saved map on mobile", async ({ workspace: w, signIn }) => {
+  const map = importMapMarkdown("# New hire\n- Offer accepted\n- Welcome", "hire.md");
+  const saved = saveDepartmentMap(w.worker, w.people.id, null, 0, map);
+  const page = await signIn(w.worker);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await withChatFixture(w.owner, async () => {
+    await page.goto("/maps");
+    const recent = page.getByRole("region", { name: "Continue working" });
+    await expect(recent.getByRole("link", { name: /New hire/ })).toHaveAttribute("href", `/modules/${w.people.id}/maps/${saved.id}`);
+    await recent.getByRole("button", { name: "Browse processes" }).click();
+    await expect(page.getByLabel("Search maps")).toBeFocused();
+    await page.keyboard.press("Escape");
+    const box = page.getByLabel("Describe a process");
+    await box.fill("Can you show me the new hire process?");
+    await expect(page.getByRole("button", { name: "Open map" })).toBeVisible();
+    await box.fill("Who owns onboarding");
+    await expect(page.getByRole("button", { name: "Ask maps" })).toBeVisible();
+    await box.fill("Complete new hire process");
+    await expect(page.getByText(/Preview changes to/)).toContainText(w.people.name);
+    await expect(page.getByRole("button", { name: "Improve process" })).toBeEnabled();
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(375);
+    await page.getByRole("button", { name: "Create a new process" }).click();
+    await expect(page.getByRole("button", { name: "Draft process" })).toBeEnabled();
+    await expect(box).toHaveValue("Complete new hire process");
+  });
+});
+
+test("Home resolves live tools, work and approval routing with role-specific GL setup", async ({ workspace: w, signIn }) => {
+  await withChatFixture(w.owner, async () => {
+    const page = await signIn(w.worker);
+    const admin = await signIn(w.finance);
+    const outsider = await signIn(w.outsider);
+    const ask = async (user: typeof page, content: string) => {
+      const response = await user.request.post("/api/home-chat", { data: { messages: [{ role: "user", content }] } });
+      expect(response.ok()).toBeTruthy();
+      const result = await response.json();
+      expect(result.source).toBe("workspace");
+      return result;
+    };
+    const box = page.getByLabel("Message Daywide", { exact: true });
+    await box.fill("how can I view a GL report");
+    await box.press("Enter");
+    await page.getByRole("link", { name: /General ledger balances/ }).click();
+    await expect(page.getByRole("heading", { name: "General ledger balances" })).toBeVisible();
+    expect((await ask(page, "What needs my attention?")).showWorkQueue).toBe(true);
+    expect((await ask(page, "Who approves purchases?")).answer).toContain("department admins");
+    expect((await ask(page, "Open Budget planner")).destinations[0].href).toBe(`/finance/${w.money.id}?view=budgets`);
+    const map = importMapMarkdown("# Tenant entry\n- Arrive\n- Register", "visit.md");
+    const saved = saveDepartmentMap(w.worker, w.people.id, null, 0, map);
+    expect((await ask(page, "Open the tenant entry process")).destinations[0].href).toBe(`/modules/${w.people.id}/maps/${saved.id}`);
+    expect((await ask(outsider, "Open the tenant entry process")).destinations).toEqual([{ name: "Browse processes", href: "/maps" }]);
+    const denied = await ask(outsider, "Show me the GL");
+    expect(denied.destinations).toEqual([{ name: "Browse tools", href: "/tools" }]);
+    db().prepare("DELETE FROM module_tools WHERE domain_id = ? AND tool_id = 'finance-reports'").run(w.money.id);
+    expect((await ask(page, "Show me the GL")).destinations[0].href).toContain("view=actuals&postings=1");
+    expect((await ask(admin, "Show me the GL")).destinations[0].href).toContain("settings?tab=tools#tool-finance-suite");
+  });
 });

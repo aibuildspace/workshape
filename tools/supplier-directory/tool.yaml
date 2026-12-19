@@ -1,0 +1,57 @@
+schema_version: 1
+id: supplier-directory
+version: 1
+name: Supplier directory
+kind: supplier_directory
+description: Find supplier contacts and track upcoming reviews.
+template:
+  description: Maintain supplier contacts, record review outcomes, and set the next review date.
+  suggested_department: Operations
+objects:
+  team-suppliers:
+    id: team-suppliers
+    kind: team_suppliers
+    name: Suppliers
+    description: Supplier contacts, categories, review dates and decisions
+table_bindings:
+  adapter: supplier-directory.sqlite.v1
+  operational:
+    - team_suppliers
+    - team_resource_events
+  dbt_models: []
+  dbt_usage: none
+access_policy: suppliers.department.v1
+role_assignment: existing_policy
+access_summary: Department members can look up suppliers. Administrators add, update, review, archive and restore them.
+roles:
+  administrator:
+    name: Department administrator
+    description: Manage records and record changes for this department.
+  member:
+    name: Department member
+    description: Read department records and history.
+forms:
+  create:
+    title: Add supplier
+    implementation: suppliers.create
+    contract: suppliers.record.v1
+    audience: department_admin
+  change:
+    title: Update supplier
+    implementation: suppliers.change
+    contract: suppliers.change.v1
+    audience: department_admin
+views:
+  workspace:
+    title: Supplier directory
+    implementation: suppliers.workspace
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: suppliers.transitions.v1
+  states:
+    active: Active
+    archived: Archived
+  summary: Review active suppliers and set a new review date. Archive or restore records with a reason.
+defaults: {}

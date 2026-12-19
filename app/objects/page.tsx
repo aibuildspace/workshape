@@ -1,5 +1,7 @@
+import { listReports } from "@/lib/report-builder";
+import { reportHref } from "@/lib/report-fields";
 import Link from "next/link";
-import { Database, Files, ListChecks, UserSearch, Users } from "lucide-react";
+import { ChartColumn, Database, Files, ListChecks, UserSearch, Users } from "lucide-react";
 import { Shell } from "@/components/shell";
 import { LibraryDirectory, type LibraryItem } from "@/components/library-directory";
 import { LibraryNav } from "@/components/library-nav";
@@ -10,6 +12,7 @@ import { modulePlacements } from "@/lib/module-setup";
 import { listObjects } from "@/lib/organisation";
 import { recruitmentDepartments } from "@/lib/recruitment";
 import { teamToolCatalog } from "@/lib/team-tools";
+import { teamToolHref } from "@/lib/team-views";
 import { requireActor } from "@/lib/web-auth";
 
 export default async function ObjectsPage({ searchParams }: PageProps<"/objects">) {
@@ -31,8 +34,13 @@ export default async function ObjectsPage({ searchParams }: PageProps<"/objects"
           <Link className="text-link" href="/templates?from=library">Add to a department</Link></>,
       };
     }),
-    ...financeObjectCatalog(actor).map(({ id, name, description, domain, view }) => ({
-      id, name, description, icon: Database, department: domain, href: `/finance/${domain.id}?view=${view}`,
+    ...listReports(actor).map(({id,title,mine,source,version,published,creator})=>({
+      id:"report-"+id,name:title,icon:ChartColumn,href:reportHref(id),department:source.department,
+      description:[mine && version!==published ? "Private draft" : "Published report","v"+version,source.label,creator].join(" · "),
+      searchTerms:["report","AI report builder"],
+    })),
+    ...financeObjectCatalog(actor).map(({ id, name, description, domain, href }) => ({
+      id, name, description, icon: Database, department: domain, href,
     })),
     ...recruitmentDepartments(actor).map((department) => ({
       id: "candidates", name: "Candidates", icon: UserSearch, department, href: `/recruitment/${department.id}`,
@@ -40,9 +48,9 @@ export default async function ObjectsPage({ searchParams }: PageProps<"/objects"
     })),
     ...teamObjects.map((tool) => ({
       id: tool.objectId, name: tool.objectName, department: { id: tool.domainId, name: tool.domainName },
-      icon: tool.id === "action-tracker" ? ListChecks : Files,
-      description: tool.id === "action-tracker" ? "Assigned actions and completion history." : "Versioned files, comments, and review decisions.",
-      href: `/team/${tool.domainId}?view=${tool.id === "action-tracker" ? "actions" : tool.id === "document-registry" ? "registry" : "documents"}`,
+      icon: tool.id === "action-tracker" ? ListChecks : tool.objectId === "review-documents" ? Files : Database,
+      description: tool.objectDescription,
+      href: teamToolHref(tool.domainId, tool.id),
     })),
   ];
   if (agents.length) {

@@ -19,6 +19,6 @@ export default async function OrganisationChartPage({ searchParams }: PageProps<
     <header className="workspace-heading"><div><Link className="text-link back-link" href={back.href}>← {back.label}</Link>
       <h1>{tool.name}</h1><p>{tool.description}</p></div></header>
     <p className="object-tool-relationship">Linked object: <Link href={objectHref}>{tool.objectName}</Link>. The chart reflects current reporting lines.</p>
-    <OrganisationChart people={tool.people} />
+    <OrganisationChart people={tool.people} objectHref={objectHref} />
   </Shell>;
 }

@@ -1,7 +1,8 @@
+import type { MapDiscovery } from "@/lib/map-discovery";
 import type { DepartmentMap } from "@/lib/department-map-schema";
 import type { MapSuggestionInput } from "@/lib/map-assistant";
 
-export type MapSuggestion = { description: string; map: DepartmentMap; reply: string; filenames: string[] };
+export type MapSuggestion = { description: string; map: DepartmentMap; discovery?: MapDiscovery; reply: string; filenames: string[] };
 
 export function requestMapSuggestion(actorId: string, domainId: string,
   input: MapSuggestionInput, files: File[], signal?: AbortSignal) {

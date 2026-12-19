@@ -13,6 +13,9 @@ test("development profiles are synthetic, stable, and have a synthetic manager",
   assert.equal(activeDevProfile(accountById(real)!), undefined);
   assert.equal(activeDevProfile(admin)?.key, "admin");
   assert.equal(admin.role, "function_owner");
+  assert.equal(admin.name, "Admin");
+  db().prepare("UPDATE users SET name = 'Alex Example' WHERE id = ?").run(admin.id);
+  assert.equal(devProfile("admin").name, "Admin");
   assert.equal(devProfile("admin").id, admin.id);
   assert.equal(devProfile("employee").manager_id, devProfile("manager").id);
   assert.throws(() => devProfile("unknown"));

@@ -8,7 +8,7 @@ import { WorkCompletion } from "@/components/work-completion";
 import { WorkDeadline } from "@/components/work-deadline";
 import { aiProviderAvailable } from "@/lib/ai-provider";
 import { lifecyclePlanDetail, lifecyclePlanOptions, lifecycleTaskDetail, lifecycleWorkspace } from "@/lib/hr-lifecycle";
-import { lifecycleKinds, lifecycleLabels } from "@/lib/hr-lifecycle-fields";
+import { lifecycleKinds, lifecycleLabels, planReference } from "@/lib/hr-lifecycle-fields";
 import { workDate } from "@/lib/team-tools";
 import { toolBack, toolContext, withToolContext } from "@/lib/tool-navigation";
 import { requireActor } from "@/lib/web-auth";
@@ -90,7 +90,7 @@ export default async function HrPage({ params, searchParams }: PageProps<"/hr/[i
         {workspace.plans.length ? <ul className="hr-list">{workspace.plans.map((item) => <li key={item.id}>
           <Link href={href({ plan: item.id })}>
             <span><strong>{item.employeeName}</strong>
-              <small>{lifecycleLabels[item.kind]} · {formatDate(item.targetDate)}</small></span>
+              <small>{lifecycleLabels[item.kind]} · {formatDate(item.targetDate)} · {planReference(item.id)}</small></span>
             <span className="hr-list-state"><span className="hr-status" data-status={item.status}>{planStatuses[item.status]}</span>
               <small>{item.completed} of {item.total} tasks done</small></span>
           </Link>
@@ -101,7 +101,7 @@ export default async function HrPage({ params, searchParams }: PageProps<"/hr/[i
         <div className="hr-board-heading"><h2 id="hr-mine-heading">My transition tasks</h2></div>
         {workspace.mine.length ? <ul className="hr-list">{workspace.mine.map((item) => <li key={item.id}>
           <Link href={href({ task: item.id })}>
-            <span><strong>{item.title}</strong><small>{lifecycleLabels[item.kind]} · {item.employeeName}</small></span>
+            <span><strong>{item.title}</strong><small>{lifecycleLabels[item.kind]} · {item.employeeName} · {planReference(item.planId)}</small></span>
             <WorkDeadline due={item.dueDate} today={today} />
           </Link>
         </li>)}</ul> : <p className="hr-empty muted">You have no open transition tasks.</p>}
@@ -110,7 +110,7 @@ export default async function HrPage({ params, searchParams }: PageProps<"/hr/[i
       {task?.completedAt && <WorkCompletion title="Task completed" detail={`Recorded ${formatTimestamp(task.completedAt)}.`} back={completionBack} />}
       {task && <section className="panel content-panel hr-task-detail" aria-labelledby="hr-task-heading">
         <div><h2 id="hr-task-heading">Task details</h2>
-          <p className="muted">{task.employeeName} · Target {formatDate(task.targetDate)}</p></div>
+          <p className="muted">{task.employeeName} · Target {formatDate(task.targetDate)} · {planReference(task.planId)}</p></div>
         {!task.completedAt && <div className="hr-task-labels">
           {task.status === "cancelled" ? <span className="hr-status" data-status="cancelled">Plan cancelled</span> :
             <WorkDeadline due={task.dueDate} today={today} />}
@@ -124,7 +124,7 @@ export default async function HrPage({ params, searchParams }: PageProps<"/hr/[i
         <section className="hr-board panel" aria-labelledby="hr-plan-heading">
           <div className="hr-board-heading">
             <div><h2 id="hr-plan-heading">{lifecycleLabels[plan.plan.kind]} · {plan.plan.employeeName}</h2>
-              <p className="muted">Target {formatDate(plan.plan.targetDate)} · {plan.tasks.filter(({ completedAt }) => completedAt).length} of {plan.tasks.length} tasks done</p></div>
+              <p className="muted">{planReference(plan.plan.id)} · Target {formatDate(plan.plan.targetDate)} · {plan.tasks.filter(({ completedAt }) => completedAt).length} of {plan.tasks.length} tasks done</p></div>
             <span className="hr-status" data-status={plan.plan.status}>{planStatuses[plan.plan.status]}</span>
           </div>
           <ul className="hr-checklist">{plan.tasks.map((item) => <li key={item.id}>

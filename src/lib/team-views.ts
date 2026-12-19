@@ -1,7 +1,51 @@
 import { catalogSearch, departmentQuery } from "./department-navigation";
+import { serviceTypes, serviceUrgencies } from "./process";
+
+export const teamViews = {
+  "action-tracker": "actions",
+  "document-review": "documents",
+  "document-registry": "registry",
+  "decision-log": "decisions",
+  "risk-register": "risks",
+  "service-desk": "service",
+  "asset-register": "assets",
+  "supplier-directory": "suppliers",
+  "resource-bookings": "bookings",
+  "stock-control": "stock",
+  "knowledge-base": "knowledge",
+  "project-management": "projects",
+  hris: "hris",
+} as const;
+
+export function teamToolHref(domainId: string, toolId: keyof typeof teamViews) {
+  return `/team/${domainId}?view=${teamViews[toolId]}`;
+}
 
 export function teamActionHref(domainId: string, actionId: string) {
   return `/team/${domainId}?${new URLSearchParams({ view: "actions", action: actionId })}`;
+}
+
+export const deskQueues = { open: "Open", assigned: "My turn", waiting: "Waiting for information",
+  mine: "Submitted by me", finished: "Resolved or closed" };
+
+export function readDeskFilters(input: Record<string, string | string[] | undefined>) {
+  const { queue, type, urgency } = input;
+  return {
+    queue: typeof queue === "string" && Object.hasOwn(deskQueues, queue) ? queue : "open",
+    type: typeof type === "string" && serviceTypes.includes(type) ? type : "",
+    urgency: typeof urgency === "string" && serviceUrgencies.includes(urgency) ? urgency : "",
+  };
+}
+
+// Keep free-text searches out of case links and return URLs.
+export function deskDestination(department: string, filters = readDeskFilters({})) {
+  const params = new URLSearchParams();
+  if (filters.queue !== "open") params.set("queue", filters.queue);
+  if (filters.type) params.set("type", filters.type);
+  if (filters.urgency) params.set("urgency", filters.urgency);
+  const href = teamToolHref(department, "service-desk") + (params.size ? `&${params}` : "");
+  params.set("department", department);
+  return { href, label: "Service desk", origin: { from: "desk" as const, return: params.toString() } };
 }
 
 export const documentFilters = [

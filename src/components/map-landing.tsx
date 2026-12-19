@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { ArrowUp, ChevronDown, ChevronRight, FileDown, FileText, ListOrdered, LoaderCircle, MapPlus, Plus, Sparkles, Upload, Workflow, X } from "lucide-react";
 import { chatFileError, chatFileExtensions } from "@/lib/chat-file-limits";
 import { importMapMarkdown } from "@/lib/map-markdown";
 import type { DepartmentMap } from "@/lib/department-map-schema";
-import { Greeting } from "./greeting";
-import { takeMapBrief } from "./map-draft-link";
+import { prepareMapBrief, takeMapBrief } from "./map-draft-link";
+import { mapEnhancement, mapLookup, matchingMaps } from "@/lib/map-enhancement";
+import { useUnsavedDraftWarning } from "./use-unsaved-draft-warning";
 import { MapScope } from "./map-scope";
 import { MapAttachments, requestMapSuggestion } from "./map-attachments";
 import type { MapDirectory, MapEditorStart } from "./map-workspace";
@@ -15,11 +17,13 @@ import type { MapDirectory, MapEditorStart } from "./map-workspace";
 type Answer = { answer: string; sources: { id: string; name: string; domainId: string; version: number }[] };
 type Start = { kind: "blank" } | { kind: "outline"; map: DepartmentMap } | { kind: "suggest"; description: string; files: File[] };
 
-export function MapLanding({ compose, firstName, actorId, model, departments, scope, setScope, open, newButton, pending, setPending }: {
-  compose: string | null; firstName: string; actorId: string; model: string | null; departments: MapDirectory["departments"]; scope: string;
+export function MapLanding({ compose, actorId, model, departments, maps, browse, scope, setScope, open, newButton, pending, setPending }: {
+  maps: MapDirectory["maps"]; browse: () => void;
+  compose: string | null; actorId: string; model: string | null; departments: MapDirectory["departments"]; scope: string;
   setScope: (value: string) => void; open: (start: MapEditorStart) => void; newButton: RefObject<HTMLButtonElement | null>;
   pending: boolean; setPending: (value: boolean) => void;
 }) {
+  const router = useRouter();
   const [mode, setMode] = useState<"auto" | "suggest" | "ask" | "outline">(model ? "auto" : "outline");
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
@@ -31,14 +35,24 @@ export function MapLanding({ compose, firstName, actorId, model, departments, sc
   const picker = useRef<HTMLDialogElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  const firstMatch = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const available = departments.length > 0;
-  const asking = mode === "ask" || (mode === "auto" && !files.length && /\?\s*$/.test(description));
+  const auto = mode === "auto" && !files.length;
+  const lookup = auto && mapLookup(description);
+  const target = lookup || (auto && mapEnhancement(description));
+  const asking = mode === "ask" || (auto && !target &&
+    /(?:[?？]$|^(?:who|what|when|where|why|which|how|does|do we|is there|are there)\b)/i.test(description.trim()));
+  const scoped = departments.filter(({ id }) => !scope || id === scope);
+  const matches = target ? matchingMaps(target, scoped, maps) : [];
+  const recent = maps.filter((map) => !scope || map.domainId === scope).slice(0, 3);
   const disabled = pending || !available;
-  const actionLabel = asking ? "Ask maps" : mode === "outline" ? "Open outline" : "Draft process";
+  const actionLabel = matches.length > 1 ? "Choose map" : lookup ? "Open map" : target ? "Improve process" :
+    asking ? "Ask maps" : mode === "outline" ? "Open outline" : "Draft process";
   const hasContent = files.length > 0 || !!description.trim();
+  useUnsavedDraftWarning(!asking && (hasContent || pending));
 
   async function start(action: Start, id = scope || (departments.length === 1 ? departments[0].id : "")) {
     setError("");
@@ -59,7 +73,7 @@ export function MapLanding({ compose, firstName, actorId, model, departments, sc
         const suggestion = await requestMapSuggestion(actorId, id, { description: brief, mapId: null, revision: 0 }, files, signal);
         const result = await suggestion.json();
         if (!suggestion.ok) { setError(result.error); return; }
-        editor.suggestion = { description: brief, map: result.map, reply: result.reply, filenames: files.map((file) => file.name) };
+        editor.suggestion = { description: brief, map: result.map, discovery: result.discovery, reply: result.reply, filenames: files.map((file) => file.name) };
       }
       if (!signal.aborted) open(editor);
     } catch { setError("Could not open the draft. Your input is still here. Try again."); }
@@ -82,7 +96,7 @@ export function MapLanding({ compose, firstName, actorId, model, departments, sc
     }
     const files = [...brief.files];
     setFiles(files);
-    setMode("suggest");
+    setMode(department || files.length ? "suggest" : "auto");
     // The Home shortcut only copies input. Only the explicit Draft process
     // action from a resolved chat request has a department and starts generation.
     if (department) void start({ kind: "suggest", description: brief.description, files }, department.id);
@@ -123,8 +137,18 @@ export function MapLanding({ compose, firstName, actorId, model, departments, sc
     setError(problem ?? "");
     if (!problem) { setFiles(next); setMode("suggest"); setAnswer(undefined); composer.current?.focus(); }
   }
+  function selectMap({ id, domainId }: MapDirectory["maps"][number]) {
+    if (lookup) return router.push(`/modules/${domainId}/maps/${id}`);
+    router.push(prepareMapBrief(actorId, { mapId: id, domainId, description, files: [] }));
+  }
   function submit() {
     if (disabled) return;
+    if (target) {
+      if (matches.length === 1) selectMap(matches[0]);
+      else if (matches.length) firstMatch.current?.focus();
+      else setError("No saved map matches. Check the name and department or create a new process.");
+      return;
+    }
     if (asking) return void ask();
     if (mode !== "outline") return void start({ kind: "suggest", description, files });
     try { void start({ kind: "outline", map: importMapMarkdown(description, "New process.md") }); }
@@ -140,15 +164,21 @@ export function MapLanding({ compose, firstName, actorId, model, departments, sc
     <input hidden type="file" ref={importInput} aria-label="Import Markdown file" accept=".md"
       onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ""; }} />
     <div className="map-hero">
-      <Greeting name={firstName} />
-      <h1><b>Describe a <span>process</span>.</b> We <span>map</span> it.</h1>
+      {recent.length > 0 && <section className="map-recent" aria-label="Continue working">
+        <div><h2>Continue working</h2><button type="button" onClick={browse}>Browse processes <ChevronRight /></button></div>
+        <div className="map-recent-list">{recent.map((map) =>
+          <Link key={map.id} href={`/modules/${map.domainId}/maps/${map.id}`}>
+            <Workflow aria-hidden="true" /><span><strong>{map.name}</strong>
+            <small>{departments.find(({ id }) => id === map.domainId)?.name}</small></span>
+          </Link>)}</div>
+      </section>}
+      <h1>{model ? <>Create or improve a <span>process</span></> : <>Create a <span>process</span></>}</h1>
       {available ? <>
-        <div className="map-subtitle">{asking ? "Ask a question about approved processes in" :
-          mode === "outline" ? "What would you like to map in" : "What would you like to map or ask across"}
-          <MapScope compact departments={departments} value={scope} onChange={(value) => { setScope(value); setAnswer(undefined); setError(""); }} disabled={pending} />?</div>
+        <div className="map-subtitle">{asking ? "Ask about approved maps in" : "Scope"}
+          <MapScope compact departments={departments} value={scope} onChange={(value) => { setScope(value); setAnswer(undefined); setError(""); }} disabled={pending} /></div>
         <form className="map-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-          <textarea ref={composer} autoFocus rows={2} disabled={pending} required={!files.length} aria-label={mode === "ask" ? "Ask about approved maps" : "Describe a process"}
-            maxLength={asking ? 1000 : 6000} minLength={asking || mode === "outline" ? 2 : 12} value={description}
+          <textarea ref={composer} autoFocus={!recent.length} rows={2} disabled={pending} required={!files.length} aria-label={mode === "ask" ? "Ask about approved maps" : "Describe a process"}
+            maxLength={asking ? 1000 : 6000} minLength={lookup || asking || mode === "outline" ? 2 : 12} value={description}
             placeholder={asking ? "Which teams handle exceptions?" : mode === "outline" ? "# Process name, then one bullet for each step…" : "Describe a process, ask about your maps, or add files…"}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && mode !== "outline") {
@@ -172,6 +202,16 @@ export function MapLanding({ compose, firstName, actorId, model, departments, sc
           </div>
         </form>
         {pending && <p role="status" className="map-hint">{asking ? "Checking approved maps…" : "Preparing your draft…"}</p>}
+        {target && <div className="map-match" aria-live="polite">
+          {matches.length === 1 && <span>{lookup ? "Open" : "Preview changes to"} <strong>{matches[0].name}</strong> · {scoped.find(d => d.id === matches[0].domainId)?.name}</span>}
+          {matches.length > 1 && <>Choose a map
+            {matches.map((map, index) => <button ref={index === 0 ? firstMatch : null} key={map.id} type="button" onClick={() => selectMap(map)}>
+              {map.name} · {scoped.find(d => d.id === map.domainId)?.name}{map.purpose && " — " + map.purpose}
+            </button>)}</>}
+          <button type="button" onClick={() => { setError(""); setMode("suggest"); composer.current?.focus(); }}>Create a new process</button>
+        </div>}
+        {!pending && !files.length && model && !asking && !target && mode !== "outline" &&
+          <p className="map-hint">AI can use department resources, approved maps and activity summaries you can access.</p>}
         {!!files.length && <p className="map-hint">File text goes to the AI provider when you send. Only the draft you save is shared.</p>}
         {mode === "outline" && <p className="map-hint">Use a heading and up to 30 list items. The first and last items become Start and End. Your text stays in notes.md.</p>}
         {error && <p className="map-error" role="alert">{error}</p>}
@@ -182,30 +222,21 @@ export function MapLanding({ compose, firstName, actorId, model, departments, sc
             <Workflow /> {source.name} · v{source.version}</Link>)}
         </article>}
         <div className="map-quick">
-          <button type="button" disabled={pending} onClick={() => {
+          {!model && <button type="button" disabled={pending} onClick={() => {
             setAnswer(undefined); setError("");
-            if (model) setMode("suggest");
-            setDescription((text) => {
-              const prefix = model ? "Document the current process as it works today. " : "# Current process\n- ";
-              if ((!model && text) || text.startsWith(prefix) || text.length + prefix.length > 6000) return text;
-              return prefix + text;
-            });
+            setDescription((text) => text || "# Current process\n- ");
             composer.current?.focus();
-          }}><FileText /> Document as-is</button>
+          }}><FileText /> Document as-is</button>}
           {model && <button type="button" disabled={pending || !!files.length} aria-pressed={mode === "outline"} onClick={() => {
             setAnswer(undefined); setError(""); setMode(mode === "outline" ? "auto" : "outline");
             composer.current?.focus();
           }}><ListOrdered /> Use outline</button>}
           <button type="button" ref={newButton} disabled={pending} onClick={() => void start({ kind: "blank" })}><MapPlus /> Blank map</button>
+          {model && <button type="button" disabled={pending} onClick={() => upload.current?.click()}><Upload /> Upload files</button>}
+          <button type="button" disabled={pending} onClick={() => importInput.current?.click()}><FileDown /> Import a map</button>
         </div>
       </> : <p className="map-no-access">You need department membership to create or open a map. <Link href="/modules">View departments</Link></p>}
     </div>
-    {available && <div className="map-imports">
-      {model && <button type="button" disabled={pending} onClick={() => upload.current?.click()}>
-        <Upload /><strong>Upload your files <ChevronRight /></strong><small>SOPs, transcripts, or process documents</small></button>}
-      <button type="button" disabled={pending} onClick={() => importInput.current?.click()}>
-        <FileDown /><strong>Import a map <ChevronRight /></strong><small>Workshape diagram.md or a Markdown outline</small></button>
-    </div>}
     <dialog ref={picker} className="workspace-dialog map-department-picker" aria-labelledby="choose-department">
       <div className="workspace-dialog-header"><div><h2 id="choose-department">Choose a department</h2>
         <p>Members can see the map once you save the draft.</p></div>

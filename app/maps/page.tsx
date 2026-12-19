@@ -1,3 +1,4 @@
+import { assistantEnabled } from "@/lib/assistant-settings";
 import { Shell } from "@/components/shell";
 import { MapWorkspace } from "@/components/map-workspace";
 import { aiProviderAvailable } from "@/lib/ai-provider";
@@ -10,7 +11,7 @@ export const metadata = { title: "Processes" };
 export default async function MapsPage() {
   const actor = await requireActor();
   return <Shell actor={actor} section="maps">
-    <MapWorkspace actorId={actor.id} firstName={actor.name.trim().split(/\s+/)[0]} directory={mapDirectory(actor)}
+    <MapWorkspace showChats={assistantEnabled()} actorId={actor.id} directory={mapDirectory(actor)}
       model={aiProviderAvailable() ? defaultAiModel() : null} />
   </Shell>;
 }

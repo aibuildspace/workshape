@@ -84,8 +84,8 @@ export function SetupWizard({ modules, canCreateModule, aiAvailable, department,
       {domainChoice === "new" && canCreateModule && <label>New department name<input required minLength={2} maxLength={60}
         value={newDomainName} onChange={(event) => setNewDomainName(event.target.value)} placeholder="e.g. People" /></label>}
       <div className="setup-outcome"><strong>On approval</strong><p>{domainChoice === "new" ?
-        `Workshape will create the ${newDomainName.trim() || "named"} department and add ${chosenTemplate.toolNames} with ${chosenTemplate.objectNames}.` :
-        `Workshape will add ${chosenTemplate.toolNames} with ${chosenTemplate.objectNames} to ${chosenModule?.name || "the selected department"}.`}</p>
+        `Daywide will create the ${newDomainName.trim() || "named"} department and add ${chosenTemplate.toolNames} with ${chosenTemplate.objectNames}.` :
+        `Daywide will add ${chosenTemplate.toolNames} with ${chosenTemplate.objectNames} to ${chosenModule?.name || "the selected department"}.`}</p>
         {chosenTemplate.id === "employee-lifecycle" && <p>HR coordinators manage plans. Department members can open their assigned tasks.</p>}
         <p>Record access follows each tool’s permissions.</p></div>
       <ToolManifestSummary toolId={chosenTemplate.id} />

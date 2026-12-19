@@ -1,5 +1,7 @@
 "use client";
 
+import { RecordRow } from "@/components/record-row";
+import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
 
 type Role = "employee" | "manager" | "hr" | "function_owner" | "directory_only";
@@ -8,7 +10,8 @@ type Person = { id: string; name: string; role: Role; managerId: string | null;
 const roleNames: Record<Role, string> = { employee: "Employee", manager: "Manager", hr: "HR reviewer",
   function_owner: "HR function owner", directory_only: "Directory only" };
 
-export function OrganisationChart({ people }: { people: Person[] }) {
+export function OrganisationChart({ people, objectHref }: { people: Person[]; objectHref: string }) {
+  const employeeHref = (id: string) => objectHref + (objectHref.includes("?") ? "&" : "?") + "person=" + id;
   const [query, setQuery] = useState("");
   const [department, setDepartment] = useState("");
   const [view, setView] = useState<"chart" | "list">("chart");
@@ -45,7 +48,7 @@ export function OrganisationChart({ people }: { people: Person[] }) {
     return <li key={person.id}>
       <article className={`org-person-card${filtering && matches.some((match) => match.id === person.id) ? " is-match" : ""}`}>
         <span className="org-person-avatar" aria-hidden="true">{person.name.trim().slice(0, 1).toUpperCase()}</span>
-        <div><h3>{person.name}</h3><p>{person.jobTitle || roleNames[person.role]}</p>
+        <div><h3><Link prefetch={false} href={employeeHref(person.id)}>{person.name}</Link></h3><p>{person.jobTitle || roleNames[person.role]}</p>
           <small>{person.department || "No team"}{person.role === "directory_only" ? " · Directory only" : ""} · {children.get(person.id)?.length ?? 0} {(children.get(person.id)?.length ?? 0) === 1 ? "direct report" : "direct reports"}</small></div>
         {reports.length > 0 && !filtering && <button type="button" aria-label={`${expanded ? "Collapse" : "Expand"} reports for ${person.name}`}
           aria-expanded={expanded} onClick={() => setCollapsed((current) => {
@@ -82,10 +85,10 @@ export function OrganisationChart({ people }: { people: Person[] }) {
       </div> : <div className="case-table-scroll" role="region" aria-label="Reporting list" tabIndex={0}>
         <table className="case-table"><caption className="sr-only">People and reporting managers</caption>
           <thead><tr><th scope="col">Person</th><th scope="col">Position</th><th scope="col">Team</th><th scope="col">Reports to</th><th scope="col">Direct reports</th></tr></thead>
-          <tbody>{matches.map((person) => <tr key={person.id}><td><strong>{person.name}</strong><small className="row-compact-meta">{roleNames[person.role]}</small></td>
+          <tbody>{matches.map((person) => <RecordRow key={person.id}><td><Link data-row-action className="text-link" prefetch={false} href={employeeHref(person.id)}>{person.name}</Link><small className="row-compact-meta">{roleNames[person.role]}</small></td>
             <td>{person.jobTitle || "—"}</td><td>{person.department || "—"}</td>
             <td>{person.managerId ? byId.get(person.managerId)?.name ?? "Unknown" : "—"}</td>
-            <td>{children.get(person.id)?.length ?? 0}</td></tr>)}</tbody>
+            <td>{children.get(person.id)?.length ?? 0}</td></RecordRow>)}</tbody>
         </table>
       </div>}
   </section>;

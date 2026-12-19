@@ -45,7 +45,7 @@ export function mapMarkdown(map: DepartmentMap, sources: { id: string; name: str
   // A fenced, versioned payload preserves branches, positions and notes without
   // parsing or executing diagram syntax. Never include approval or account state.
   const data = JSON.stringify(map, null, 2).replaceAll("`", "\\u0060").replaceAll("<", "\\u003c");
-  diagram.push("```", "", "<details>", "<summary>Workshape map data</summary>", "", "```workshape-map-v1", data, "```", "", "</details>", "");
+  diagram.push("```", "", "<details>", "<summary>Daywide map data</summary>", "", "```workshape-map-v1", data, "```", "", "</details>", "");
   return { "overview.md": overview.join("\n"), "diagram.md": diagram.join("\n"), "notes.md": map.notes ?? "" };
 }
 
@@ -56,7 +56,7 @@ export function importMapMarkdown(input: string, filename: string): DepartmentMa
     const match = /^```workshape-map-v1\n([\s\S]*?)\n```$/m.exec(text);
     try { if (match) return departmentMapSchema.parse(JSON.parse(match[1])); }
     catch { /* Report a single actionable error for malformed JSON or invalid maps. */ }
-    throw new Error("This map has invalid or unsupported Workshape data. Export diagram.md again.");
+    throw new Error("This map has invalid or unsupported Daywide data. Export diagram.md again.");
   }
   if (text.length > mapNotesLimit) throw new Error("Use up to 16,000 characters for a Markdown outline.");
   const lines = text.split("\n");
@@ -67,7 +67,7 @@ export function importMapMarkdown(input: string, filename: string): DepartmentMa
     const label = bullet?.[1].trim();
     return label ? [label] : [];
   });
-  if (!items.length) throw new Error("Add a list of steps. Start each line with a dash or a number, or import a Workshape diagram.md.");
+  if (!items.length) throw new Error("Add a list of steps. Start each line with a dash or a number, or import a Daywide diagram.md.");
   if (items.length > 30) throw new Error("Use up to 30 list items for a process map.");
   const steps = items.map((label, index) => ({
     id: `step_${index + 1}`, label: label.slice(0, 100).padEnd(2, "…"),

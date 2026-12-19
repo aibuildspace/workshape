@@ -17,7 +17,7 @@ type Task = {
   id: string; title: string; dueDate: string; assigneeId: string; assigneeName: string; revision: number; completedAt: string | null;
 };
 type AssignedTask = Pick<Task, "id" | "title" | "dueDate" | "revision"> & {
-  employeeName: string; kind: LifecycleKind; targetDate: string; status: PlanStatus; completedAt: string | null;
+  planId: string; employeeName: string; kind: LifecycleKind; targetDate: string; status: PlanStatus; completedAt: string | null;
 };
 
 export function isLifecycleCoordinator(actor: Actor, grant: ReturnType<typeof domainGrant>) {
@@ -64,7 +64,7 @@ export function lifecyclePlanOptions(actor: Actor, domainId: string) {
 }
 
 const planColumns = `p.id, p.employee_name AS employeeName, p.kind, p.target_date AS targetDate, p.status, p.created_at AS createdAt`;
-const assignedColumns = `t.id, t.title, t.due_date AS dueDate, t.revision, t.completed_at AS completedAt,
+const assignedColumns = `t.id, t.plan_id AS planId, t.title, t.due_date AS dueDate, t.revision, t.completed_at AS completedAt,
   p.employee_name AS employeeName, p.kind, p.target_date AS targetDate, p.status`;
 
 export function lifecycleWorkspace(actor: Actor, domainId: string) {
@@ -108,11 +108,11 @@ export function lifecycleTaskDetail(actor: Actor, domainId: string, id: string) 
 }
 
 export function assignedLifecycleWork(actor: Actor) {
-  const tasks = db().prepare(`SELECT t.id, t.title, t.due_date AS due, p.kind, p.domain_id AS domainId
+  const tasks = db().prepare(`SELECT t.id, t.plan_id AS planId, t.title, t.due_date AS due, p.kind, p.domain_id AS domainId
     FROM hr_lifecycle_tasks t JOIN hr_lifecycle_plans p ON p.id = t.plan_id AND p.status = 'open'
     JOIN module_tools mt ON mt.domain_id = p.domain_id AND mt.tool_id = 'employee-lifecycle'
     WHERE t.assignee_id = ? AND t.completed_at IS NULL`).all(actor.id) as {
-      id: string; title: string; due: string; kind: LifecycleKind; domainId: string;
+      id: string; planId: string; title: string; due: string; kind: LifecycleKind; domainId: string;
     }[];
   return tasks.filter(({ domainId }) => Boolean(domainGrant(actor, domainId)));
 }

@@ -45,7 +45,7 @@ export async function POST(request: Request) {
       reason: output.reason, question: output.question, traceId });
   } catch (error) {
     const status = APICallError.isInstance(error) ? error.statusCode : undefined;
-    console.error("Workshape landscape suggestion failed.", { status: status ?? "unavailable" });
+    console.error("Daywide landscape suggestion failed.", { status: status ?? "unavailable" });
     return Response.json({ error: "AI could not suggest a handoff. Choose the target manually or try again." }, { status: 502 });
   }
 }

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createAccount, requestManagerId, roles, type Actor } from "./accounts";
 import { clarificationReasonLabel, clarificationReasons, validClarificationReason } from "./clarification";
 import { db, transaction } from "./db";
-import { processTemplates, draftFromTemplate } from "./process-templates";
+import { processTemplates, draftFromTemplate, serviceTemplateId } from "./process-templates";
 import { calculateManagementTrends, managementPrivacyFloor, type ManagementCase, type ManagementEvent } from "./management-metrics";
 import { definitionSchema, draftSchema, needsHr, normalizeDraft, type Draft, type EditorInput } from "./process";
 
@@ -49,19 +49,24 @@ type VersionRow = {
 export const statuses = {
   manager_review: "Manager review",
   hr_review: "HR review",
+  service_assigned: "Assigned",
+  in_progress: "In progress",
+  resolved: "Resolved",
+  closed: "Closed without resolution",
   needs_information: "Waiting for information",
   approved: "Approved",
   declined: "Declined",
 } as const;
 
 type CaseStatus = keyof typeof statuses;
-export type ReviewDecision = "approve" | "decline" | "request_information" | "respond";
+export const reviewDecisions = ["approve", "decline", "request_information", "respond", "start", "resolve", "close"] as const;
+export type ReviewDecision = typeof reviewDecisions[number];
 
 type CaseRow = {
   id: string; process_id: string; version: number; requester_id: string; requester_name: string;
-  manager_id: string; hr_reviewer_id: string | null; assigned_id: string | null; assigned_name: string | null;
+  manager_id: string | null; responder_id: string | null; hr_reviewer_id: string | null; assigned_id: string | null; assigned_name: string | null;
   planned_hr_reviewer_name: string | null; delegated_by_name: string | null;
-  answers: string; definition: string; status: CaseStatus; resume_status: "manager_review" | "hr_review" | null;
+  answers: string; definition: string; status: CaseStatus; resume_status: "manager_review" | "hr_review" | "service_assigned" | "in_progress" | null;
   created_at: string; updated_at: string;
 };
 
@@ -80,7 +85,7 @@ const caseSelect = `SELECT c.*, requester.name AS requester_name, assignee.name 
   LEFT JOIN users planned_hr ON planned_hr.id = v.hr_reviewer_id
   LEFT JOIN case_delegations active_grant ON active_grant.case_id = c.id AND active_grant.ended_at IS NULL
   LEFT JOIN users grantor ON grantor.id = active_grant.delegator_id`;
-const caseVisibility = `(? IN (c.requester_id, c.manager_id, c.hr_reviewer_id) OR
+const caseVisibility = `(? IN (c.requester_id, c.manager_id, c.hr_reviewer_id, c.responder_id) OR
   (c.assigned_id = ? AND EXISTS (SELECT 1 FROM case_delegations d WHERE d.case_id = c.id
     AND d.delegate_id = ? AND d.ended_at IS NULL AND d.expires_at > ? AND d.step = c.status)))`;
 
@@ -121,7 +126,7 @@ export function listEditableProcesses(actor: Actor) {
   return rows.map((row) => {
     const draft = parseDraft(row.draft);
     return {
-      id: row.id, name: draft.name || "Untitled process", purpose: draft.purpose, ownerName: row.owner_name,
+      id: row.id, service: Boolean(draft.service), name: draft.name || "Untitled process", purpose: draft.purpose, ownerName: row.owner_name,
       version: row.published_version, dirty: row.revision !== row.published_revision, updatedAt: row.updated_at,
     };
   });
@@ -129,6 +134,7 @@ export function listEditableProcesses(actor: Actor) {
 
 type ManagedProcessRow = ProcessRow & {
   total_cases: number; manager_review: number; hr_review: number; needs_information: number;
+  service_assigned: number; in_progress: number; resolved: number; closed: number;
   approved: number; declined: number; waiting_48h: number; clarified_cases: number;
 };
 
@@ -142,7 +148,11 @@ export function listManagedProcesses(actor: Actor, asOf = new Date()) {
     count(c.id) FILTER (WHERE c.status = 'needs_information') AS needs_information,
     count(c.id) FILTER (WHERE c.status = 'approved') AS approved,
     count(c.id) FILTER (WHERE c.status = 'declined') AS declined,
-    count(c.id) FILTER (WHERE c.status IN ('manager_review', 'hr_review', 'needs_information')
+    count(c.id) FILTER (WHERE c.status = 'service_assigned') AS service_assigned,
+    count(c.id) FILTER (WHERE c.status = 'in_progress') AS in_progress,
+    count(c.id) FILTER (WHERE c.status = 'resolved') AS resolved,
+    count(c.id) FILTER (WHERE c.status = 'closed') AS closed,
+    count(c.id) FILTER (WHERE c.assigned_id IS NOT NULL
       AND c.updated_at <= ?) AS waiting_48h,
     count(c.id) FILTER (WHERE EXISTS (SELECT 1 FROM case_events e
       WHERE e.case_id = c.id AND e.kind = 'Information requested')) AS clarified_cases
@@ -157,7 +167,9 @@ export function listManagedProcesses(actor: Actor, asOf = new Date()) {
     totalCases: row.total_cases, managerReview: row.manager_review, hrReview: row.hr_review,
     needsInformation: row.needs_information, approved: row.approved, declined: row.declined,
     waiting48h: row.waiting_48h, clarifiedCases: row.clarified_cases,
-    activeCases: row.manager_review + row.hr_review + row.needs_information,
+    ...(row.template_id === serviceTemplateId ? { service: { assigned: row.service_assigned, inProgress: row.in_progress,
+      resolved: row.resolved, closed: row.closed } } : {}),
+    activeCases: row.manager_review + row.hr_review + row.needs_information + row.service_assigned + row.in_progress,
   }));
 }
 
@@ -168,7 +180,7 @@ export function managedProcess(actor: Actor, id: string, asOf = new Date()) {
 }
 
 export function managedProcessTrends(actor: Actor, id: string, asOf = new Date()) {
-  managedProcess(actor, id, asOf);
+  const process = managedProcess(actor, id, asOf);
   const cases = db().prepare(`SELECT id, created_at AS createdAt, updated_at AS updatedAt, status
     FROM cases WHERE process_id = ? AND created_at <= ? ORDER BY created_at`)
     .all(id, asOf.toISOString()) as ManagementCase[];
@@ -176,7 +188,7 @@ export function managedProcessTrends(actor: Actor, id: string, asOf = new Date()
     events.created_at AS at FROM case_events events JOIN cases c ON c.id = events.case_id
     WHERE c.process_id = ? AND events.created_at <= ? ORDER BY events.case_id, events.id`)
     .all(id, asOf.toISOString()) as ManagementEvent[];
-  return calculateManagementTrends(cases, events, asOf);
+  return calculateManagementTrends(cases, events, asOf, Boolean(process.service));
 }
 
 export function managedClarificationReasons(actor: Actor, id: string) {
@@ -201,6 +213,7 @@ export function editableProcess(actor: Actor, id: string): EditorInput & { publi
   if (!row || !canEditProcess(actor, row)) throw missing();
   return {
     id, draft: parseDraft(row.draft), ownerId: row.owner_id,
+    ...(row.template_id === serviceTemplateId && row.domain_id && canReadDomain(actor, row.domain_id) ? serviceRoute(id, 0) : {}),
     hrReviewerId: row.hr_reviewer_id ?? "", questions: JSON.parse(row.questions) as string[],
     revision: row.revision, publishedVersion: row.published_version,
     hasChanges: row.revision !== row.published_revision,
@@ -534,8 +547,8 @@ export function setAppTemplateInstalled(actor: Actor, raw: unknown) {
     throw new WorkflowError("Choose an app template and department.");
   const input = parsed.data;
   return transaction(() => {
-    if (!db().prepare("SELECT 1 FROM domains WHERE id = ?").get(input.domainId))
-      throw new WorkflowError("Choose an existing department.");
+    const department = db().prepare("SELECT name FROM domains WHERE id = ?").get(input.domainId) as { name: string } | undefined;
+    if (!department) throw new WorkflowError("Choose an existing department.");
     const active = db().prepare(`SELECT id FROM processes WHERE domain_id = ? AND template_id = ?
       AND uninstalled_at IS NULL LIMIT 1`).get(input.domainId, input.templateId) as { id: string } | undefined;
     if (input.installed) {
@@ -554,6 +567,7 @@ export function setAppTemplateInstalled(actor: Actor, raw: unknown) {
       }
       if (input.processId || input.expectedRevision) throw new WorkflowError("This app changed. Reload before installing it.", 409);
       const draft = draftFromTemplate(input.templateId)!;
+      if (draft.service) draft.name = `Service requests · ${department.name}`.slice(0, 100);
       const id = randomUUID();
       const at = now();
       db().prepare(`INSERT INTO processes
@@ -611,6 +625,8 @@ export function assignProcessDomain(actor: Actor, processId: string, domainId: s
     throw new WorkflowError("Choose an existing department.");
   if (domainId && !canEditProcess(actor, row) && !domainGrant(actor, domainId)?.canOrganizeApps)
     throw new WorkflowError("You need app organization permission in the destination department.", 403);
+  if (row.template_id === serviceTemplateId && row.domain_id !== domainId)
+    throw new WorkflowError("Add Service requests in the destination department so it has its own responders.", 409);
   db().prepare("UPDATE processes SET domain_id = ? WHERE id = ?").run(domainId, processId);
   return true;
 }
@@ -678,9 +694,47 @@ export function provisionAccount(actor: Actor, input: {
   catch { throw new WorkflowError("The account could not be created. Check the manager and try again."); }
 }
 
+// Version zero holds the editable route. Positive versions are immutable alongside process_versions.
+function serviceRoute(processId: string, version: number) {
+  const route = db().prepare("SELECT responder_id, backup_id FROM service_routes WHERE process_id = ? AND version = ?")
+    .get(processId, version) as { responder_id: string | null; backup_id: string | null } | undefined;
+  return { responderId: route?.responder_id ?? "", backupId: route?.backup_id ?? "" };
+}
+
+export function serviceEditor(actor: Actor, processId: string) {
+  const process = getProcessRow(processId);
+  if (!process || process.template_id !== serviceTemplateId || !process.domain_id || !canEditProcess(actor, process)) throw missing();
+  if (!canReadDomain(actor, process.domain_id)) return { members: [], published: null, canChoose: false };
+  const members = db().prepare(`SELECT u.id, u.name FROM users u JOIN domain_memberships m ON m.user_id = u.id
+    WHERE m.domain_id = ? ORDER BY u.name, u.id`).all(process.domain_id) as { id: string; name: string }[];
+  return { members: members.map((member) => ({ ...member })), canChoose: true, published: process.published_version ? serviceRoute(processId, process.published_version) : null };
+}
+
+const serviceCandidates = `FROM service_routes r JOIN processes p ON p.id = r.process_id
+    JOIN domain_memberships m ON m.domain_id = p.domain_id AND m.user_id IN (r.responder_id, r.backup_id)
+    JOIN users u ON u.id = m.user_id
+    WHERE p.template_id = ? AND p.published_version = r.version AND p.uninstalled_at IS NULL AND u.id <> ?`;
+
+export function availableServiceForms(actor: Actor) {
+  const rows = db().prepare(`SELECT DISTINCT p.id ${serviceCandidates}`).all(serviceTemplateId, actor.id) as { id: string }[];
+  return new Set(rows.map((row) => row.id));
+}
+
+function serviceAssignment(processId: string, version: number, requesterId: string) {
+  return db().prepare(`SELECT u.id, u.name ${serviceCandidates} AND p.id = ? AND r.version = ?
+    ORDER BY u.id = r.responder_id DESC LIMIT 1`).get(serviceTemplateId, requesterId, processId, version) as
+      { id: string; name: string } | undefined;
+}
+
+export function serviceResponderName(actor: Actor, processId: string, version: number) {
+  return serviceAssignment(processId, version, actor.id)?.name ?? null;
+}
+
 const editorSchema = z.object({
   id: z.uuid().nullable(), revision: z.number().int().nonnegative(),
   draft: draftSchema, ownerId: z.uuid(), hrReviewerId: z.union([z.uuid(), z.literal("")]),
+  responderId: z.union([z.uuid(), z.literal("")]).optional(),
+  backupId: z.union([z.uuid(), z.literal("")]).optional(),
   questions: z.array(z.string().max(400)).max(15),
 });
 
@@ -725,10 +779,28 @@ export function saveDefinition(actor: Actor, raw: EditorInput, publish: boolean,
       throw new WorkflowError("Choose an existing HR owner and reviewer.");
     }
 
+    if (Boolean(cleanDraft.service) !== (previous?.template_id === serviceTemplateId))
+      throw new WorkflowError("Add Service requests from the department’s request form templates.");
+    let routeChanged = false;
+    if (cleanDraft.service) {
+      if (cleanDraft.escalation || input.hrReviewerId) throw new WorkflowError("Service requests use a department responder.");
+      const original = serviceRoute(id, 0);
+      const canChoose = previous?.domain_id && canReadDomain(actor, previous.domain_id);
+      if (!canChoose && (input.responderId !== undefined || input.backupId !== undefined)) throw missing();
+      routeChanged = Boolean(canChoose && (original.responderId !== (input.responderId || "") || original.backupId !== (input.backupId || "")));
+      if (publish && !input.responderId) throw new WorkflowError("Choose a department responder before publishing.");
+      if (input.responderId && input.backupId === input.responderId) throw new WorkflowError("Choose a different backup responder.");
+      if (routeChanged || publish) {
+        const members = new Set(serviceEditor(actor, id).members.map(({ id }) => id));
+        if ([input.responderId, input.backupId].some((user) => user && !members.has(user)))
+          throw new WorkflowError("Choose responders who are current members of this department.");
+      }
+    } else if (input.responderId || input.backupId) throw new WorkflowError("This form does not use department responders.");
+
     const definition = JSON.stringify(cleanDraft);
     const questions = JSON.stringify(input.questions);
     const reviewer = input.hrReviewerId || null;
-    const changed = !previous || previous.draft !== definition || previous.questions !== questions ||
+    const changed = routeChanged || !previous || previous.draft !== definition || previous.questions !== questions ||
       previous.owner_id !== input.ownerId || previous.hr_reviewer_id !== reviewer;
     const revision = (previous?.revision ?? 0) + Number(changed);
     const published = previous?.published_version ?? null;
@@ -743,7 +815,14 @@ export function saveDefinition(actor: Actor, raw: EditorInput, publish: boolean,
         published_version, published_revision, updated_at, domain_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(id, input.ownerId, definition, reviewer, questions, revision, nextVersion, publish ? revision : null, now(), initialDomainId);
     }
+    if (routeChanged) {
+      db().prepare(`INSERT INTO service_routes (process_id, version, responder_id, backup_id) VALUES (?, 0, ?, ?)
+        ON CONFLICT(process_id, version) DO UPDATE SET responder_id = excluded.responder_id, backup_id = excluded.backup_id`)
+        .run(id, input.responderId || null, input.backupId || null);
+    }
     if (publish && nextVersion !== null && nextVersion !== published) {
+      if (cleanDraft.service) db().prepare("INSERT INTO service_routes (process_id, version, responder_id, backup_id) VALUES (?, ?, ?, ?)")
+        .run(id, nextVersion, input.responderId!, input.backupId || null);
       db().prepare("INSERT INTO process_versions VALUES (?, ?, ?, ?, ?, ?, ?)")
         .run(id, nextVersion, definition, input.ownerId, reviewer, actor.id, now());
     }
@@ -806,24 +885,27 @@ export function submitRequest(actor: Actor, input: { processId: string; version:
       }
       throw new WorkflowError("This form version is unavailable. Reopen the current form and try again.", 409);
     }
-    const answers = JSON.stringify(normalizeAnswers(parseDraft(row.definition), input.answers));
+    const definition = parseDraft(row.definition);
+    const answers = JSON.stringify(normalizeAnswers(definition, input.answers));
     if (existing) {
       if (existing.process_id !== input.processId || existing.version !== input.version || existing.answers !== answers) {
         throw new WorkflowError("This submission identifier was already used for a different request.", 409);
       }
       return { id: existing.id, created: false };
     }
-    const managerId = requestManagerId(actor);
-    if (!managerId) {
-      throw new WorkflowError("Your account needs an assigned manager before you can submit a request.", 409);
-    }
+    const responder = definition.service ? serviceAssignment(row.process_id, row.version, actor.id) : undefined;
+    const reviewerId = definition.service ? responder?.id : requestManagerId(actor);
+    if (!reviewerId) throw new WorkflowError(definition.service
+      ? "No other responder is available. Ask the form owner to publish an eligible responder or backup."
+      : "Your account needs an assigned manager before you can submit a request.", 409);
     const id = randomUUID();
     const at = now();
-    db().prepare(`INSERT INTO cases(id, process_id, version, requester_id, manager_id, hr_reviewer_id, answers,
-      status, assigned_id, idempotency_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, 'manager_review', ?, ?, ?, ?)`)
-      .run(id, row.process_id, row.version, actor.id, managerId, answers, managerId, input.requestKey, at, at);
+    db().prepare(`INSERT INTO cases(id, process_id, version, requester_id, manager_id, responder_id, answers,
+      status, assigned_id, idempotency_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, row.process_id, row.version, actor.id, responder ? null : reviewerId, responder?.id ?? null,
+        answers, responder ? "service_assigned" : "manager_review", reviewerId, input.requestKey, at, at);
     recordEvent(id, actor, "Submitted", "");
-    notifyAssignment(id, managerId, actor.id, "New request assigned to you");
+    notifyAssignment(id, reviewerId, actor.id, "New request assigned to you");
     return { id, created: true };
   });
 }
@@ -878,11 +960,30 @@ export function suggestedProcesses(sourceId: string) {
   return rows.map(parseVersion);
 }
 
-export function listCases(actor: Actor) {
+function serviceSummary(row: CaseRow) {
+  const answers = JSON.parse(row.answers) as Record<string, string>;
+  return { type: answers.request_type, urgency: answers.urgency, summary: answers.summary.slice(0, 160) };
+}
+
+// Keep case answers and notes out of shared team records.
+export function responderIncident(actor: Actor, id: string) {
+  const row = caseForActor(actor, id);
+  if (row.responder_id !== actor.id || serviceSummary(row).type !== "Incident") return null;
+  const process = getProcessRow(row.process_id);
+  if (process?.template_id !== serviceTemplateId || !process.domain_id) return null;
+  const last = db().prepare("SELECT MAX(id) AS id FROM case_events WHERE case_id = ?").get(id);
+  return { domainId: process.domain_id, version: Number(last?.id),
+    canAct: row.assigned_id === actor.id && (row.status === "service_assigned" || row.status === "in_progress") };
+}
+
+export function listCases(actor: Actor, includeServiceSummary = false, serviceDepartmentId?: string) {
   expireCaseDelegations();
-  const rows = db().prepare(caseSelect + ` WHERE ${caseVisibility} ORDER BY c.updated_at DESC`)
-    .all(actor.id, actor.id, actor.id, now()) as CaseRow[];
+  const department = serviceDepartmentId === undefined ? "" : ` AND c.responder_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM processes p WHERE p.id = c.process_id AND p.domain_id = ? AND p.template_id = ?)`;
+  const rows = db().prepare(caseSelect + ` WHERE ${caseVisibility}${department} ORDER BY c.updated_at DESC`)
+    .all(actor.id, actor.id, actor.id, now(), ...(serviceDepartmentId === undefined ? [] : [serviceDepartmentId, serviceTemplateId])) as CaseRow[];
   return rows.map((row) => ({
+    ...(includeServiceSummary && row.responder_id ? { service: serviceSummary(row) } : {}),
     ...summarizeCase(row), isRequester: row.requester_id === actor.id, needsAction: row.assigned_id === actor.id,
     delegatedByName: row.assigned_id === actor.id ? row.delegated_by_name : null,
   }));
@@ -893,7 +994,7 @@ export function latestOpenRequestsByProcess(actor: Actor) {
     SELECT id, process_id AS processId, status, ROW_NUMBER() OVER (
       PARTITION BY process_id ORDER BY updated_at DESC, created_at DESC, id DESC
     ) AS position
-    FROM cases WHERE requester_id = ? AND status IN ('manager_review', 'hr_review', 'needs_information')
+    FROM cases WHERE requester_id = ? AND assigned_id IS NOT NULL
   ) WHERE position = 1`).all(actor.id) as { id: string; processId: string; status: CaseStatus }[];
   return new Map(rows.map(({ processId, id, status }) => [processId, { id, status }]));
 }
@@ -1052,7 +1153,8 @@ export function caseDetail(actor: Actor, id: string) {
     canDelegate: originalReviewer(actor, row) && row.assigned_id === actor.id && !activeDelegation,
     canRevokeDelegation: activeDelegation?.delegator_id === actor.id,
     isActingDelegate: activeDelegation?.delegate_id === actor.id,
-    canReview: row.assigned_id === actor.id && (row.status === "manager_review" || row.status === "hr_review"),
+    canReview: row.assigned_id === actor.id && (row.status === "manager_review" || row.status === "hr_review" ||
+      row.status === "service_assigned" || row.status === "in_progress"),
     canRespond: row.assigned_id === actor.id && row.status === "needs_information",
   };
 }
@@ -1082,7 +1184,8 @@ export function decideCase(actor: Actor, id: string, expectedEvent: number, deci
   correctedAnswers?: Record<string, string>, rawClarificationReason?: string) {
   const note = rawNote.trim();
   if (note.length > 4000) throw new WorkflowError("Keep the note under 4,000 characters.");
-  if (decision !== "approve" && !note) throw new WorkflowError("Enter a note for this action.");
+  if (!reviewDecisions.includes(decision)) throw new WorkflowError("Choose an available action.");
+  if (decision !== "approve" && decision !== "start" && !note) throw new WorkflowError("Enter a note for this action.");
   if (decision === "request_information" && !validClarificationReason(rawClarificationReason ?? "")) {
     throw new WorkflowError("Choose why more information is needed.");
   }
@@ -1103,15 +1206,24 @@ export function decideCase(actor: Actor, id: string, expectedEvent: number, deci
       if (!correctedAnswers) throw new WorkflowError("Reopen the case and complete the response form.");
       updatedAnswers = JSON.stringify(normalizeAnswers(parseDraft(row.definition), correctedAnswers));
       status = row.resume_status;
-      assigned = status === "manager_review" ? row.manager_id : hr;
+      assigned = row.responder_id ?? (status === "manager_review" ? row.manager_id : hr);
       event = "Information provided";
-    } else if (decision !== "respond" && (row.status === "manager_review" || row.status === "hr_review")) {
-      if (decision === "request_information") {
-        status = "needs_information";
-        resume = row.status;
-        assigned = row.requester_id;
-        event = "Information requested";
-      } else if (decision === "decline") {
+    } else if (decision === "request_information" && (row.status === "manager_review" || row.status === "hr_review" ||
+      row.status === "service_assigned" || row.status === "in_progress")) {
+      status = "needs_information";
+      resume = row.status;
+      assigned = row.requester_id;
+      event = "Information requested";
+    } else if (decision === "start" && row.status === "service_assigned") {
+      status = "in_progress";
+      assigned = row.responder_id;
+      event = "Work started";
+    } else if ((decision === "resolve" || decision === "close") &&
+      (row.status === "service_assigned" || row.status === "in_progress")) {
+      status = decision === "resolve" ? "resolved" : "closed";
+      event = statuses[status];
+    } else if ((decision === "approve" || decision === "decline") && (row.status === "manager_review" || row.status === "hr_review")) {
+      if (decision === "decline") {
         status = "declined";
         event = "Declined";
       } else if (row.status === "manager_review" && needsHr(parseDraft(row.definition), JSON.parse(row.answers))) {
@@ -1145,7 +1257,7 @@ export function decideCase(actor: Actor, id: string, expectedEvent: number, deci
         .run(eventId, row.answers, updatedAnswers);
     }
     notifyAssignment(id, assigned, actor.id, event === "Information requested" ? "More information requested" :
-      event === "Information provided" ? "Request returned for review" : "Request assigned for HR review");
+      event === "Information provided" ? "Request returned for review" : row.responder_id ? event : "Request assigned for HR review");
     return { eventId, actedAsDelegate: delegation?.delegate_id === actor.id };
   });
 }

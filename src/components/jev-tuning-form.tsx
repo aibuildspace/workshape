@@ -167,7 +167,7 @@ export function JevTuningForm({ providerReady, defaultModel, tuning }: {
   const latest = history.runs[0];
   const canSelect = !pending && providerReady;
   return <>
-    <p className="field-hint">Use reviewed development examples to train a Workshape calibration for Jev. Use independently reviewed holdout examples to compare both scorers before activation.</p>
+    <p className="field-hint">Use reviewed development examples to train a Daywide calibration for Jev. Use independently reviewed holdout examples to compare both scorers before activation.</p>
     <div className="ai-jev-selection">
       <p className="muted">{active ? <>Your fictional assessments use tuned Jev · {active.model}<br />
         Run started <time dateTime={active.startedAt}>{date(active.startedAt)}</time></> : "Your fictional assessments use base Jev."}</p>

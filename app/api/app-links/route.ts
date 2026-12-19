@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     return Response.json({ recommendations, traceId });
   } catch (error) {
     const status = APICallError.isInstance(error) ? error.statusCode : undefined;
-    console.error("Workshape app link suggestions failed.", { status: status ?? "unavailable" });
+    console.error("Daywide app link suggestions failed.", { status: status ?? "unavailable" });
     return Response.json({ error: "Could not suggest links right now. You can still add them manually." }, { status: 502 });
   }
 }

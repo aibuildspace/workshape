@@ -6,7 +6,9 @@ import { canManageDomain, canReadDomain, WorkflowError } from "./workflow";
 import { writeMapFiles } from "./map-files";
 import { mapMarkdown, mapOrder, type MapFile } from "./map-markdown";
 import { agentObjectLinks, departmentLibraryLinks } from "./department-library";
-import { processTitle } from "./process";
+import { draftSchema, processTitle, ruleLabel } from "./process";
+import { lifecycleToolDefaults, toolManifest } from "./tool-manifests";
+import { activeMapAgents } from "./agents";
 import { mapReviewIssues } from "./department-map-review";
 
 export { aiDepartmentMapSchema, departmentMapSchema, type DepartmentMap } from "./department-map-schema";
@@ -54,17 +56,46 @@ export function requestFormMaps(actor: Actor, processId: string, version: number
   });
 }
 
-type SourceUse = "context" | "editor" | "files";
+// Only send the published intake contract and installed tool capabilities.
+// Record values, user assignments, implementation details and skill prompts stay local.
+function formContext(definition: string) {
+  const parsed = draftSchema.safeParse(JSON.parse(definition));
+  if (!parsed.success) return;
+  const form = parsed.data;
+  return {
+    fields: form.fields.map(({ label, required }) => ({ label, required })),
+    routing: form.escalation ? "Manager review, then HR after manager approval if " + ruleLabel(form) : ruleLabel(form),
+  };
+}
+
+function toolContext(id: string) {
+  const tool = toolManifest(id);
+  if (!tool) return;
+  const workflow = tool.workflow;
+  return {
+    roles: Object.values(tool.roles).map(({ name }) => name),
+    forms: Object.values(tool.forms).map(({ title }) => title),
+    ...("stages" in workflow ? {
+      stages: Object.values(workflow.stages),
+      reviewRequiredFor: workflow.review_required_for.map((key) => workflow.stages[key]),
+      terminalStages: workflow.terminal_stages.map((key) => workflow.stages[key]),
+    } : { summary: workflow.summary, states: Object.values(workflow.states) }),
+    ...(id === "employee-lifecycle" ? { starterChecklists: lifecycleToolDefaults.starter_checklists } : {}),
+  };
+}
+
+type SourceUse = "context" | "assistant" | "editor" | "files";
 export function mapSources(actor: Actor, domainId: string, use: SourceUse = "context") {
   const department = domain(actor, domainId);
   // Keep the model's catalog bounded. Linked forms remain navigable even
   // when more than 30 other forms have been published in the department.
-  const limit = use === "context" ? 30 : -1;
+  const limit = use === "context" || use === "assistant" ? 30 : -1;
   const apps = db().prepare(`SELECT p.id, p.published_version AS version,
+      CASE WHEN ? THEN v.definition END AS definition,
       json_extract(v.definition, '$.name') AS name, json_extract(v.definition, '$.purpose') AS purpose
     FROM processes p JOIN process_versions v ON v.process_id = p.id AND v.version = p.published_version
     WHERE p.domain_id = ? AND p.uninstalled_at IS NULL ORDER BY p.updated_at DESC LIMIT ?`)
-    .all(domainId, limit) as { id: string; version: number; name: string; purpose: string }[];
+    .all(Number(use === "assistant"), domainId, limit) as { id: string; version: number; name: string; purpose: string; definition: string | null }[];
   const tools = db().prepare(`SELECT t.id, t.name, t.description FROM module_tools m
     JOIN tools t ON t.id = m.tool_id WHERE m.domain_id = ? ORDER BY t.name LIMIT ?`)
     .all(domainId, limit) as { id: string; name: string; description: string }[];
@@ -74,7 +105,8 @@ export function mapSources(actor: Actor, domainId: string, use: SourceUse = "con
   const links = use === "editor" ? departmentLibraryLinks(actor, domainId) : null;
   function resource(item: typeof tools[number], kind: "Tool" | "Object") {
     const id = `${kind.toLowerCase()}:${item.id}`;
-    const source = { id, kind, name: item.name, description: item.description };
+    const source = { id, kind, name: item.name, description: item.description,
+      ...(use === "assistant" && kind === "Tool" ? { workflow: toolContext(item.id) } : {}) };
     if (!links) return source;
     const agents = kind === "Object" ? agentObjectLinks(actor, domainId, item.id) : [];
     const href = links.get(id) ?? (agents.length === 1 ? agents[0].href :
@@ -87,10 +119,16 @@ export function mapSources(actor: Actor, domainId: string, use: SourceUse = "con
       ...apps.map((app) => ({
         id: appReference(app.id, app.version), kind: "Published app",
         name: use === "context" ? app.name : processTitle(app.name), description: app.purpose,
+        ...(app.definition ? { intake: formContext(app.definition) } : {}),
         ...(links ? { href: `/processes/${app.id}/request` } : {}),
       })),
       ...tools.map((item) => resource(item, "Tool")),
       ...objects.map((item) => resource(item, "Object")),
+      ...activeMapAgents(actor, domainId, limit).map(({ id, name, description, input, output }) => ({
+        id: `agent:${id}`, kind: "Agent", name, description,
+        ...(use === "assistant" ? { input, output } : {}),
+        ...(links ? { href: `/agents/${id}` } : {}),
+      })),
     ],
   };
 }

@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
 import { roleLabel } from "@/lib/account-display";
 import { departmentSettingsHref } from "@/lib/department-navigation";
@@ -12,32 +15,43 @@ export function ResourceAccess({ departments, review }: { departments: { id: str
     <Link className="text-link" href="/modules">Open departments <span aria-hidden="true">→</span></Link>
   </section>;
 
+  return <AccessSelection key={`${review.department.id}:${review.subject.id}`} departments={departments} review={review} />;
+}
+
+function AccessSelection({ departments, review }: { departments: { id: string; name: string }[]; review: Review }) {
+  const [department, setDepartment] = useState(review.department.id);
+  const [person, setPerson] = useState(review.subject.id);
+  const switching = department !== review.department.id;
+  const pending = switching || person !== review.subject.id;
   return <>
     <div className="panel content-panel resource-access-controls">
       {departments.length > 1 ? <form action="/admin/permissions">
         <input type="hidden" name="view" value="resources" />
-        <label>Department<select name="department" defaultValue={review.department.id}>
+        <label>Department<select name="department" value={department} onChange={event => setDepartment(event.target.value)}>
           {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
         </select></label>
         <button type="submit" className="button button-secondary">Open department</button>
       </form> : <p><strong>Department</strong> {review.department.name}</p>}
-      <form action="/admin/permissions">
+      {!switching && <form action="/admin/permissions">
         <input type="hidden" name="view" value="resources" />
         <input type="hidden" name="department" value={review.department.id} />
-        <label>Person<select name="person" defaultValue={review.subject.id}>
+        <label>Person<select name="person" value={person} onChange={event => setPerson(event.target.value)}>
           {review.people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
         </select></label>
         <button type="submit" className="button button-primary">Review access</button>
-      </form>
+      </form>}
     </div>
 
+    {pending ? <p className="notice" role="status">{switching
+      ? "Open the selected department to choose a person."
+      : "Choose Review access to see permissions for the selected person."}</p> :
     <section className="panel content-panel resource-access-review" aria-labelledby="effective-resource-access">
       <div className="resource-access-heading">
         <div><h2 id="effective-resource-access">Access for {review.subject.name}</h2>
           <p className="muted">{roleLabel[review.subject.role]} · {review.subject.membership === "Function owner" ?
             "Implicit department admin access" : review.subject.membership}</p>
         </div>
-        <Link className="text-link" href={departmentSettingsHref(review.department.id, "members")}>Manage members <span aria-hidden="true">→</span></Link>
+        <Link className="text-link" href={departmentSettingsHref(review.department.id, "members", {}, { person: review.subject.id })}>Manage members <span aria-hidden="true">→</span></Link>
       </div>
       <p className="muted">Review the current rules. Resource placement and links do not grant record access.</p>
       <div className="resource-access-list">
@@ -64,6 +78,6 @@ export function ResourceAccess({ departments, review }: { departments: { id: str
           </details>;
         })}
       </div>
-    </section>
+    </section>}
   </>;
 }

@@ -53,7 +53,7 @@ function recordActivity(input: {
         input.promptPilotEventId ?? null);
     return input.id;
   } catch {
-    console.error("Workshape AI activity recording failed.");
+    console.error("Daywide AI activity recording failed.");
     return null;
   }
 }

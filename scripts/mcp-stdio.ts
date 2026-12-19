@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { actorForMcpToken } from "../src/lib/accounts";
-import { mcpInstructions, mcpServerInfo, registerWorkshapeTools } from "../src/lib/mcp-tools";
+import { mcpInstructions, mcpServerInfo, registerWorkspaceTools } from "../src/lib/mcp-tools";
 
 // Desktop clients can launch this from any working directory.
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
@@ -29,10 +29,10 @@ try {
   serveStdio(() => {
     const server = new McpServer(mcpServerInfo, { instructions: mcpInstructions });
     // Recheck token expiry and the mapped account on every tool call.
-    registerWorkshapeTools(server, () => actorForMcpToken(token));
+    registerWorkspaceTools(server, () => actorForMcpToken(token));
     return server;
   });
 } catch (error) {
-  console.error(error instanceof Error ? error.message : "Could not start the Workshape MCP server.");
+  console.error(error instanceof Error ? error.message : "Could not start the Daywide MCP server.");
   process.exitCode = 1;
 }

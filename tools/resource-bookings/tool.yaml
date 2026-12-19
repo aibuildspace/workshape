@@ -1,0 +1,62 @@
+schema_version: 1
+id: resource-bookings
+version: 1
+name: Resource bookings
+kind: resource_bookings
+description: Reserve rooms and shared equipment without overlapping bookings.
+template:
+  description: Set up a department calendar for rooms, vehicles and equipment with availability checks and cancellations.
+  suggested_department: Facilities
+objects:
+  team-bookings:
+    id: team-bookings
+    kind: team_bookings
+    name: Reservations
+    description: Bookable resources, time slots and cancellations
+table_bindings:
+  adapter: resource-bookings.sqlite.v1
+  operational:
+    - team_booking_resources
+    - team_bookings
+  dbt_models: []
+  dbt_usage: none
+access_policy: bookings.department.v1
+role_assignment: existing_policy
+access_summary: Members see booking titles and organisers and can cancel their own bookings. Administrators also manage resources and can cancel any booking.
+roles:
+  administrator:
+    name: Department administrator
+    description: Manage resources and cancel department bookings.
+  member:
+    name: Department member
+    description: See the schedule, book a resource and cancel your bookings.
+forms:
+  resource:
+    title: Manage resources
+    implementation: bookings.resource
+    contract: bookings.resource.v1
+    audience: department_admin
+  book:
+    title: Book a resource
+    implementation: bookings.book
+    contract: bookings.book.v1
+    audience: department_member
+  cancel:
+    title: Cancel a booking
+    implementation: bookings.cancel
+    contract: bookings.cancel.v1
+    audience: organiser_or_admin
+views:
+  workspace:
+    title: Resource bookings
+    implementation: bookings.workspace
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: bookings.transitions.v1
+  states:
+    booked: Booked
+    cancelled: Cancelled
+  summary: Reserve a time on one day in Sydney time. Cancelling frees that slot and keeps the booking history.
+defaults: {}

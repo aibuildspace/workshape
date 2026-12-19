@@ -1,3 +1,4 @@
+import { RecordRow } from "@/components/record-row";
 import Link from "next/link";
 import { ChevronRight, Inbox, Plus } from "lucide-react";
 import { openNotification } from "../actions";
@@ -13,12 +14,12 @@ import { requireActor } from "@/lib/web-auth";
 import { withWorkOrigin, type WorkOrigin } from "@/lib/work-navigation";
 import { caseRowsForWork, dueFilters, filterAssignedWork, listAssignedWork, workFilterParams,
   workFilters, workKinds, workQueueHref, type WorkFilters } from "@/lib/work-queue";
-import { listCases, listDomains, listNotifications, listPublishedProcesses, statuses } from "@/lib/workflow";
+import { availableServiceForms, listCases, listDomains, listNotifications, listPublishedProcesses, statuses } from "@/lib/workflow";
 
 export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
   const actor = await requireActor();
   const query = await searchParams;
-  const cases = listCases(actor);
+  const cases = listCases(actor, true);
   const canReview = actor.role !== "employee" || cases.some((item) => !item.needsAction && !item.isRequester);
   const filters = workFilters(query, canReview);
   const assigned = listAssignedWork(actor, cases);
@@ -31,9 +32,12 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
   }
   const today = workDate();
   const visibleWork = filters.view === "assigned" ? filterAssignedWork(assigned, filters, visibleCases, departments, today) : [];
+  const transitionDepartments = new Set(visibleWork.flatMap(item =>
+    item.kind === "lifecycle" && item.departmentId ? [item.departmentId] : []));
   const alerts = listNotifications(actor);
   const returnParams = workFilterParams(filters).toString();
-  const canStartRequest = Boolean(requestManagerId(actor)) && listPublishedProcesses().length > 0;
+  const canStartRequest = availableServiceForms(actor).size > 0 || Boolean(requestManagerId(actor) &&
+    listPublishedProcesses().some((app) => !app.definition.service));
   const clearHref = workQueueHref(workFilters({ view: filters.view }, canReview));
   const filtersInUse: { label: string; reset: Partial<WorkFilters> }[] = [];
   if (filters.query) filtersInUse.push({ label: `Search: ${filters.query}`, reset: { query: "" } });
@@ -90,6 +94,8 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
             <a className="text-link" href={`/work/export${returnParams ? `?${returnParams}` : ""}`}>Export cases</a>}
         </div>
         {filters.view === "assigned" ? <>
+          {[...transitionDepartments].map(id => <Link key={id} className="text-link hr-work-lookup"
+            href={openWork(`/hr/${id}?view=tasks`)}>Match plans to employees · {departments.get(id)}</Link>)}
           {visibleWork.length > 0 ? <ul className="assigned-work-list">
             {visibleWork.map((item) => {
               const department = item.departmentId && departments.get(item.departmentId);
@@ -122,9 +128,10 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
             <caption className="sr-only">Cases you can access</caption>
             <thead><tr><th scope="col">Process</th><th scope="col">Requested by</th><th scope="col">Status</th>
               <th scope="col">Assigned to</th><th scope="col">Updated</th></tr></thead>
-            <tbody>{visibleCases.map((item) => <tr key={item.id}>
-              <td><Link className="text-link work-case-link" href={openWork(`/cases/${item.id}`)}>
+            <tbody>{visibleCases.map((item) => <RecordRow key={item.id}>
+              <td><Link data-row-action className="text-link work-case-link" href={openWork(`/cases/${item.id}`)}>
                 {processTitle(item.name)}<small>#{item.id.slice(0, 8)}</small></Link>
+                {item.service && <small className="service-case-summary">{item.service.type} · {item.service.urgency} · {item.service.summary}</small>}
                 <small className="row-compact-meta">{item.requesterName} · <time dateTime={item.updatedAt}>{formatDate(item.updatedAt)}</time></small>
                 {!item.needsAction && item.assignedName && <small className="row-compact-meta">Assigned to {item.assignedName}</small>}
                 {item.needsAction && item.delegatedByName && <small className="row-compact-meta">Delegated by {item.delegatedByName}</small>}</td>
@@ -132,7 +139,7 @@ export default async function WorkQueue({ searchParams }: PageProps<"/work">) {
               <td><Status value={item.status} /></td>
               <td>{item.needsAction ? "You" : item.assignedName ?? "—"}</td>
               <td><time dateTime={item.updatedAt}>{formatDate(item.updatedAt)}</time></td>
-            </tr>)}</tbody>
+            </RecordRow>)}</tbody>
           </table></div> : <div className="empty">
             <Inbox aria-hidden="true" size={26} />
             <h2>{filtered ? "No cases match these filters" : filters.view === "mine" ? "You haven’t submitted any requests" : "No other review cases"}</h2>

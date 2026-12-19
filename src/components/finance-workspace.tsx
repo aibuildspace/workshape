@@ -1,7 +1,9 @@
 "use client";
 
+import { RecordRow } from "@/components/record-row";
 import Link from "next/link";
 import Form from "next/form";
+import { departmentSettingsHref } from "@/lib/department-navigation";
 import { withToolContext, type ToolContext } from "@/lib/tool-navigation";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -10,7 +12,7 @@ import type { financeDetail } from "@/lib/finance";
 import { financeExampleCsv, financeUploadDefinition, ledgerHeaders, planHeaders, type FinanceUploadKind } from "@/lib/finance-file-template";
 import { withWorkOrigin, type WorkOrigin } from "@/lib/work-navigation";
 import { formatLedgerAmount as amount, ledgerComparisons, type LedgerPostings, type LedgerPostingScope } from "@/lib/finance-ledger-types";
-import { FinanceLedgerAnalysis } from "./finance-ledger-analysis";
+import { explainHref, FinanceLedgerAnalysis } from "./finance-ledger-analysis";
 import { MenuDisclosure } from "./menu-disclosure";
 
 type Detail = ReturnType<typeof financeDetail>;
@@ -20,14 +22,15 @@ const financeViews = {
   budgets: { label: "Budget planner", description: "Create and approve budget versions for comparison." },
   forecasts: { label: "Reforecast", description: "Create and approve forecasts against the approved budget." },
   spend: { label: "Spend requests", description: "Review planned spend against the remaining budget and match approved requests to ledger journals." },
+  reports: { label: "Financial reports", description: "Review balances and statements from posted journals." },
   close: { label: "Month-end review", description: "Capture explanations, resolve exceptions, and sign off the month." },
 };
 type View = keyof typeof financeViews;
 
 function day(value: string) { return new Date(value).toLocaleDateString("en-AU", { timeZone: "Australia/Sydney" }); }
 
-function FinanceForm({ domainId, operation, children, label, upload }: {
-  domainId: string; children: React.ReactNode; label: string;
+function FinanceForm({ domainId, operation, children, label, upload, blocked, onReset }: {
+  domainId: string; children: React.ReactNode; label: string; blocked?: boolean; onReset?: () => void;
 } & ({ operation: FinanceOperation; upload?: never } | { operation?: never; upload: FinanceUploadKind })) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -35,8 +38,10 @@ function FinanceForm({ domainId, operation, children, label, upload }: {
   const [success, setSuccess] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (error) errorRef.current?.focus(); }, [error]);
+  useEffect(() => { if (blocked) setError(""); }, [blocked]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (blocked) return;
     const form = event.currentTarget;
     const raw = new FormData(form);
     const data: Record<string, string> = {};
@@ -49,9 +54,14 @@ function FinanceForm({ domainId, operation, children, label, upload }: {
             const result = await response.json().catch(() => null) as { success?: string; error?: string } | null;
             return response.ok && result ? result : { error: result?.error || "The upload could not be saved. Try again." };
           }) : await financeMutation(domainId, operation, data);
-        if (result.error) { setError(result.error); return; }
+        if (result.error) {
+          setError(result.error);
+          if (operation === "close") router.refresh();
+          return;
+        }
         setSuccess(result.success || "Saved.");
         form.reset();
+        onReset?.();
         router.refresh();
       } catch {
         setError("The request could not be completed. Try again.");
@@ -60,7 +70,7 @@ function FinanceForm({ domainId, operation, children, label, upload }: {
   }
   return <form className="finance-form" onSubmit={submit}>
     {children}
-    <button className="button button-primary" type="submit" disabled={pending}>{pending ? "Saving…" : label}</button>
+    <button className="button button-primary" type="submit" disabled={pending || blocked}>{pending ? "Saving…" : label}</button>
     {error && <p className="form-error" ref={errorRef} tabIndex={-1} role="alert">{error}</p>}
     {success && <p className="notice" role="status">{success}</p>}
   </form>;
@@ -74,15 +84,50 @@ function FinanceFileField({ title, kind, period }: { title: string; kind: Financ
     <p className="field-hint" id={helpId}>Upload CSV, TSV, or Excel up to 2 MB. Use <code>{columns}</code> in the first row.
       For Excel, use values in one worksheet with these headers. Use one currency and up to two decimal places.</p>
     <p className="field-hint"><a className="text-link" href={`data:text/csv;charset=utf-8,${encodeURIComponent(financeExampleCsv(kind, period))}`}
-      download={`workshape-${kind}-example-${period}.csv`}>Download example CSV</a>. Replace the example rows with your own records before uploading.</p>
+      download={`daywide-${kind}-example-${period}.csv`}>Download example CSV</a>. Replace the example rows with your own records before uploading.</p>
   </>;
 }
 
-export function FinanceWorkspace({ detail, view, navigation, workOrigin, initialPostings, canOpenPayroll, aiAvailable, canConfigureAi }: {
-  detail: Detail; view: View; navigation: ToolContext;
+type ReviewFields = { account: string; costCenter: string; journal: string };
+
+function ExplainVariance({ detail, initial }: { detail: Detail; initial?: ReviewFields }) {
+  const empty = { account: "", costCenter: "", journal: "" };
+  const [fields, setFields] = useState(initial ?? empty);
+  const { account, costCenter, journal } = fields;
+  const accountRows = detail.comparison.filter(row => row.account === account.trim());
+  const match = accountRows.find(row => row.costCenter === costCenter.trim());
+  const unmatched = account.trim() && costCenter.trim() && !match;
+  const centres = accountRows.length ? accountRows : detail.comparison;
+  return <section id="explain-variance" tabIndex={-1} className="panel content-panel">
+    <h3>Explain a variance · {detail.period}</h3>
+    <FinanceForm domainId={detail.domain.id} operation="variance" label="Save explanation" onReset={() => setFields(empty)}>
+      <input type="hidden" name="period" value={detail.period} />
+      <div className="finance-fields">
+        <label>Account<input name="account" list="review-accounts" required maxLength={80} value={account}
+          onChange={e => setFields({ ...fields, account: e.target.value })} /></label>
+        <datalist id="review-accounts">{[...new Set(detail.comparison.map(row => row.account))].map(value =>
+          <option key={value} value={value} />)}</datalist>
+        <label>Cost centre<input name="costCenter" list="review-centres" required maxLength={80} value={costCenter}
+          onChange={e => setFields({ ...fields, costCenter: e.target.value })} /></label>
+        <datalist id="review-centres">{[...new Set(centres.map(row => row.costCenter))].map(value =>
+          <option key={value} value={value} />)}</datalist>
+        <label>Journal reference (optional)<input name="journal" maxLength={80} value={journal}
+          onChange={e => setFields({ ...fields, journal: e.target.value })} /></label>
+      </div>
+      {match && <p className="field-hint">Actual {amount(match.actual)} · Budget {amount(match.budget)} · Variance {amount(match.variance)}</p>}
+      {unmatched && <div className="notice" role="status">No matching account and cost centre for {detail.period}. Check both entries.
+        <label className="finance-confirm"><input key={JSON.stringify([account, costCenter])} type="checkbox" required
+          name="confirmUnmatched" value="yes" /> Save this unmatched combination anyway</label></div>}
+      <label>Explanation<textarea name="note" required minLength={4} maxLength={2000} /></label>
+    </FinanceForm>
+  </section>;
+}
+
+export function FinanceWorkspace({ initialReview, detail, reportPanel, view, navigation, workOrigin, initialPostings, canOpenPayroll, aiAvailable, canConfigureAi }: {
+  initialReview?: ReviewFields; detail: Detail; reportPanel?: React.ReactNode; view: View; navigation: ToolContext;
   aiAvailable: boolean; canConfigureAi: boolean;
   workOrigin?: WorkOrigin; canOpenPayroll: boolean;
-  initialPostings?: { scope: LedgerPostingScope; result: LedgerPostings };
+  initialPostings?: { scope: LedgerPostingScope; reportHref?: string; result: LedgerPostings };
 }) {
   const domainId = detail.domain.id;
   const base = `/finance/${domainId}`;
@@ -99,11 +144,20 @@ export function FinanceWorkspace({ detail, view, navigation, workOrigin, initial
     if (versionId) query.set("version", versionId);
     return withWorkOrigin(withToolContext(`${base}?${query}${versionId ? "#finance-plan-comparison" : ""}`, navigation), workOrigin);
   };
-  const postingsHref = (month: string, account: string, costCenter: string) => {
-    const query = new URLSearchParams({ view: "actuals", period: month, postings: "1", account, costCenter });
+  const postingsHref = (month: string, account: string, costCenter: string, journal?: string) => {
+    const query = new URLSearchParams({ view: "actuals", period: month, postings: "1" });
+    if (journal) query.set("journal", journal);
+    else { query.set("account", account); query.set("costCenter", costCenter); }
     return withWorkOrigin(withToolContext(`${base}?${query}#finance-ledger-postings`, navigation), workOrigin);
   };
-  const toolLinks = <>{Object.entries(financeViews).map(([tab, { label }]) => <Link key={tab}
+  const blockers = [];
+  if (!detail.hasActualLines) blockers.push({ text: "Import ledger entries", href: financeHref("actuals") + "#finance-ledger-import" });
+  if (!detail.hasBudgetLines) blockers.push({ text: "Approve a budget with lines for this month", href: financeHref("budgets") });
+  const counts = detail.outstanding;
+  if (counts?.open) blockers.push({ text: `Resolve open variances (${counts.open})`, href: "#variance-" + detail.variances.find(v => v.status === "open")?.id });
+  if (counts?.pending) blockers.push({ text: `Decide spend requests (${counts.pending})`, href: financeHref("spend") + "#finance-requests" });
+  if (counts?.unmatched) blockers.push({ text: `Match approved spend (${counts.unmatched})`, href: financeHref("spend") + "#finance-requests" });
+  const toolLinks = <>{Object.entries(financeViews).filter(([tab]) => tab !== "reports" || detail.reportsInstalled).map(([tab, { label }]) => <Link key={tab}
     href={financeHref(tab, period, tab === view ? selectedVersion?.id : undefined)} aria-current={view === tab ? "page" : undefined}>{label}</Link>)}
     {canOpenPayroll && <Link href={withWorkOrigin(withToolContext(`${base}/payroll`, navigation), workOrigin)}>Payroll payments</Link>}</>;
   return <div className="finance-workspace">
@@ -113,8 +167,9 @@ export function FinanceWorkspace({ detail, view, navigation, workOrigin, initial
       <nav aria-label="Finance tools">{toolLinks}</nav>
     </MenuDisclosure>
     <div className="finance-title-row">
-      <div><h2>{financeViews[view].label}</h2><p className="muted">{financeViews[view].description}</p></div>
-      <Form action={base} className="finance-period" aria-label="Reporting period">
+      <div><h2>{financeViews[view].label}</h2><p className="muted">{financeViews[view].description}</p>
+        {detail.payrollCurrency && <p className="field-hint">Payroll journals use {detail.payrollCurrency}. Use the same currency for imports and plans.</p>}</div>
+      {view !== "reports" && <Form action={base} className="finance-period" aria-label="Reporting period">
         <input type="hidden" name="view" value={view} />
         {selectedVersion && <input type="hidden" name="version" value={selectedVersion.id} />}
         {Object.entries({ ...navigation, ...workOrigin }).map(([name, value]) =>
@@ -122,9 +177,19 @@ export function FinanceWorkspace({ detail, view, navigation, workOrigin, initial
         <label>Period<input key={period} type="month" name="period" defaultValue={period} required
           min="0001-01" max="9999-12" placeholder="YYYY-MM" pattern="[0-9]{4}-(0[1-9]|1[0-2])" /></label>
         <button className="button button-secondary">Show period</button>
-      </Form>
+      </Form>}
     </div>
-    {signed && <p className="notice">{period} signed off by {signed.signedBy} on {day(signed.signedAt)}.</p>}
+    {view==="reports" && reportPanel}
+    {view === "actuals" && <div className="finance-ledger-route">
+      {detail.reportsInstalled ? <Link className="text-link" href={financeHref("reports") + "&report=ledger"}>
+        Open general ledger balances
+      </Link> : detail.canManage ? <span>For general ledger balances, select <b>Add missing tools</b> under <Link
+        className="text-link" href={departmentSettingsHref(domainId, "tools") + "#tool-finance-suite"}>Finance tools</Link>.</span> :
+        <span>Ask a department admin to enable Financial reports for general ledger balances.</span>}
+      {detail.hasActualLines && <Link className="text-link" href={withWorkOrigin(withToolContext(
+        `${base}?view=actuals&period=${period}&postings=1#finance-ledger-postings`, navigation), workOrigin)}>View ledger postings</Link>}
+    </div>}
+    {view!=="reports" && signed && <p className="notice">{period} signed off by {signed.signedBy} on {day(signed.signedAt)}.</p>}
     {view === "actuals" && <>
       {!signed && (!detail.hasActualLines || !detail.hasBudgetLines) && <section className="panel content-panel finance-setup" aria-labelledby="finance-setup-title">
         <h3 id="finance-setup-title">Set up the {period} comparison</h3>
@@ -137,16 +202,21 @@ export function FinanceWorkspace({ detail, view, navigation, workOrigin, initial
             <Link className="text-link" href={financeHref("budgets")}>Open Budget planner</Link>
             {detail.canManage ? ` to prepare and approve a budget with lines for ${period}.` :
               ` to prepare a budget with lines for ${period}, then ask a department admin to approve it.`}</>}</li>
-          <li>Review the comparison, then use Ask Finance to explore differences.</li>
+          <li>Review the comparison, then open postings to check any differences.</li>
         </ol>
       </section>}
       {(detail.hasActualLines || signed) && <section className="panel content-panel"><h3>{period} comparison</h3>
         {signed && !detail.hasBudgetLines && <p className="notice">This signed period has no recorded budget lines.</p>}
-        {detail.hasActualLines && detail.comparison.length ? <div className="case-table-scroll" role="region" aria-label="Budget and actuals comparison" tabIndex={0}><table className="case-table finance-table"><thead><tr>
-          <th>Account</th><th>Cost centre</th><th>Actual</th><th>Budget</th><th>Variance</th><th>Forecast</th>
-        </tr></thead><tbody>{detail.comparison.map((line) => <tr key={JSON.stringify([line.account, line.costCenter])}>
-          <th scope="row">{line.account}</th><td>{line.costCenter}</td><td>{amount(line.actual)}</td>
-          <td>{amount(line.budget)}</td><td>{amount(line.variance)}</td><td>{amount(line.forecast)}</td></tr>)}</tbody></table></div>
+        {detail.hasActualLines && detail.comparison.length ? <div className="case-table-scroll finance-comparison-region" role="region" aria-label="Budget and actuals comparison" tabIndex={0}><table className="case-table finance-table finance-comparison"><thead><tr>
+          <th>Account</th><th>Cost centre</th><th>Actual</th><th>Budget</th><th>Variance</th><th>Forecast</th><th>Review</th>
+        </tr></thead><tbody>{detail.comparison.map((line) => <RecordRow key={JSON.stringify([line.account, line.costCenter])}>
+          <th scope="row">{line.account}</th><td data-label="Cost centre">{line.costCenter}</td><td data-label="Actual">{amount(line.actual)}</td>
+          <td data-label="Budget">{amount(line.budget)}</td><td data-label="Variance">{amount(line.variance)}</td><td data-label="Forecast">{amount(line.forecast)}</td>
+          <td><div className="finance-analysis-actions">
+            <Link data-row-action className="text-link" prefetch={false} href={postingsHref(period, line.account, line.costCenter)}>View postings</Link>
+            {!signed && <Link className="text-link" prefetch={false}
+              href={explainHref(financeHref("close"), line.account, line.costCenter)}>Explain variance</Link>}
+          </div></td></RecordRow>)}</tbody></table></div>
           : <p className="muted">No ledger entries for {period}. Choose another reporting period or {detail.canManage ? "import a ledger file" : "ask a department admin to import a ledger file"} to see actuals.</p>}
       </section>}
       {(detail.hasActualLines || initialPostings) && <FinanceLedgerAnalysis key={JSON.stringify([domainId, period, initialPostings?.scope])} domainId={domainId} period={period}
@@ -206,8 +276,8 @@ export function FinanceWorkspace({ detail, view, navigation, workOrigin, initial
             <label>Amount<input name="amount" inputMode="decimal" required placeholder="0.00" /></label></div>
           <label>Reason<textarea name="reason" required minLength={4} maxLength={2000} /></label>
         </FinanceForm></section>}
-      <section className="panel content-panel"><h3>Requests · {period}</h3>{detail.spends.length ? <ul className="finance-records">
-        {detail.spends.map((item) => <li key={item.id}><div><strong>{item.title}</strong>
+      <section id="finance-requests" className="panel content-panel"><h3>Requests · {period}</h3>{detail.spends.length ? <ul className="finance-records">
+        {detail.spends.map((item) => <li key={item.id} id={`spend-${item.id}`} tabIndex={-1}><div><strong>{item.title}</strong>
           <small>{item.period} · {item.account} / {item.costCenter} · {amount(item.amount)} · {item.requestedBy}</small>
           {item.status === "pending" && <small>Remaining approved budget: {item.available === null ? "No matching budget line" : amount(item.available)}</small>}
           {item.postedJournal && <small>Matched ledger journal: {item.postedJournal}</small>}
@@ -226,17 +296,15 @@ export function FinanceWorkspace({ detail, view, navigation, workOrigin, initial
             </FinanceForm>}</li>)}</ul> : <p className="muted">No spend requests for this period.</p>}</section>
     </>}
     {view === "close" && <>
-      {!signed && <section className="panel content-panel"><h3>Explain a variance · {period}</h3>
-        <FinanceForm key={period} domainId={domainId} operation="variance" label="Save explanation">
-          <input type="hidden" name="period" value={period} />
-          <div className="finance-fields"><label>Account<input name="account" required maxLength={80} /></label>
-            <label>Cost centre<input name="costCenter" required maxLength={80} /></label></div>
-          <label>Explanation<textarea name="note" required minLength={4} maxLength={2000} /></label>
-        </FinanceForm></section>}
+      {!signed && <ExplainVariance key={JSON.stringify([domainId, period, initialReview])} detail={detail} initial={initialReview} />}
       <section className="panel content-panel"><h3>Variance review · {period}</h3>{detail.variances.length ? <ul className="finance-records">
-        {detail.variances.map((item) => <li key={item.id} id={`variance-${item.id}`}><div><strong>{item.period} · {item.account} / {item.costCenter}</strong>
+        {detail.variances.map((item) => <li key={item.id} id={`variance-${item.id}`} tabIndex={-1}><div><strong>{item.period} · {item.account} / {item.costCenter}</strong>
           <small>{item.createdBy} · {day(item.createdAt)} · Assigned to {item.assigneeName || "nobody"}</small>
           <p>{item.note}</p>
+          {item.journal && <Link className="text-link" prefetch={false}
+            href={postingsHref(item.period, item.account, item.costCenter, item.journal)}>View journal {item.journal}</Link>}
+          {!item.source && !item.journal && <Link className="text-link" prefetch={false}
+            href={postingsHref(item.period, item.account, item.costCenter)}>View current postings</Link>}
           {item.source && <div className="finance-variance-source">
             <small>Figures at submission · {ledgerComparisons[item.source.comparison]} · {item.source.basisPeriod}
               {item.source.planVersionId && versionLabels.has(item.source.planVersionId) &&
@@ -266,8 +334,12 @@ export function FinanceWorkspace({ detail, view, navigation, workOrigin, initial
               <label>Resolution evidence<textarea name="evidence" required minLength={4} maxLength={2000} /></label>
             </FinanceForm>}</li>)}</ul> : <p className="muted">No variance explanations for this period.</p>}</section>
       {detail.canManage && !signed && <section className="panel content-panel"><h3>Sign off {period}</h3>
-        <p className="muted">Requires ledger entries, an approved budget for this period, resolved variances, decided requests, and matched approved spend.</p>
-        <FinanceForm key={period} domainId={domainId} operation="close" label="Sign off month">
+        <div role="status" className="finance-analysis-actions">
+          {blockers.length ? <>Before sign-off
+            {blockers.map(({ text, href }) => <Link key={text} className="text-link" href={href}>{text}</Link>)}
+          </> : "Ready for sign-off"}
+        </div>
+        <FinanceForm key={period} domainId={domainId} operation="close" label="Sign off month" blocked={blockers.length > 0}>
           <input type="hidden" name="period" value={period} />
           <label>Sign-off note<textarea name="note" required minLength={4} maxLength={2000} /></label>
         </FinanceForm></section>}

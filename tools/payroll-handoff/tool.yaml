@@ -1,13 +1,12 @@
 # Supported implementation references; permissions remain enforced by shared server operations.
 schema_version: 1
 id: payroll-handoff
-version: 2
+version: 3
 name: Payroll
 kind: payroll_handoff
-description: Review payroll batches and send them to Finance for payment
+description: Send payroll to Finance for review, ledger posting and payment recording
 template:
-  description: Prepare payroll batches and send totals to a connected Finance department for payment approval
-    and recording.
+  description: Send payroll batches to Finance for approval and payment recording. Post linked HRIS statements to the general ledger.
   suggested_department: People Operations
 objects:
   payroll-batches:
@@ -21,6 +20,13 @@ table_bindings:
     - payroll_connections
     - payroll_batches
     - payroll_batch_events
+    - payroll_sources
+    - payroll_account_maps
+    - payroll_accounts
+    - payroll_posting_plans
+    - payroll_journals
+    - finance_imports
+    - finance_ledger_entries
   dbt_models: []
   dbt_usage: none
 access_policy: payroll.coordinator-reviewer.v1
@@ -37,6 +43,11 @@ roles:
     description: The recorded reviewer must retain Finance department administration and cannot approve their own
       submitted payroll batch.
 forms:
+  mapping:
+    title: Payroll accounts
+    implementation: payroll.mapping
+    contract: payroll.mapping.v1
+    audience: finance_admin
   connection:
     title: Finance connection
     implementation: payroll.connection
@@ -71,6 +82,6 @@ workflow:
     returned: Returned to Payroll
     approved: Approved for payment
     paid: Payment recorded
-  summary: Prepare, submit, review or return, then record an externally completed payment. Amounts, revisions
-    and the recorded reviewer are checked by the server.
+    reversed: Journals reversed
+  summary: Submit batches for independent Finance review. HRIS approval and external payment recording post balanced ledger journals. Reversals retain the originals.
 defaults: {}

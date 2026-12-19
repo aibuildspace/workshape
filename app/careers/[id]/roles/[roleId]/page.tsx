@@ -14,6 +14,6 @@ export default async function PublicRolePage({ params }: PageProps<"/careers/[id
     <RolePresentation design={design} role={role}><a className="button button-primary" href="#apply">Apply for this role ↗</a></RolePresentation>
     <section id="apply" className="recruit-application"><div><p className="recruit-eyebrow">Let’s get to know you</p><h2>Start a conversation.</h2><p className="muted">Apply for {role.title}. Your application goes directly to the recruitment team.</p></div>
       <RecruitmentApplication domainId={id} roleId={roleId} version={version} /></section>
-    <footer className="recruit-public-footer recruit-public-inner"><span>{design.brandName}</span><span>Powered by Workshape</span></footer>
+    <footer className="recruit-public-footer recruit-public-inner"><span>{design.brandName}</span><span>Powered by Daywide</span></footer>
   </main>;
 }

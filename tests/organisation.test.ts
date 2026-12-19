@@ -103,3 +103,24 @@ test("directory-only people can be managed without accounts and archived safely"
   assert.equal(setDirectoryPersonArchived(admin, later.id, 2, false).changed, true);
   assert.equal(employeeList(admin).people.find((person) => person.id === later.id)?.managerId, null);
 });
+
+test("team names are reusable across record types and only an authorised save can create one", () => {
+  const owner = account("team-owner", "function_owner");
+  const manager = account("team-manager", "manager");
+  const person = { name: "Team member", department: "  Service   Desk ", jobTitle: "",
+    managerId: null, isManager: false };
+  assert.throws(() => createDirectoryPerson({...manager, role: "function_owner"}, person), /HR function owner/);
+  assert.ok(!employeeList(owner).teams.includes("Service Desk"));
+  const record = createDirectoryPerson(owner, person);
+  const edit = { personId: manager.id, expectedRevision: 1, jobTitle: "", department: "service desk", managerId: null };
+  updateEmployeeRecord(owner, edit);
+  assert.equal(organisationChart(manager).people.find(row => row.id === manager.id)?.department, "Service Desk");
+  assert.equal(employeeList(owner).teams.filter(name => name.toLowerCase() === "service desk").length, 1);
+  assert.throws(() => updateEmployeeRecord(owner, {...edit, department: "Stale team"}), /updated by someone else/);
+  assert.ok(!employeeList(owner).teams.includes("Stale team"));
+  updateEmployeeRecord(owner, {...edit, expectedRevision: 2, department: ""});
+  updateDirectoryPerson(owner, {...person, personId: record.id, expectedRevision: 1, department: ""});
+  assert.ok(employeeList(owner).teams.includes("Service Desk"));
+  assert.deepEqual(employeeList(manager).teams, []);
+  assert.equal(employeeRecordHistory(owner, record.id)[0].previousDepartment, "Service Desk");
+});

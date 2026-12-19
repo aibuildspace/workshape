@@ -8,6 +8,7 @@ import { agentTemplate } from "@/lib/agent-templates";
 import { documentTools } from "@/lib/document-tools";
 import type { agentDetail, ObligationInput } from "@/lib/agents";
 import { AgentResourceAttachments } from "./agent-resource-attachments";
+import { SourceSkills } from "./skill-library";
 import { AgentSourcePreview, type AgentSource } from "./agent-source-preview";
 import type { agentResourceCatalog } from "@/lib/resource-links";
 
@@ -390,6 +391,9 @@ export function AgentWorkspace({ agent, aiAvailable, resources }: {
             <button className="button button-primary" type="button" disabled={busy} onClick={suggest}>
               {suggestPending ? "Extracting obligations…" : "Run obligation skill with AI"}</button>
           </div> : <p className="field-hint">AI extraction is unavailable. You can add an obligation manually.</p>}
+          {template && <SourceSkills key={selectedSource.id} aiAvailable={aiAvailable}
+            context={{ filename: selectedSource.filename, allowed: template.reviewSkillIds,
+              source: { kind: "agent", agentId: agent.id, sourceId: selectedSource.id } }} />}
           <details className="agent-run-disclosure" open={manualOpen} onToggle={(event) => setManualOpen(event.currentTarget.open)}>
             <summary>Add an obligation manually</summary>
             <form className="agent-form" onSubmit={manual}>

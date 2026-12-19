@@ -3,7 +3,7 @@ import { APICallError } from "ai";
 import type { ChatMessage } from "./ai-chat";
 import { configuredModel, savedModelRouting } from "./ai-settings";
 
-const defaultModel = "gpt-4.1-mini";
+const defaults = { default: "gpt-6.2-sol", fast: "gpt-6-luna", reasoning: "gpt-6.3-astra" };
 export type AiModelTier = "default" | "fast" | "reasoning";
 
 export function defaultAiModel() {
@@ -15,10 +15,11 @@ export function aiModelRoute(profile: AiModelTier) {
 }
 
 function resolveModelRoute(profile: AiModelTier, saved: ReturnType<typeof savedModelRouting>) {
-  const baseline = saved?.defaultModel ?? configuredModel(process.env.OPENAI_MODEL) ?? defaultModel;
+  const configuredDefault = saved?.defaultModel ?? configuredModel(process.env.OPENAI_MODEL);
+  const baseline = configuredDefault ?? defaults.default;
   const override = profile === "fast" ? saved?.fastModel ?? configuredModel(process.env.OPENAI_FAST_MODEL) :
     profile === "reasoning" ? saved?.reasoningModel ?? configuredModel(process.env.OPENAI_REASONING_MODEL) : undefined;
-  const model = override ?? baseline;
+  const model = override ?? configuredDefault ?? defaults[profile];
   return { model, fallback: model === baseline ? null : baseline };
 }
 

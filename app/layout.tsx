@@ -5,8 +5,8 @@ import "./workspace.css";
 import "./maps.css";
 
 export const metadata: Metadata = {
-  title: { default: "Workshape", template: "%s | Workshape" },
-  description: "Define processes and resolve requests in one workspace.",
+  title: { default: "Daywide", template: "%s | Daywide" },
+  description: "Map processes, manage requests and work across departments in one AI-assisted workspace.",
 };
 
 export default function Layout({ children }: { children: ReactNode }) {

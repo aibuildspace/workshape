@@ -1,3 +1,4 @@
+import { assistantEnabled } from "@/lib/assistant-settings";
 import { z } from "zod";
 import { assessChatExample } from "@/lib/ai-chat-example";
 import { currentActor } from "@/lib/web-auth";
@@ -10,6 +11,8 @@ const exampleRequest = z.object({}).strict();
 export async function POST(request: Request) {
   const actor = await currentActor();
   if (!actor) return Response.json({ error: "Sign in again to assess the example." }, { status: 401, headers });
+  if (!assistantEnabled()) return Response.json({ error: "The AI assistant is turned off for this workspace." },
+    { status: 403, headers: { "Cache-Control": "no-store" } });
   if (!allowsWebMutation(request)) return new Response(null, { status: 403, headers });
   if (!exampleRequest.safeParse(await request.json().catch(() => null)).success)
     return Response.json({ error: "This assessment uses a built-in example." }, { status: 400, headers });

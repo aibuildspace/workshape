@@ -63,7 +63,7 @@ test("finance variance work follows its current assignee and department access",
   installFinance(owner, finance.id);
   setDomainMember(owner, finance.id, reviewer.id, "user");
   const id = addVariance(owner, finance.id, { period: "2026-11", account: "5100 Rent",
-    costCenter: "HQ", note: "Fictional rent question." });
+    costCenter: "HQ", confirmUnmatched: "yes", note: "Fictional rent question." });
   const queue = (actor: ReturnType<typeof user>) => listAssignedWork(actor, listCases(actor)).filter(({ kind }) => kind === "finance");
   assert.equal(queue(owner).length, 1);
   assert.deepEqual(queue(reviewer), []);

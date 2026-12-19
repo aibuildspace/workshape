@@ -14,7 +14,7 @@ export async function GET(_request: Request, { params }: RouteContext<"/processe
   const body = JSON.stringify({ format: "workshape-process", version: 1, definition: process.definition }, null, 2) + "\n";
   return new Response(body, { headers: {
     "Content-Type": "application/json; charset=utf-8",
-    "Content-Disposition": `attachment; filename="workshape-process-${id.slice(0, 8)}.json"`,
+    "Content-Disposition": `attachment; filename="daywide-process-${id.slice(0, 8)}.json"`,
     "Cache-Control": "private, no-store",
     "X-Content-Type-Options": "nosniff",
   } });

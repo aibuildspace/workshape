@@ -1,0 +1,69 @@
+schema_version: 1
+id: stock-control
+version: 2
+name: Stock control
+kind: stock_control
+description: Track supplies, record stock movements and see what needs reordering.
+template:
+  description: Manage consumables by item code, record deliveries and usage, and reconcile physical counts.
+  suggested_department: Operations
+objects:
+  team-stock:
+    id: team-stock
+    kind: team_stock
+    name: Stock items
+    description: Quantities, storage locations, reorder levels and stock movements
+table_bindings:
+  adapter: stock-control.sqlite.v1
+  operational:
+    - team_stock_items
+    - team_stock_movements
+    - team_handoffs
+  dbt_models: []
+  dbt_usage: none
+access_policy: stock.department.v1
+role_assignment: existing_policy
+access_summary: Members can record usage and see the stock history. Administrators add items, receive stock, set reorder levels and reconcile counts.
+roles:
+  administrator:
+    name: Department administrator
+    description: Set up items, receive deliveries and correct stock levels.
+  member:
+    name: Department member
+    description: Read balances and movement history and record stock used.
+forms:
+  item:
+    title: Set up stock
+    implementation: stock.item
+    contract: stock.item.v1
+    audience: department_admin
+  use:
+    title: Record usage
+    implementation: stock.use
+    contract: stock.use.v1
+    audience: department_member
+  adjust:
+    title: Receive or reconcile stock
+    implementation: stock.adjust
+    contract: stock.adjust.v1
+    audience: department_admin
+  purchase:
+    title: Review a low-stock request before submitting to an accessible Finance department
+    implementation: stock.purchase
+    contract: stock.purchase.v1
+    audience: department_member
+views:
+  workspace:
+    title: Stock control
+    implementation: stock.workspace
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: stock.transitions.v1
+  states:
+    available: In stock
+    low: Low stock
+    empty: Out of stock
+  summary: Check available units before use. Flag items at or below the reorder level and record the balance after every movement.
+defaults: {}

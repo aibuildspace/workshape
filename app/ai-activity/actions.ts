@@ -44,8 +44,8 @@ export async function compareChatGuidance(_state: { error?: string; saved?: bool
     return { saved: true };
   } catch (error) {
     if (error instanceof WorkflowError) return { error: error.message };
-    console.error("Workshape chat benchmark failed.");
-    return { error: "Workshape could not save the comparison. Try again." };
+    console.error("Daywide chat benchmark failed.");
+    return { error: "Daywide could not save the comparison. Try again." };
   }
 }
 
@@ -63,8 +63,8 @@ export async function saveChatEvaluationCase(_state: { error?: string; item?: Ch
     return { item };
   } catch (error) {
     if (error instanceof WorkflowError) return { error: error.message };
-    console.error("Workshape could not create a chat evaluation case.");
-    return { error: "Workshape could not save the evaluation case. Try again." };
+    console.error("Daywide could not create a chat evaluation case.");
+    return { error: "Daywide could not save the evaluation case. Try again." };
   }
 }
 
@@ -77,8 +77,8 @@ export async function saveRegressionReview(_state: { error?: string; saved?: boo
     return { saved: true };
   } catch (error) {
     if (error instanceof WorkflowError) return { error: error.message };
-    console.error("Workshape could not save a regression review.");
-    return { error: "Workshape could not save the review. Try again." };
+    console.error("Daywide could not save a regression review.");
+    return { error: "Daywide could not save the review. Try again." };
   }
 }
 
@@ -94,7 +94,7 @@ export async function saveChatPromptPilot(_state: { error?: string; saved?: bool
     return { saved: true };
   } catch (error) {
     if (error instanceof WorkflowError) return { error: error.message };
-    console.error("Workshape could not save a chat prompt pilot decision.");
-    return { error: "Workshape could not save your prompt pilot decision. Try again." };
+    console.error("Daywide could not save a chat prompt pilot decision.");
+    return { error: "Daywide could not save your prompt pilot decision. Try again." };
   }
 }

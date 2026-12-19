@@ -4,6 +4,7 @@ import { financeObjectCatalog, financeToolCatalog } from "./finance";
 import { payrollDepartments } from "./payroll";
 import { recruitmentDepartments } from "./recruitment";
 import { teamToolCatalog } from "./team-tools";
+import { teamToolHref } from "./team-views";
 import { canReadDomain } from "./workflow";
 
 // The department directory and map use the same destinations. Only look up
@@ -27,12 +28,11 @@ export function departmentLibraryLinks(actor: Actor, domainId: string) {
     if (item.domain.id === domainId) links.set(`tool:${item.id}`, `/finance/${domainId}?view=${item.view}`);
   }
   for (const item of financeObjectCatalog(actor)) {
-    if (item.domain.id === domainId) links.set(`object:${item.id}`, `/finance/${domainId}?view=${item.view}`);
+    if (item.domain.id === domainId) links.set(`object:${item.id}`, item.href);
   }
   for (const tool of teamToolCatalog(actor)) {
     if (tool.domainId !== domainId) continue;
-    const view = tool.id === "action-tracker" ? "actions" : tool.id === "document-registry" ? "registry" : "documents";
-    const href = `/team/${domainId}?view=${view}`;
+    const href = teamToolHref(domainId, tool.id);
     links.set(`tool:${tool.id}`, href);
     // Both document tools share a single object. Prefer the registry.
     const key = `object:${tool.objectId}`;

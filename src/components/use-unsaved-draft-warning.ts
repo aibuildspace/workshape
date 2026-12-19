@@ -1,5 +1,11 @@
 import { useEffect } from "react";
 
+let dirtyEditors = 0;
+
+export function hasUnsavedDraft() {
+  return dirtyEditors > 0;
+}
+
 export function useUnsavedDraftWarning(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
@@ -21,10 +27,12 @@ export function useUnsavedDraftWarning(dirty: boolean) {
       if (!window.confirm("Leave this editor? Unsaved changes will be lost.")) event.preventDefault();
     }
 
+    dirtyEditors++;
     window.addEventListener("beforeunload", warnBeforeUnload);
     // Capture the click before Next.js handles navigation at the app root.
     document.addEventListener("click", confirmLinkNavigation, true);
     return () => {
+      dirtyEditors--;
       window.removeEventListener("beforeunload", warnBeforeUnload);
       document.removeEventListener("click", confirmLinkNavigation, true);
     };

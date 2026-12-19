@@ -1,0 +1,29 @@
+{
+  "AU": {
+    "ACT":"Australian Capital Territory", "NSW":"New South Wales", "NT":"Northern Territory", "QLD":"Queensland",
+    "SA":"South Australia", "TAS":"Tasmania", "VIC":"Victoria", "WA":"Western Australia"
+  },
+  "JP": {"NAT":"National"},
+  "US": {
+    "FED":"Federal reference", "AL":"Alabama", "AK":"Alaska", "AZ":"Arizona", "AR":"Arkansas", "CA":"California",
+    "CO":"Colorado", "CT":"Connecticut", "DE":"Delaware", "DC":"District of Columbia", "FL":"Florida", "GA":"Georgia",
+    "HI":"Hawaii", "ID":"Idaho", "IL":"Illinois", "IN":"Indiana", "IA":"Iowa", "KS":"Kansas", "KY":"Kentucky",
+    "LA":"Louisiana", "ME":"Maine", "MD":"Maryland", "MA":"Massachusetts", "MI":"Michigan", "MN":"Minnesota",
+    "MS":"Mississippi", "MO":"Missouri", "MT":"Montana", "NE":"Nebraska", "NV":"Nevada", "NH":"New Hampshire",
+    "NJ":"New Jersey", "NM":"New Mexico", "NY":"New York", "NC":"North Carolina", "ND":"North Dakota", "OH":"Ohio",
+    "OK":"Oklahoma", "OR":"Oregon", "PA":"Pennsylvania", "RI":"Rhode Island", "SC":"South Carolina", "SD":"South Dakota",
+    "TN":"Tennessee", "TX":"Texas", "UT":"Utah", "VT":"Vermont", "VA":"Virginia", "WA":"Washington",
+    "WV":"West Virginia", "WI":"Wisconsin", "WY":"Wyoming"
+  },
+  "SG": {"NAT":"National"},
+  "IN": {
+    "NAT":"National reference", "AN":"Andaman and Nicobar Islands", "AP":"Andhra Pradesh", "AR":"Arunachal Pradesh",
+    "AS":"Assam", "BR":"Bihar", "CH":"Chandigarh", "CG":"Chhattisgarh", "DH":"Dadra and Nagar Haveli and Daman and Diu",
+    "DL":"Delhi", "GA":"Goa", "GJ":"Gujarat", "HR":"Haryana", "HP":"Himachal Pradesh", "JK":"Jammu and Kashmir",
+    "JH":"Jharkhand", "KA":"Karnataka", "KL":"Kerala", "LA":"Ladakh", "LD":"Lakshadweep", "MP":"Madhya Pradesh",
+    "MH":"Maharashtra", "MN":"Manipur", "ML":"Meghalaya", "MZ":"Mizoram", "NL":"Nagaland", "OD":"Odisha",
+    "PY":"Puducherry", "PB":"Punjab", "RJ":"Rajasthan", "SK":"Sikkim", "TN":"Tamil Nadu", "TS":"Telangana",
+    "TR":"Tripura", "UP":"Uttar Pradesh", "UK":"Uttarakhand", "WB":"West Bengal"
+  },
+  "GB": {"ENG":"England", "WLS":"Wales", "SCT":"Scotland", "NIR":"Northern Ireland"}
+}

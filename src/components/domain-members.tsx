@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import type { membershipContext } from "@/lib/resource-permissions";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { changeDomainMember, findDomainMemberCandidates } from "../../app/actions";
@@ -14,18 +16,58 @@ const roles = [
   { value: "admin", label: "Admin", description: "Configure resources, review proposals, manage members, and organize apps." },
 ] as const;
 
-export function DomainMembers({ domainId, members, canManage }: {
-  domainId: string; members: Member[]; canManage: boolean;
+type Context = ReturnType<typeof membershipContext>;
+
+function MembershipPreview({ context, person, member, role, organize }: {
+  context: Context; person: Candidate; member?: Member; role: Role | null; organize: boolean;
 }) {
+  const admin = role === "admin";
+  const implicit = context.implicitAdmins.includes(person.id);
+  const has = (id: string) => context.tools.includes(id);
+  const current = member ? member.role === "admin" ? "Admin" : "Member" : "No membership";
+  const next = role === null ? "No membership" : admin ? "Admin" : "Member";
+  return <div className="membership-preview" role="status" aria-live="polite">
+    <strong>{current === next ? "Member permissions" : `${current} → ${next}`}</strong>
+    {implicit ? <p>Function owners keep department admin access regardless of membership.</p> : <>
+      {role === null ? <p>Removing membership ends access to department maps and tools that require membership.
+        {has("employee-lifecycle") && " Existing transition assignments will no longer be accessible."}</p> : <ul>
+        <li>Can read and edit process maps{context.hasAgents && " and access department agent records"}.</li>
+        <li>{admin ? "Can manage members, configure resources and organize apps owned by others."
+          : organize ? "Can organize apps owned by others. Cannot manage membership."
+          : "Cannot manage membership or organize apps owned by others."}</li>
+        {has("employee-lifecycle") && <li>Can complete assigned transition tasks on open plans.
+          {admin ? " Managing plans also requires an HR role." : " Cannot manage onboarding or offboarding plans."}</li>}
+        {has("recruitment") && <li>Candidate access depends on a separate Recruitment role.</li>}
+        {has("action-tracker") && <li>Can read and create actions. {admin ? "Can reassign and reopen actions." : "Can complete only their own assigned actions."}</li>}
+        {has("project-management") && <li>Can read and start projects and add tasks.</li>}
+        {has("finance-actuals") && <li>Can read Finance records{has("finance-reports") && " and export financial reports"}.
+          {admin && " Can import ledger data, approve spending and sign off months."}</li>}
+        {(has("document-review") || has("document-registry")) && <li>Can read, download and upload shared documents.</li>}
+        {(has("payroll-handoff") || has("hris")) && <li>HR administration requires both the HR role and department admin access.</li>}
+      </ul>}
+      <p>Case access still depends on participation or delegation.</p>
+      {!member && !context.owner && <p>Function owners already have department admin access.</p>}
+    </>}
+  </div>;
+}
+
+export function DomainMembers({ domainId, members, context }: {
+  domainId: string; members: Member[]; context: Context | null;
+}) {
+  const canManage = Boolean(context);
+  const initial = context?.person;
+  const initialMember = members.find(member => member.userId === initial?.id);
   const router = useRouter();
   const roleGroup = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef(false);
-  const [view, setView] = useState<View>({ kind: "people" });
+  const [view, setView] = useState<View>(initial
+    ? { kind: "access", person: initial, member: initialMember } : { kind: "people" });
+  const [reviewPerson, setReviewPerson] = useState(initial);
   const [query, setQuery] = useState("");
-  const [role, setRole] = useState<Role>("user");
-  const [organize, setOrganize] = useState(false);
+  const [role, setRole] = useState<Role>(initialMember?.role ?? "user");
+  const [organize, setOrganize] = useState(initialMember?.canOrganizeApps ?? false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -54,21 +96,30 @@ export function DomainMembers({ domainId, members, canManage }: {
     navigate({ kind: "access", person, member });
   }
 
-  function update(userId: string, nextRole: Role | null, isNew: boolean) {
+  function update(person: Candidate, nextRole: Role | null, isNew: boolean) {
     setError("");
     startTransition(async () => {
       const result = await changeDomainMember({
-        domainId, userId, role: nextRole, canOrganizeApps: nextRole === "user" && organize,
+        domainId, userId: person.id, role: nextRole, canOrganizeApps: nextRole === "user" && organize,
       });
       if (result.error) {
         setError(result.error);
         return;
       }
+      setReviewPerson(person);
       navigate({ kind: "people" });
       setNotice(nextRole === null ? "Member removed." : isNew ? "Member added." : "Access updated.");
       router.refresh();
     });
   }
+
+  const target = view.kind === "access" ? view.person : reviewPerson;
+  const allowed = !target || context?.owner || members.some(member => member.userId === target.id);
+  const review = context && <Link className="text-link" prefetch={false}
+    href={allowed ? `/admin/permissions?${new URLSearchParams({ view: "resources", department: domainId,
+      ...(target ? { person: target.id } : {}) })}` : "/admin/permissions?view=departments"}>
+    {allowed ? target && screen === "people" ? `Review access for ${target.name}` : "Review access" : "Department access"}
+  </Link>;
 
   if (screen === "accounts") return <section className="domain-members-screen" aria-labelledby="domain-members-title">
     <header className="domain-account-header">
@@ -80,12 +131,12 @@ export function DomainMembers({ domainId, members, canManage }: {
       inputRef={searchInput} onSelect={edit} />
   </section>;
 
-  if (screen === "access" && view.kind === "access") {
+  if (context && screen === "access" && view.kind === "access") {
     const { member, person } = view;
     const changed = !member || member.role !== role || role === "user" && member.canOrganizeApps !== organize;
     if (confirmRemove) return <section className="domain-members-screen" aria-labelledby="domain-members-title">
       <h2 id="domain-members-title" ref={heading} tabIndex={-1}>Remove {person.name}?</h2>
-      <p className="muted">This removes their membership in this department.</p>
+      <MembershipPreview context={context} person={person} member={member} role={null} organize={false} />
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="button-group">
         <button className="button button-secondary" type="button" disabled={pending} onClick={() => {
@@ -93,24 +144,27 @@ export function DomainMembers({ domainId, members, canManage }: {
           setConfirmRemove(false);
           setError("");
         }}>Keep member</button>
-        <button className="button button-danger" type="button" disabled={pending} onClick={() => update(person.id, null, false)}>
+        <button className="button button-danger" type="button" disabled={pending} onClick={() => update(person, null, false)}>
           {pending ? "Removing…" : "Remove member"}
         </button>
       </div>
     </section>;
 
     return <section className="domain-members-screen" aria-labelledby="domain-members-title">
-      <button className="button button-text domain-member-back" disabled={pending} type="button"
-        onClick={() => navigate(member ? { kind: "people" } : { kind: "accounts" })}>
-        {member ? "← Members" : "← Search accounts"}
-      </button>
+      <div className="domain-members-heading">
+        <button className="button button-text domain-member-back" disabled={pending} type="button"
+          onClick={() => navigate(member || initial?.id === person.id ? { kind: "people" } : { kind: "accounts" })}>
+          {member || initial?.id === person.id ? "← Members" : "← Search accounts"}
+        </button>
+        {review}
+      </div>
       <div className="domain-member-identity">
         <h2 id="domain-members-title" ref={heading} tabIndex={-1}>{person.name}</h2>
         {person.email && <small>{person.email}</small>}
       </div>
       <form className="domain-member-editor" onSubmit={(event) => {
         event.preventDefault();
-        if (changed && !pending) update(person.id, role, !member);
+        if (changed && !pending) update(person, role, !member);
       }}>
         <fieldset className="domain-member-roles" disabled={pending}>
           <legend>Role</legend>
@@ -125,6 +179,7 @@ export function DomainMembers({ domainId, members, canManage }: {
           <span>Can organize apps{role === "admin" && <small>Included for admins</small>}</span>
         </label>
         {error && <p className="form-error" role="alert">{error}</p>}
+        {changed && <MembershipPreview context={context} person={person} member={member} role={role} organize={organize} />}
         <div className="domain-member-editor-actions">
           <button type="submit" className="button button-primary" disabled={pending || !changed}>
             {pending ? "Saving…" : member ? "Save access" : "Add member"}
@@ -142,6 +197,7 @@ export function DomainMembers({ domainId, members, canManage }: {
   return <section className="domain-settings-members" aria-labelledby="domain-members-title">
     <div className="domain-members-heading">
       <h2 id="domain-members-title" ref={heading} tabIndex={-1}>Members</h2>
+      {review}
       {canManage && <button type="button" className="button button-secondary" onClick={() => {
         setQuery("");
         navigate({ kind: "accounts" });

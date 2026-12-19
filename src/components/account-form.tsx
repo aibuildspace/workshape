@@ -5,22 +5,29 @@ import { useRouter } from "next/navigation";
 import { displayAccountEmail } from "@/lib/account-display";
 import { addAccount } from "../../app/actions";
 
-export function AccountForm({ managers }: { managers: { id: string; name: string; email: string }[] }) {
+export function AccountForm({ managers, onCreated }: { onCreated?: (id: string) => void; managers: { id: string; name: string; email: string }[] }) {
   const [state, action, pending] = useActionState(addAccount, {});
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [manager, setManager] = useState("");
   const [role, setRole] = useState("employee");
   const formRef = useRef<HTMLFormElement>(null);
   const router = useRouter();
   useEffect(() => {
-    if (state.createdId) { formRef.current?.reset(); setRole("employee"); router.refresh(); }
-  }, [state.createdId, router]);
+    if (!state.createdId) return;
+    formRef.current?.reset();
+    setName(""); setEmail(""); setManager(""); setRole("employee");
+    if (onCreated) onCreated(state.createdId);
+    else router.refresh();
+  }, [state.createdId, router, onCreated]);
   return <form ref={formRef} className="stack account-form" action={action}>
-    <label>Name<input name="name" maxLength={100} required /></label>
-    <label>Email<input name="email" type="email" autoComplete="off" maxLength={254} required /></label>
+    <label>Name<input name="name" value={name} onChange={e => setName(e.target.value)} maxLength={100} required /></label>
+    <label>Email<input name="email" value={email} onChange={e => setEmail(e.target.value)} type="email" autoComplete="off" maxLength={254} required /></label>
     <label>Role<select name="role" value={role} onChange={(event) => setRole(event.target.value)}>
       <option value="employee">Employee</option><option value="manager">Manager</option>
       <option value="hr">HR reviewer</option><option value="function_owner">HR function owner</option>
     </select></label>
-    {role === "employee" && <label>Assigned manager<select name="managerEmail" required defaultValue="">
+    {role === "employee" && <label>Assigned manager<select name="managerEmail" required value={manager} onChange={e => setManager(e.target.value)}>
       <option value="">Choose a manager</option>
       {managers.map((manager) => {
         const email = displayAccountEmail(manager.email);

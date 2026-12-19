@@ -8,7 +8,7 @@ import { z } from "zod";
 import { authenticate, changePassword, createSession, PasswordError, revokeSession, sessionDuration, type Actor } from "@/lib/accounts";
 import { assignProcessDomain, assignProcessQuestion, createDomain, decideCase, delegateCase, provisionAccount, readNotification, resolveProcessQuestion, searchDomainMemberCandidates, setDomainMember,
   revokeCaseDelegation, revokeProcessQuestionAssignment, saveDefinition, setAppTemplateInstalled,
-  submitRequest, updateDomainSettings, updateProcessLink, DepartmentSettingsConflictError, RequestFormVersionError, WorkflowError } from "@/lib/workflow";
+  reviewDecisions, submitRequest, updateDomainSettings, updateProcessLink, DepartmentSettingsConflictError, RequestFormVersionError, WorkflowError } from "@/lib/workflow";
 import { currentWebSession, requireActor, sessionCookie, testProfileCookie } from "@/lib/web-auth";
 import { displayAccountEmail } from "@/lib/account-display";
 import { testProfileActor, testProfileCookieValue } from "@/lib/test-profiles";
@@ -79,7 +79,7 @@ export async function resolveAgentProposal(agentId: string, runId: string,
 
 function message(error: unknown) {
   if (error instanceof WorkflowError) return error.message;
-  console.error("Workshape could not complete a server action.");
+  console.error("Daywide could not complete a server action.");
   return "The operation could not be completed. Try again.";
 }
 
@@ -156,7 +156,7 @@ export async function changeOwnPassword(_state: ActionState, data: FormData): Pr
     changePassword(actor, String(data.get("currentPassword") ?? ""), nextPassword);
   } catch (error) {
     if (error instanceof PasswordError) return { error: error.message };
-    console.error("Workshape could not change an account password.");
+    console.error("Daywide could not change an account password.");
     return { error: "The password could not be changed. Try again." };
   }
   (await cookies()).delete(sessionCookie);
@@ -331,7 +331,7 @@ export async function changeProcessLink(input: { sourceId: string; targetId: str
 }
 
 export async function sendRequest(
-  processId: string, version: number, requestKey: string, requesterId: string, fromHome: boolean,
+  processId: string, version: number, requestKey: string, requesterId: string, source: WorkOrigin | undefined,
   _state: ActionState, data: FormData,
 ): Promise<ActionState & { latestFormVersion?: number }> {
   const actor = await requireActor();
@@ -347,7 +347,8 @@ export async function sendRequest(
     return { error: message(error),
       latestFormVersion: error instanceof RequestFormVersionError ? error.currentVersion : undefined };
   }
-  redirect(`/cases/${id}${fromHome === true ? "?from=home" : ""}`);
+  const back = source?.from === "home" || source?.from === "desk" ? workReturn(source) : undefined;
+  redirect(withWorkOrigin(`/cases/${id}`, back?.origin));
 }
 
 export async function reviewRequest(
@@ -355,7 +356,7 @@ export async function reviewRequest(
   _state: ActionState, data: FormData,
 ): Promise<ActionState> {
   const actor = await requireActor();
-  const parsed = z.enum(["approve", "decline", "request_information", "respond"]).safeParse(data.get("decision"));
+  const parsed = z.enum(reviewDecisions).safeParse(data.get("decision"));
   if (!parsed.success) return { error: "Choose an action." };
   let result: ReturnType<typeof decideCase>;
   try {

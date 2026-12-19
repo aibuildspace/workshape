@@ -31,27 +31,27 @@ export async function GET(request: Request) {
   const artifact = query.get("download");
   switch (artifact) {
     case "sheet":
-      return download(sheet, "workshape-jev-app-link-review.json");
+      return download(sheet, "daywide-jev-app-link-review.json");
     case "labels":
-      return download(template, "workshape-jev-app-link-labels.json");
+      return download(template, "daywide-jev-app-link-labels.json");
     case "tuning-sheet":
     case "tuning-labels": {
       const split = query.get("split");
       if (split !== "development" && split !== "holdout")
         return Response.json({ error: "Choose the development or holdout examples." }, { status: 400, headers });
       const materials = jevTuningMaterials[split];
-      return download(artifact === "tuning-sheet" ? materials.sheet : materials.template, `workshape-jev-${split}-${artifact}.json`);
+      return download(artifact === "tuning-sheet" ? materials.sheet : materials.template, `daywide-jev-${split}-${artifact}.json`);
     }
     case "report": {
       const id = z.uuid().safeParse(query.get("run"));
       const run = id.success ? jevCalibrationById(session.signedIn, id.data) : null;
       if (!run) return Response.json({ error: "Calibration report not found." }, { status: 404, headers });
-      return download(run.report, `workshape-jev-report-${run.id}.json`);
+      return download(run.report, `daywide-jev-report-${run.id}.json`);
     }
     case "tuning-report": {
       const report = jevTuningRunReport(session.signedIn, query.get("run") ?? "");
       if (!report) return Response.json({ error: "Tuning report not found." }, { status: 404, headers });
-      return download(report, `workshape-jev-tuning-${report.id}.json`);
+      return download(report, `daywide-jev-tuning-${report.id}.json`);
     }
     default:
       return Response.json({ error: "Choose a review sheet, label template, or calibration report." }, { status: 400, headers });

@@ -22,12 +22,16 @@ export function ChatActions({ message, actorId }: { message: ChatMessage; actorI
   if (message.createProcessDescription) actions.push({ title: "Review request form draft", description: message.createProcessDescription,
     href: "/processes/new?start=ai", review: "The HR function owner reviews and publishes the form.",
     prepare: () => { try { sessionStorage.setItem(`workshape-ai-draft:${actorId}`, message.createProcessDescription!); } catch { /* Manual editing remains available. */ } } });
-  if (!actions.length && !map) return null;
+  if (!actions.length && !map && !message.destinations?.length) return null;
   return <div className="chat-action-cards" aria-label="Suggested next steps">
+    {message.destinations?.map(({ href, name, department }) => <Link key={href} href={href}
+      prefetch={false} className="chat-destination">
+      <span>{name}{department && <small>{department}</small>}</span><span aria-hidden="true">→</span>
+    </Link>)}
     {map && <div className="chat-map-action">
       <details><summary>Process description</summary><p>{map.description}</p></details>
       <MapDraftLink actorId={actorId} brief={{ ...map, files: [] }}>
-        Draft process <span aria-hidden="true">→</span>
+        {map.mapId ? "Preview improvements" : "Draft process"} <span aria-hidden="true">→</span>
       </MapDraftLink>
     </div>}
     {actions.map((action) => <article className="chat-action-card" key={`${action.href}:${action.title}`}>

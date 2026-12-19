@@ -1,10 +1,16 @@
+import { z } from "zod";
+import { db } from "./db";
+import { displayAccountEmail } from "./account-display";
 import { accountById, requestManagerId, type Actor } from "./accounts";
 import { isLifecycleCoordinator } from "./hr-lifecycle";
 import { moduleDetail } from "./module-setup";
 import { canUsePayroll } from "./payroll";
 import { recruitmentAccessRole } from "./tool-roles";
 import { processTitle } from "./process";
-import { domainGrant, domainSettings, listAccounts, listEditableProcesses, WorkflowError } from "./workflow";
+import { registerToolIds } from "./tool-adapters";
+import { libraryToolManifest } from "./tool-manifests";
+import { teamToolHref } from "./team-views";
+import { domainGrant, domainSettings, listAccounts, listEditableProcesses, serviceResponderName, WorkflowError } from "./workflow";
 
 type AccessCheck = {
   action: string;
@@ -26,6 +32,25 @@ function check(action: string, allowed: boolean, allowedReason: string, deniedRe
 
 function unavailable() {
   return new WorkflowError("This access review is unavailable.", 404);
+}
+
+// Only the owner may start from a review of someone outside the department.
+export function membershipContext(viewer: Actor, departmentId: string, personId: unknown) {
+  const department = domainSettings(viewer, departmentId, "admin");
+  const owner = viewer.role === "function_owner";
+  const memberIds = new Set(department.members.map(member => member.userId));
+  const selected = z.uuid().safeParse(personId);
+  const person = selected.success && (owner || memberIds.has(selected.data)) ? accountById(selected.data) : undefined;
+  const catalog = moduleDetail(viewer, departmentId);
+  return {
+    owner,
+    person: person ? { id: person.id, name: person.name, email: displayAccountEmail(person.email) } : null,
+    tools: catalog.tools.map(tool => tool.id),
+    hasAgents: catalog.agents.length > 0,
+    implicitAdmins: db().prepare(`SELECT id FROM users WHERE role = 'function_owner' AND
+      (? OR id IN (SELECT user_id FROM domain_memberships WHERE domain_id = ?))`)
+      .all(Number(owner), departmentId).map(row => String(row.id)),
+  };
 }
 
 export function resourcePermissions(viewer: Actor, departmentId: string, personId = viewer.id) {
@@ -96,11 +121,14 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
         href: app.canEdit ? `/processes/${app.id}/edit` : published ? `/processes/${app.id}/request` : undefined,
         checks: [
           check("Open the request form", published, "Published forms are visible to signed-in users.", "A function owner must publish this app."),
+          app.service ? check("Submit a request", app.version !== null && Boolean(serviceResponderName(subject, app.id, app.version)),
+            "A different department responder is available.", published ? "An eligible responder or backup is required." : "The app needs a published form.") :
           check("Submit a request", published && hasManager, "The app is published and the account has an assigned manager.",
             published ? "The account needs an assigned manager." : "The app needs a published form."),
           check("Read and edit the draft", canEdit, editReason, editRequired),
           conditional("Change outgoing app links", canEdit && published,
             "The app owner or function owner can link to another published app.", canEdit ? "Both apps must be published." : editRequired),
+          app.service ? check("Move this app", false, "", "Add Service requests separately in the destination department.") :
           conditional("Move this app", canEdit || Boolean(grant?.canOrganizeApps),
             canEdit ? "App editors can move this app to an existing department." :
               "An Organize apps grant is required in the destination department too.",
@@ -123,6 +151,24 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
       owner("Publish careers designs and roles, or close applications")],
   });
 
+  if (tools.has("hris")) resources.push({
+    id: "hris", name: "HRIS", kind: "Library", href: teamToolHref(departmentId, "hris"),
+    checks: [conditional("View personal records and submit time or leave", canRead, "Requires an employment record and a current manager for submissions."),
+      conditional("See team attendance and decide assigned requests", canRead && subject.role === "manager",
+        "Current direct reports only. Only the recorded manager can decide.", "Requires a manager account and department membership."),
+      check("Manage employment, pay and rule proposals", canManage && (subject.role === "hr" || subjectIsOwner),
+        "HR administrator or function owner.", "Requires an HR account with admin access or function ownership."),
+      owner("Approve or reject country rules")],
+  });
+
+  if (tools.has("project-management")) resources.push({
+    id: "project-management", name: "Project management", kind: "Library", href: teamToolHref(departmentId, "project-management"),
+    checks: [member("Read projects and history, start projects and add tasks"),
+      conditional("Edit projects and assignments, close or reopen projects", canRead,
+        canManage ? "Department admins can manage all projects." : "Requires the project lead role on that project."),
+      conditional("Record task progress", canRead, "The assignee, project lead or department admin can update tasks on active projects.")],
+  });
+
   if (tools.has("action-tracker")) resources.push({
     id: "action-tracker", name: "Action tracker", kind: "Library", href: `/team/${departmentId}?view=actions`,
     checks: [
@@ -133,6 +179,40 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
     ],
   });
 
+  for (const id of registerToolIds) if (tools.has(id)) resources.push({
+    id, name: libraryToolManifest(id).name, kind: "Library", href: teamToolHref(departmentId, id),
+    checks: [
+      member("Read and record entries and request AI suggestions"),
+      manage(id === "decision-log" ? "Supersede or reinstate decisions" : "Review, resolve or reopen risks"),
+    ],
+  });
+
+  if (tools.has("service-desk")) resources.push({
+    id: "service-desk", name: "Service desk", kind: "Library", href: teamToolHref(departmentId, "service-desk"),
+    checks: [member("Open the department desk"),
+      conditional("Read or handle cases on the desk", canRead,
+        "Only case participants can read a case. Only the current assignee can act.")],
+  });
+  for (const id of ["asset-register", "supplier-directory"] as const) if (tools.has(id)) resources.push({
+    id, name: libraryToolManifest(id).name, kind: "Library", href: teamToolHref(departmentId, id),
+    checks: [member("Read records and history"), manage(id === "asset-register" ?
+      "Register, issue, return, retire or restore assets" : "Add, update, review, archive or restore suppliers")],
+  });
+
+  if (tools.has("resource-bookings")) resources.push({
+    id: "resource-bookings", name: "Resource bookings", kind: "Library", href: teamToolHref(departmentId, "resource-bookings"),
+    checks: [member("Read the schedule, book resources and cancel your own bookings"),
+      manage("Manage resources and cancel other bookings")],
+  });
+  if (tools.has("stock-control")) resources.push({
+    id: "stock-control", name: "Stock control", kind: "Library", href: teamToolHref(departmentId, "stock-control"),
+    checks: [member("Read balances and history and record usage"), manage("Add items, receive stock, reconcile and set reorder levels")],
+  });
+  if (tools.has("knowledge-base")) resources.push({
+    id: "knowledge-base", name: "Knowledge base", kind: "Library", href: teamToolHref(departmentId, "knowledge-base"),
+    checks: [member("Read current articles"), manage("Read drafts and history, edit, publish, archive and restore articles")],
+  });
+
   const registry = tools.has("document-registry");
   if (registry || tools.has("document-review")) resources.push({
     id: "documents", name: "Documents", kind: registry && tools.has("document-review") ? "Document review and registry" :
@@ -140,12 +220,19 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
     href: `/team/${departmentId}?view=${registry ? "registry" : "documents"}`,
     checks: [
       member("Read and download documents"),
+      member("Run skills on current, unarchived documents"),
       member("Upload a document and comment on active versions"),
       conditional("Upload a replacement version", canRead,
         "The creator, document owner, or department admin can replace a reviewed version on an active record."),
       manage("Approve or return the current pending version"),
       ...(registry ? [member("Export registry metadata"), manage("Archive or restore eligible registry records")] : []),
     ],
+  });
+
+  if (tools.has("finance-actuals") && tools.has("finance-reports")) resources.push({
+    id: "finance-reports", name: "Financial reports", kind: "Library", href: `/finance/${departmentId}?view=reports`,
+    checks: [member("View and export financial reports"), manage("Maintain account classifications and reporting groups"),
+      member("Refresh the executive dashboard"), manage("Edit and publish the dashboard layout")],
   });
 
   if (tools.has("finance-actuals")) resources.push({
@@ -160,8 +247,9 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
   if (tools.has("finance-actuals")) resources.push({
     id: "payroll-payments", name: "Payroll payments", kind: "Library", href: `/finance/${departmentId}/payroll`,
     checks: [manage("Read payroll batches sent to this Finance department"),
-      conditional("Approve or record a payroll payment", canManage,
-        "Finance administrators can act on an eligible batch they did not create, last edit, or send.", adminRequired)],
+      manage("Configure payroll account mappings"),
+      conditional("Approve, record payment or reverse payroll journals", canManage,
+        "Only the assigned Finance administrator can act on a batch they did not create, last edit or send.", adminRequired)],
   });
 
   if (tools.has("payroll-handoff")) resources.push({
@@ -190,6 +278,7 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
     checks: [
       check("View active people and reporting lines", true, "The directory is available to signed-in users.", ""),
       owner("See account email addresses and manage directory records"),
+      owner("Create and assign directory teams"),
     ],
   });
 
@@ -200,6 +289,8 @@ export function resourcePermissions(viewer: Actor, departmentId: string, personI
       checks: [
         member("Open the agent and read its records"),
         check("Upload sources and run the agent", canRead && agent.status === "active", memberReason,
+          canRead ? "A department admin must activate this agent first." : memberRequired),
+        check("Run supported skills on agent sources", canRead && agent.status === "active", memberReason,
           canRead ? "A department admin must activate this agent first." : memberRequired),
         manage("Configure the agent and review proposals"),
       ],

@@ -5,17 +5,19 @@ export type Side = "before" | "after";
 export type AdjacentKind = "action" | "decision" | "end";
 export type AddAdjacentBox = (id: string, side: Side, kind: AdjacentKind) => void;
 
-export function AdjacentBoxControl({ step, side, disabled, onAdd, text = false }: {
-  step: Pick<DepartmentMap["steps"][number], "id" | "label">; side: Side; disabled: boolean; onAdd: AddAdjacentBox; text?: boolean;
+export function AdjacentBoxControl({ step, side, disabled, onAdd, text = false, firstStep = false }: {
+  step: Pick<DepartmentMap["steps"][number], "id" | "label">; side: Side; disabled: boolean; onAdd: AddAdjacentBox; text?: boolean; firstStep?: boolean;
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const options: AdjacentKind[] = side === "before" ? ["action", "decision"] : ["action", "decision", "end"];
-  const title = text ? `Add ${side}` : `Add a box ${side}`;
-  const label = `${title} ${step.label || "untitled box"}`;
+  const title = firstStep ? "Add next step" : text ? `Add ${side}` : `Add a box ${side}`;
+  const label = firstStep ? title : `${title} ${step.label || "untitled box"}`;
+  const trigger = text ? "button button-secondary" :
+    `process-board-arrow is-${side} nodrag nopan${firstStep ? " map-next-step" : ""}`;
   return <>
-    <button type="button" className={text ? "button button-secondary" : `process-board-arrow is-${side} nodrag nopan`} popoverTarget={id}
-      aria-label={label} title={`Add box ${side}`} disabled={disabled} onClick={(event) => {
+    <button type="button" className={trigger} popoverTarget={id}
+      aria-label={label} title={firstStep ? title : `Add box ${side}`} disabled={disabled} onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
         const popup = menu.current;
@@ -30,7 +32,10 @@ export function AdjacentBoxControl({ step, side, disabled, onAdd, text = false }
         popup.style.maxHeight = `${(showAbove ? bounds.top : spaceBelow) - 13}px`;
         popup.showPopover({ source: event.currentTarget });
         popup.querySelector("button")?.focus({ preventScroll: true });
-      }}>{text ? title : <span aria-hidden="true">{side === "before" ? "←" : "→"}</span>}</button>
+      }}>
+      {(text || firstStep) && title}
+      {!text && <span aria-hidden="true">{side === "before" ? "←" : "→"}</span>}
+    </button>
     <div ref={menu} id={id} popover="auto" className={`process-board-arrow-menu is-${side} nodrag nopan nowheel`}
       role="group" aria-label={label} onKeyDown={(event) => event.stopPropagation()}>
       {options.map((kind) => <button key={kind} type="button" onClick={(event) => {

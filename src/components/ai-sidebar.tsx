@@ -1,11 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { FileText, MessageSquare, Plus, Workflow, Wrench } from "lucide-react";
+import ReportMessage, { ReportStarters } from "./question-tool";
+import { answerQuery, queryReport, recheckReport, replayFor, type ReportContext, type ReportQuery, type ReportReply } from "./report-chat";
+import type { AnalysisContext } from "@/lib/assistant-analysis";
+import { useRouter } from "next/navigation";
+import { mapEnhancement } from "@/lib/map-enhancement";
+import { hasUnsavedDraft } from "./use-unsaved-draft-warning";
+import { ChartColumn, FileText, MessageSquare, Plus, ShieldCheck, Sparkles, Workflow, Wrench } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { FirstPaint } from "./first-paint";
-import { MapDraftLink } from "./map-draft-link";
+import { MapDraftLink, prepareMapBrief } from "./map-draft-link";
+import { Brand } from "./brand";
 import { Greeting } from "./greeting";
+import { ChatReportingLine } from "./chat-reporting-line";
+import { ChatJobTitles } from "./chat-job-titles";
 import { ChatActions } from "./chat-actions";
 import { ChatHistory } from "./chat-history";
 import { ChatFind } from "./chat-find";
@@ -16,25 +25,26 @@ import { chatResponseError, interruptedChatError } from "@/lib/chat-error";
 import { appLinkJudgeRubric } from "@/lib/ai-app-link-assessment";
 import { chatEventsType, readChatEvents, type ChatReplyPayload } from "@/lib/chat-reply-events";
 import { ChatAssessmentScore } from "./chat-assessment-score";
-import { ChatPromptCoach } from "./chat-prompt-coach";
 import { ChatReplyReview } from "./chat-reply-review";
-import { finishChatDraft, getServerChatSnapshot, getWorkshapeChat, noChatFiles, type ChatMessage, type ChatTable } from "./workshape-chat-state";
+import { finishChatDraft, getServerChatSnapshot, getWorkspaceChat, noChatFiles, type ChatMessage, type ChatTable } from "./workshape-chat-state";
 
 const AssistantContext = createContext<{
   open: boolean;
   toggle: (trigger: HTMLButtonElement) => void;
+  currentReport: {current:ReportContext|null};
+  explain: (context:ReportContext,trigger:HTMLButtonElement)=>void;
   openTable: (table: ChatTable, trigger: HTMLButtonElement) => void;
   pending: boolean;
   getTurnMessages: (turnId: string) => Pick<ChatMessage, "role" | "content">[];
   openTurn: (turnId: string, trigger: HTMLButtonElement) => void;
   homePanel: ReactNode;
-  openChat: (trigger: HTMLButtonElement, id?: string) => void;
+  startNewChat: () => boolean;
 } | null>(null);
 
 function AssistantMark() {
-  return <svg className="ai-assistant-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-    <path d="m3.5 8 2.7 9 3.3-6 3.3 6 2.6-9" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-    <path d="M18.5 4.1c.3 1.5.9 2.1 2.4 2.4-1.5.3-2.1.9-2.4 2.4-.3-1.5-.9-2.1-2.4-2.4 1.5-.3 2.1-.9 2.4-2.4Z" fill="currentColor" />
+  return <svg className="ai-assistant-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M5.5 15a6.5 6.5 0 0 1 13 0Z" />
+    <path d="M3 18.5h18M12 3v2M4 6.5 5.5 8m13 0L20 6.5" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />
   </svg>;
 }
 
@@ -42,39 +52,66 @@ export function AiHome() {
   return useContext(AssistantContext)?.homePanel ?? null;
 }
 
+// Only the brand starts fresh. Ordinary Home navigation keeps the current conversation.
+export function DaywideHomeLink({actorId}:{actorId?:string}) {
+  const assistant=useContext(AssistantContext);
+  return <Link href="/" aria-label="Daywide home" aria-disabled={assistant?.pending} title={assistant?.pending ? "Wait for the reply before starting a new chat" : actorId ? "Daywide home · New chat" : "Daywide home"}
+    onNavigate={event=>{
+      if (!actorId) return;
+      // Processes has a separate composer, but shares the account's workspace chat store.
+      const started=assistant ? assistant.startNewChat() : getWorkspaceChat(actorId).newConversation();
+      if (!started || assistant?.homePanel) event.preventDefault();
+    }}><Brand /></Link>;
+}
+
 export function MapChatLinks({ actorId, onOpen }: { actorId: string; onOpen: () => void }) {
-  const assistant = useContext(AssistantContext);
-  const chat = getWorkshapeChat(actorId);
+  const chat = getWorkspaceChat(actorId);
   const { conversations, pending } = useSyncExternalStore(chat.subscribe, chat.getSnapshot, getServerChatSnapshot);
-  function resume(trigger: HTMLButtonElement, id?: string) {
+  function resume(id?: string) {
+    if (id ? !chat.openConversation(id,recheckReport) : !chat.newConversation()) return false;
     onOpen();
-    assistant?.openChat(trigger, id);
+    return true;
   }
   return <details className="map-group" open>
     <summary>Recent chats</summary>
-    <button type="button" disabled={pending} onClick={(event) => resume(event.currentTarget)}>
-      <Plus /> New chat</button>
-    {conversations.slice(0, 6).map((item) => <button key={item.id} type="button" disabled={pending}
-      title={item.title} onClick={(event) => resume(event.currentTarget, item.id)}>
-      <MessageSquare /><span>{item.title}</span></button>)}
+    <Link href="/" aria-disabled={pending} onNavigate={(event) => { if (!resume()) event.preventDefault(); }}>
+      <Plus /> New chat</Link>
+    {conversations.slice(0, 6).map((item) => <Link key={item.id} href="/" aria-disabled={pending}
+      title={item.title} onNavigate={(event) => { if (!resume(item.id)) event.preventDefault(); }}>
+      <MessageSquare /><span>{item.title}</span></Link>)}
   </details>;
 }
 
-export function AskWorkshapeButton({ compact = false }: { compact?: boolean }) {
+export function AskDaywideButton({ compact = false }: { compact?: boolean }) {
   const assistant = useContext(AssistantContext);
   if (!assistant) return null;
-  return <button type="button" className={compact ? "ai-sidebar-toggle" : "button button-secondary ask-workshape-button"}
-    aria-label={compact ? "Ask Workshape" : undefined} aria-expanded={assistant.open} aria-controls="ai-sidebar"
+  return <button type="button" className={compact ? "ai-sidebar-toggle" : "button button-secondary ask-daywide-button"}
+    aria-label={compact ? "Ask Daywide" : undefined} aria-expanded={assistant.open} aria-controls="ai-sidebar"
     onClick={(event) => assistant.toggle(event.currentTarget)}>
     <span className="ai-sidebar-sparkle" aria-hidden="true"><AssistantMark /></span>
-    {compact ? <span className="ai-toggle-tooltip" aria-hidden="true">Ask Workshape</span> : <span>Ask Workshape</span>}
+    <span>Ask<span className="ai-toggle-full-label"> Daywide</span></span>
+  </button>;
+}
+
+export function ExplainReportButton({context,disabled}:{context:ReportContext;disabled?:boolean}) {
+  const assistant=useContext(AssistantContext);
+  const current=assistant?.currentReport;
+  useEffect(()=>{
+    if (!current || disabled) return;
+    current.current=context;
+    return ()=>{if (current.current===context) current.current=null;};
+  },[current,context,disabled]);
+  if (!assistant) return null;
+  return <button type="button" className="button button-secondary" aria-controls="ai-sidebar"
+    disabled={disabled || assistant.pending} onClick={e=>assistant.explain(context,e.currentTarget)}>
+    <ChartColumn size={15} aria-hidden="true"/>Explain this report
   </button>;
 }
 
 export function AskAboutTableButton({ model, title, disabled }: ChatTable & { disabled?: boolean }) {
   const assistant = useContext(AssistantContext);
   if (!assistant) return null;
-  return <button type="button" className="button button-secondary ask-workshape-button" aria-controls="ai-sidebar" aria-label="Ask about this table"
+  return <button type="button" className="button button-secondary ask-daywide-button" aria-controls="ai-sidebar" aria-label="Ask about this table"
     disabled={disabled || assistant.pending} onClick={(event) => assistant.openTable({ model, title }, event.currentTarget)}>
     <span className="ai-sidebar-sparkle" aria-hidden="true"><AssistantMark /></span><span>Ask<span className="ask-table-full-label"> about this table</span></span>
   </button>;
@@ -92,11 +129,22 @@ export function useChatTurnMessages(turnId: string | null) {
   return turnId ? assistant?.getTurnMessages(turnId) ?? [] : [];
 }
 
+function nearEnd(transcript:HTMLElement) {
+  return transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 72;
+}
+
+function shouldShowLatest(transcript:HTMLElement) {
+  if (nearEnd(transcript)) return false;
+  const answer=transcript.querySelector(".ai-sidebar-transcript > li:last-child :is(.aq-tool,.chat-titles)");
+  return !answer || answer.getBoundingClientRect().top >= transcript.getBoundingClientRect().bottom;
+}
+
 export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, chatScoringAvailable, home = false, firstName, homeWork, children }: {
   actorId: string; canCreate: boolean; canConfigureAi: boolean; aiAvailable: boolean;
   chatScoringAvailable: boolean; home?: boolean; firstName: string; homeWork: ReactNode; children: ReactNode;
 }) {
-  const chat = getWorkshapeChat(actorId);
+  const chat = getWorkspaceChat(actorId);
+  const router = useRouter();
   const snapshot = useSyncExternalStore(chat.subscribe, chat.getSnapshot, getServerChatSnapshot);
   const { messages, draft, draftInFlight, sent, files, pending, error, table, questionTurnId, assessReplies, conversations, conversationId, title, storageError } = snapshot;
   const [showLatest, setShowLatest] = useState(false);
@@ -104,6 +152,9 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
   const [findState, setFindState] = useState<{ conversationId: string; query: string; selected: number } | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [open, setOpen] = useState(home);
+  const currentReport=useRef<ReportContext|null>(null);
+  const [reportsOpen,setReportsOpen]=useState(false);
+  const [reviewing,setReviewing]=useState<number|null>(null);
   const [highlightedTurn, setHighlightedTurn] = useState<{ id: string } | null>(null);
   const [fileError, setFileError] = useState("");
   const [draggingFiles, setDraggingFiles] = useState(false);
@@ -188,9 +239,16 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     const transcript = messagesRef.current;
     if (!open || !transcript || historyOpen || findOpen && findQuery.trim()) return;
     if (followLatest.current) {
-      transcript.scrollTop = transcript.scrollHeight;
+      const last=messages.at(-1);
+      const question=(last?.reportTurn || last?.titleDraft || last?.reportingDraft) && last.turnId && !sent && !pending ?
+        document.getElementById("workshape-chat-turn-"+last.turnId) : null;
+      if (question) {
+        const anchor=question.clientHeight > transcript.clientHeight/3 ? question.nextElementSibling ?? question : question;
+        transcript.scrollTop+=anchor.getBoundingClientRect().top-transcript.getBoundingClientRect().top-10;
+      }
+      else transcript.scrollTop=transcript.scrollHeight;
       setShowLatest(false);
-    } else setShowLatest(transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop >= 72);
+    } else setShowLatest(shouldShowLatest(transcript));
   }, [open, messages, sent, pending, error, aiAvailable, historyOpen, findOpen, findQuery]);
   useEffect(() => {
     if (!open || historyOpen || !findState || findState.conversationId !== conversationId) return;
@@ -201,7 +259,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     if (!match) return;
     followLatest.current = false;
     transcript.scrollTop += match.getBoundingClientRect().top - transcript.getBoundingClientRect().top - 12;
-    setShowLatest(transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop >= 72);
+    setShowLatest(shouldShowLatest(transcript));
   }, [open, historyOpen, findState, conversationId, selectedMatch, messages, sent]);
   useEffect(() => {
     if (!open || !highlightedTurn) return;
@@ -215,10 +273,11 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     if (!open || !input) return;
     input.style.height = "auto";
     input.style.height = `${input.scrollHeight}px`;
-  }, [open, aiAvailable, draft, pending, historyOpen, findOpen]);
+  }, [open, aiAvailable, draft, pending, historyOpen, findOpen, reportsOpen]);
 
   function dismiss(restoreFocus = true) {
     panelRef.current?.close();
+    setReportsOpen(false);
     setOpen(false);
     setHighlightedTurn(null);
     dragDepth.current = 0;
@@ -232,6 +291,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
   }
 
   function finishConversationTransition(query?: string) {
+    setReportsOpen(false);
     setHighlightedTurn(null);
     followLatest.current = !query;
     setShowLatest(false);
@@ -245,11 +305,12 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
   }
 
   function startNewChat() {
-    if (!chat.newConversation()) return;
+    if (!chat.newConversation()) return false;
     finishConversationTransition();
+    return true;
   }
   function openSavedConversation(id: string, query?: string) {
-    if (chat.openConversation(id)) {
+    if (chat.openConversation(id,recheckReport)) {
       finishConversationTransition(query);
     }
   }
@@ -262,7 +323,8 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
   }
 
   function dismissWithEscape() {
-    if (editingIndex !== null) { setEditingIndex(null); inputRef.current?.focus(); }
+    if (reportsOpen) setReportsOpen(false);
+    else if (editingIndex !== null) { setEditingIndex(null); inputRef.current?.focus(); }
     else if (historyOpen) { setHistoryOpen(false); historyButtonRef.current?.focus(); }
     else if (findOpen) closeFind();
     else if (!home) dismiss();
@@ -276,7 +338,16 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     chat.update({ open: true });
   }
 
+  function explain(context:ReportContext,trigger:HTMLButtonElement) {
+    if (chat.getSnapshot().pending) return;
+    toggleRef.current=trigger;
+    setOpen(true);
+    chat.update({open:true,table:null});
+    chooseReport("Explain this report.",context);
+  }
+
   function openTable(selection: ChatTable, trigger: HTMLButtonElement) {
+    setReportsOpen(false);
     if (chat.getSnapshot().pending) return;
     setHistoryOpen(false);
     setFindState(null);
@@ -290,6 +361,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
   }
 
   function openTurn(turnId: string, trigger: HTMLButtonElement) {
+    setReportsOpen(false);
     setHistoryOpen(false);
     setFindState(null);
     toggleRef.current = trigger;
@@ -297,11 +369,6 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     setHighlightedTurn({ id: turnId });
     setOpen(true);
     chat.update({ open: true });
-  }
-
-  function suggest(question: string) {
-    chat.update({ draft: question });
-    inputRef.current?.focus();
   }
 
   function attachFiles(incoming: FileList) {
@@ -322,16 +389,68 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     }
   }
 
-  async function sendMessage(input: { kind: "draft" } | { kind: "choice"; turnId: string; text: string } | { kind: "retry" } = { kind: "draft" }) {
+  async function sendReport(question:string,query:ReportQuery,refresh?:ChatMessage) {
+    const current=chat.getSnapshot();
+    if (current.pending) return;
+    setReportsOpen(false);
+    setFindState(null);
     setHistoryOpen(false);
-    const current = chat.getSnapshot();
+    setHighlightedTurn(null);
+    followLatest.current=!refresh;
+    const turnId=refresh?.turnId ?? crypto.randomUUID();
+    const user:ChatMessage={role:"user",content:question,turnId,reportTurn:true};
+    chat.update({pending:true,error:null,questionTurnId:null,draftInFlight:false,
+      sent:refresh ? null : {...user,files:noChatFiles}});
+    let result:ReportReply;
+    try {
+      result=await queryReport(query,aiAvailable);
+    } catch {
+      result={content:"I couldn’t load this report. Check your connection and try again.",error:true,retry:query};
+    }
+    const latest=chat.getSnapshot();
+    const reply=reportMessage(result,turnId);
+    chat.update({messages:refresh ? latest.messages.map(m=>m.role==="assistant" && m.turnId===turnId ? reply : m) : [...latest.messages,user,reply],
+      sent:null,pending:false,completedTurns:latest.completedTurns+(refresh ? 0 : 1),
+      ...finishChatDraft(latest,!result.error)});
+  }
+
+  function reportMessage(result:ReportReply,turnId?:string):ChatMessage {
+    const replay=result.answer ? replayFor(result.answer) : undefined;
+    const reply:ChatMessage={role:"assistant",turnId,reportTurn:true,reportReply:result,reportReplay:replay,
+      content:result.answer ? replay ? "Refresh this report to see current figures." : "Ask again to see the current report." :
+        result.choices?.length ? "Choose a report or ask again to see the available records." : result.content};
+    return reply;
+  }
+
+  function chooseReport(question:string,query:ReportQuery) {
+    if (aiAvailable) void sendMessage({kind:"analysis",text:question,query});
+    else void sendReport(question,query);
+  }
+
+  async function sendMessage(input: {kind:"analysis";text:string;query?:ReportQuery} | { kind: "draft" } | { kind: "choice"; turnId: string; text: string } | { kind: "retry" } = { kind: "draft" }) {
+    setHistoryOpen(false);
+    let current = chat.getSnapshot();
     if (input.kind === "retry" && !current.error?.retryable) return;
     if (input.kind === "retry" && current.error?.needsFiles && !current.files.length) return;
     const attachments = input.kind === "retry" ? current.error?.needsFiles ? current.files : current.sent?.files ?? noChatFiles :
       input.kind === "draft" && !current.table ? current.files : noChatFiles;
-    const question = input.kind === "choice" ? input.text : input.kind === "retry" ? current.sent?.content :
+    const question = input.kind === "choice" || input.kind==="analysis" ? input.text : input.kind === "retry" ? current.sent?.content :
       current.draft.trim() || (attachments.length ? "Summarise the attached files." : "");
     if (!aiAvailable || !question || current.pending) return;
+    setReportsOpen(false);
+    const prior=current.messages.at(-1)?.reportReply;
+    const scope:ReportQuery|null=input.kind==="analysis" ? input.query ?? currentReport.current :
+      prior?.answer ? answerQuery(prior.answer) : currentReport.current;
+    const analysisContext:AnalysisContext|undefined=current.table || attachments.length || input.kind==="choice" ? undefined :
+      input.kind==="retry" ? current.sent?.analysisContext :
+      input.kind!=="analysis" && prior?.context ? prior.context :
+      scope ? {view:{report:scope.report,definition:scope.definition},highlightedGroup:scope.highlightedGroup} : undefined;
+    if (current.table && mapEnhancement(question)) {
+      chat.update({ table: null });
+      current = chat.getSnapshot();
+    }
+    const location = window.location.href;
+    const currentMapId = /^\/modules\/[^/]+\/maps\/([a-f0-9-]{36})$/i.exec(window.location.pathname)?.[1];
     const choiceFor = input.kind === "choice" ? input.turnId : input.kind === "retry" ? current.sent?.choiceFor : undefined;
     if (choiceFor && (current.table || current.questionTurnId !== choiceFor ||
       !current.messages.at(-1)?.clarification?.choices.includes(question))) return;
@@ -346,38 +465,59 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         previous.turnId : globalThis.crypto?.randomUUID?.() };
     const userMessage: ChatMessage = { role: "user", content: question, turnId: turn.id, table: current.table ?? undefined,
       attachments: attachments.length ? attachments.map(({ name }) => name) : undefined };
-    chat.update({ sent: { ...userMessage, choiceFor, files: attachments }, pending: true, error: null,
-      context: current.context.task || current.table ? current.context : { ...current.context, task: question },
+    chat.update({ sent: { ...userMessage, choiceFor, files: attachments, analysisContext }, pending: true, error: null,
       draftInFlight: !choiceFor && current.draft.trim() === question });
     // Table permissions can change between turns. Send fresh metadata with the current question.
-    const previousMessages = current.table ? [] : current.messages.filter((message) => !message.table);
+    const previousMessages = current.table ? [] : current.messages.filter((message) => !message.table && !message.reportTurn);
     const history = [...previousMessages, userMessage]
       .slice(-8).map(({ role, content, clarification }) => ({ role, content,
         ...(role === "assistant" && clarification?.reason === "department" ? { mapDepartmentChoices: clarification.choices } : {}) }));
     let displayed: ChatMessage | undefined;
+    setReviewing(null);
     function showReply(result: ChatReplyPayload, scoring: boolean) {
       if (displayed || (result.source !== "ai" && result.source !== "workspace") || typeof result.answer !== "string") return;
+      if (result.reportReply) {
+        const value=result.reportReply;
+        if (value.answer && scope?.definition?.source===value.answer.data.definition.source)
+          value.answer.label=scope.label;
+        displayed=reportMessage(value,turn.id);
+        const latest=chat.getSnapshot();
+        chat.update({messages:[...latest.messages,{...userMessage,reportTurn:true},displayed],pending:false,sent:null,
+          context:current.context,questionTurnId:null,...finishChatDraft(latest,true),completedTurns:turn.number});
+        return;
+      }
+      // Only a fresh, server-resolved edit starts work. Replaying history must never generate a proposal.
+      const edit = result.source === "workspace" && result.createMap?.mapId ? result.createMap : null;
+      const start = edit && location === window.location.href && !hasUnsavedDraft();
       const reply: ChatMessage = {
         conversationContext: result.conversationContext ?? undefined,
         role: "assistant", content: result.answer, turnId: turn.id, table: current.table ?? undefined, links: result.links,
         workspaceHandoff: result.source === "workspace" && !result.namedAppLinkCorrected ? true : undefined,
         namedAppLinkCorrected: result.namedAppLinkCorrected,
         promptPilot: result.promptPilot,
-        showWorkQueue: result.showWorkQueue, clarification: result.clarification ?? undefined,
+        destinations: result.destinations, showWorkQueue: result.showWorkQueue, clarification: result.clarification ?? undefined,
         replyTraceId: result.traceId ?? undefined, checks: result.checks, assessment: scoring ? "pending" : undefined,
         createProcessDescription: canCreate ? result.createProcessDescription ?? undefined : undefined,
-        createMap: result.createMap ?? undefined, openLandscape: result.openLandscape,
+        createMap: start ? undefined : result.createMap ?? undefined, openLandscape: result.openLandscape,
         openAgentBuilderDomainId: result.openAgentBuilderDomainId ?? undefined,
         openTemplateSetupDomainId: result.openTemplateSetupDomainId ?? undefined,
         departmentRename: result.departmentRename ?? undefined,
+        reportingDraft: canCreate ? result.reportingDraft : undefined,
+        titleDraft: canCreate ? result.titleDraft : undefined,
       };
+      if (edit && !start) reply.content = "Finish your current work, then preview the improvements in Map chat.";
       displayed = reply;
       const latest = chat.getSnapshot();
       chat.update({ messages: [...latest.messages, userMessage, reply], pending: false, sent: null,
-        context: result.conversationContext ?? latest.context,
+        context: result.conversationContext ?? (latest.context.task || current.table ? latest.context : { ...latest.context, task: userMessage.content }),
         ...finishChatDraft(latest, true), completedTurns: turn.number,
         files: !choiceFor && current.files === attachments ? noChatFiles : current.files,
         questionTurnId: reply.clarification ? turn.id ?? null : null });
+      if (start) {
+        if (home) chat.update({ open: false });
+        else dismiss(false);
+        router.push(prepareMapBrief(actorId, { ...edit, files: [] }));
+      }
     }
 
     function showAssessment(assessment: ChatMessage["assessment"]) {
@@ -389,7 +529,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     }
 
     try {
-      const json = JSON.stringify({ messages: history, context: current.table ? undefined : current.context, chatTurn: turn, tableModel: current.table?.model,
+      const json = JSON.stringify({ messages: history, analysisContext, currentMapId, context: current.table ? undefined : current.context, chatTurn: turn, tableModel: current.table?.model,
         assessReply: chatScoringAvailable && current.assessReplies && !current.table && !attachments.length });
       const form = attachments.length ? new FormData() : null;
       if (form) {
@@ -397,13 +537,19 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         attachments.forEach((file) => form.append("file", file));
       }
       const response = await fetch("/api/home-chat", { method: "POST",
-        headers: form ? { "x-workshape-chat-actor": actorId } : { "Content-Type": "application/json" }, body: form ?? json });
+        headers: form ? { "x-workshape-chat-actor": actorId } : { "Content-Type": "application/json", Accept:chatEventsType }, body: form ?? json });
       if (response.ok && response.headers.get("content-type")?.startsWith(chatEventsType)) {
+        let failed=false;
         await readChatEvents(response, (event) => {
-          if (event.type === "reply") showReply(event.reply, true);
+          if (event.type==="review") setReviewing(event.groups);
+          if (event.type==="error") {
+            failed=true;
+            chat.update({pending:false,...finishChatDraft(chat.getSnapshot(),false),error:chatResponseError(event.status,event.error)});
+          }
+          if (event.type === "reply") showReply(event.reply, !event.reply.reportReply);
           if (event.type === "assessment") showAssessment(event.assessment);
         });
-        if (!displayed) throw new Error("Chat reply missing from stream");
+        if (!displayed && !failed) throw new Error("Chat reply missing from stream");
       } else {
         const result = await response.json().catch(() => null);
         if (response.ok && result) showReply(result, false);
@@ -414,13 +560,20 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
     } catch {
       if (!displayed) chat.update({ pending: false, ...finishChatDraft(chat.getSnapshot(), false), error: interruptedChatError() });
     } finally {
+      setReviewing(null);
       if (displayed?.assessment === "pending") showAssessment({ status: "unavailable", score: null, reason: null });
     }
   }
 
   const queuedFiles = table || (pending && sent?.files === files) ? noChatFiles : files;
 
-  const panel = <dialog ref={panelRef} id="ai-sidebar" className={`ai-sidebar${home ? " ai-home" : ""}`} open={home || undefined} aria-labelledby="ai-sidebar-title"
+  const dataButton=<button type="button" className="aq-launch" disabled={pending} aria-expanded={reportsOpen}
+    onClick={()=>setReportsOpen(!reportsOpen)}><ChartColumn size={15} aria-hidden="true"/>Explore reports</button>;
+  const analyseButton=!files.length && <button type="button" className="chat-analyse" disabled={pending}
+    onClick={()=>void sendMessage({kind:"analysis",text:"Analyse my data and show me what stands out."})}>
+    <Sparkles size={16} aria-hidden="true"/>Analyse my data</button>;
+  const starters=reportsOpen && <ReportStarters choose={chooseReport} disabled={pending}/>;
+  const panel = <dialog ref={panelRef} id="ai-sidebar" className={`ai-sidebar${home ? " ai-home" : ""}`} open={home || undefined} aria-label="Ask Daywide"
       data-empty={empty} suppressHydrationWarning
       onCancel={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); dismissWithEscape(); } }}
       onKeyDown={(event) => {
@@ -456,10 +609,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
             !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) dismiss(false);
       }}>
       <FirstPaint layout="chat" storageKey={`workshape-ai-sidebar:${actorId}`} />
-      <div className="ai-sidebar-header"><div className="ai-chat-identity">
-        <span className="ai-chat-identity-mark" aria-hidden="true"><AssistantMark /></span>
-        <div><h2 id="ai-sidebar-title">Ask Workshape</h2><small title={title}>{aiAvailable ? title === "New conversation" ? "New chat" : title : "AI setup required"}</small></div>
-      </div>
+      <div className="ai-sidebar-header">
         <div className="ai-sidebar-header-actions">
           {(!home || !!conversation.length || !!draft || !!files.length || historyOpen || table) && <button type="button" className="ai-chat-new" aria-label="New chat" title={pending ? "Wait for the reply to finish before starting a new chat" : "New chat"} disabled={pending}
             onClick={startNewChat}>
@@ -503,9 +653,8 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
       <div ref={messagesRef} hidden={historyOpen} className={`ai-sidebar-messages${messages.length === 0 && !sent ? " is-empty" : ""}`}
         onScroll={({ currentTarget }) => {
           if (historyOpen) return;
-          const latest = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop < 72;
-          followLatest.current = findOpen && Boolean(findQuery.trim()) ? false : latest;
-          setShowLatest(!latest);
+          followLatest.current = !(findOpen && findQuery.trim()) && nearEnd(currentTarget);
+          setShowLatest(shouldShowLatest(currentTarget));
         }}>
         <div role="log" aria-label="Conversation" aria-relevant="additions">
           <ol className="ai-sidebar-transcript" role="list">
@@ -515,12 +664,27 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
                 id={message.role === "user" && message.turnId ? `workshape-chat-turn-${message.turnId}` : undefined}
                 tabIndex={message.role === "user" && message.turnId ? -1 : undefined}
                 data-highlighted={Boolean(highlightedTurn && message.turnId === highlightedTurn.id)}>
-                {message.role === "assistant" && <span className="ai-sidebar-avatar" aria-hidden="true"><AssistantMark /></span>}
-                <div className="ai-sidebar-turn"><strong>{message.role === "user" ? "You" : "Workshape"}{message.role === "user" && message.table && <small> · {message.table.title}</small>}
+                <div className="ai-sidebar-turn"><strong className={message.role==="user" && !message.table && !message.failed && !(message===sent && error) ? "sr-only" : undefined}>
+                  {message.role === "user" ? "You" : "Daywide"}{message.role === "user" && message.table && <small> · {message.table.title}</small>}
                   {(message.failed || message === sent && error) && <small> · Reply failed</small>}
                   {message.workspaceHandoff && <small> · Workspace handoff</small>}
                   {message.promptPilot && <small> · Prompt pilot</small>}</strong>
-                  <div className="ai-sidebar-bubble"><p>{chatSearchParts(message.content, findQuery).map((part, index) => part.match ? <mark key={index}>{part.text}</mark> : part.text)}</p>
+                  {message.reportReply?.answer ? <ReportMessage answer={message.reportReply.answer} disabled={pending}
+                    choose={chooseReport} refresh={()=>void sendReport("",answerQuery(message.reportReply!.answer!),message)}/> :
+                  <div className="ai-sidebar-bubble" data-replay={!message.reportReply && message.reportReplay ? "true" : undefined}>
+                    {!message.reportReply && message.reportReplay && <strong><ChartColumn size={16} aria-hidden="true"/>Report analysis</strong>}
+                    <p role={message.reportReply?.error ? "alert" : undefined}>
+                      {chatSearchParts(message.reportReply?.content ?? message.content, findQuery).map((part, index) =>
+                        part.match ? <mark key={index}>{part.text}</mark> : part.text)}
+                    </p>
+                    {!!message.reportReply?.choices?.length && <div className="ai-chat-choices">
+                      {message.reportReply.choices.map(({title,question,query},i)=><button type="button" key={i}
+                        className="trace-control" disabled={pending} onClick={()=>chooseReport(question,query)}>{title}</button>)}
+                    </div>}
+                    {message.reportReply?.retry && <button className="trace-control" type="button" disabled={pending}
+                      onClick={()=>void sendReport("",message.reportReply!.retry!,message)}>Retry report</button>}
+                    {!message.reportReply && message.reportReplay && <button type="button" className="trace-control" disabled={pending}
+                      onClick={()=>void sendReport("",message.reportReplay!,message)}>Refresh data</button>}
                     {message.attachments?.length ? <ul className="ai-chat-file-labels" aria-label="Attached files">
                       {message.attachments.map((name, index) => <li key={index}>{name}</li>)}
                     </ul> : null}
@@ -530,9 +694,21 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
                           <button key={choice} className="trace-control" type="button" disabled={pending}
                             onClick={() => void sendMessage({ kind: "choice", turnId: message.turnId!, text: choice })}>{choice}</button>)}
                       </div>}
+                    {message.reportingDraft && canCreate && <ChatReportingLine draft={message.reportingDraft} actorId={actorId}
+                      finish={content => {
+                        const latest = chat.getSnapshot();
+                        chat.update({messages: latest.messages.map(item => item.reportingDraft === message.reportingDraft ?
+                          {...item, reportingDraft: undefined, content} : item)});
+                      }}/>}
+                    {message.titleDraft && canCreate && <ChatJobTitles draft={message.titleDraft} actorId={actorId}
+                      finish={content => {
+                        const latest = chat.getSnapshot();
+                        chat.update({messages: latest.messages.map(item => item.titleDraft === message.titleDraft ?
+                          {...item, titleDraft: undefined, content} : item)});
+                      }}/>}
                     <ChatActions message={message} actorId={actorId} />
-                  </div>
-                  <div className="ai-chat-reply-tools">
+                  </div>}
+                  {!(message.reportTurn && message.role==="assistant") && <div className="ai-chat-reply-tools">
                     <ChatMessageControls key={`${conversationId}:${message.turnId ?? index}:${message.role}`} content={message.content} user={message.role === "user"}
                       disabled={pending} onEdit={message.role === "user" && (message !== sent || error) ? () => setEditingIndex(index) : undefined} />
                     {message.role === "assistant" && <>
@@ -549,27 +725,33 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
                             {message.checks.reply === "failed" && <li>Some reply options could not be verified.</li>}
                             {message.checks.appLinks !== "skipped" && <li>{message.checks.appLinks === "passed" ?
                               "Published app links verified." : message.namedAppLinkCorrected ?
-                                "Workshape replaced an app link that didn’t match your request." : "An unavailable app link was removed."}</li>}
+                                "Daywide replaced an app link that didn’t match your request." : "An unavailable app link was removed."}</li>}
                             {message.checks.workspaceActions !== "skipped" && <li>{message.checks.workspaceActions === "passed" ?
                               "Suggested workspace actions verified." : "An unavailable workspace action was removed."}</li>}
                           </ul>
                         </details>}
                     </>}
-                  </div>
+                  </div>}
                 </div>
               </li>)}
           </ol>
         </div>
-        {!aiAvailable && <div className="ai-sidebar-welcome">
-          {home ? <h1>Welcome, {firstName}.</h1> : <strong>AI provider setup required</strong>}
-          <p>{canConfigureAi ? "Add an OpenAI API key in Administration to enable chat." : "Ask your HR function owner to connect an AI provider."}</p>
+        {!home && empty && <div className="home-intro chat-side-intro">
+          <Greeting name={firstName}/><h3>What would you like to <span>work on?</span></h3>
+          <div className="home-shortcuts">{analyseButton}</div>
+        </div>}
+        {!aiAvailable && !conversation.length && <div className="ai-sidebar-welcome">
+          {home ? <h1>Welcome, {firstName}.</h1> : <strong>Work without chat</strong>}
+          {!home && <p>{canConfigureAi ? "Connect a provider in Administration to enable chat." : "A function owner can enable chat. You can still open your work and tools."}</p>}
           <div className="ai-sidebar-starters" aria-label="Available actions">
+            {dataButton}
             {home && <Link href="/maps">Map a process <span aria-hidden="true">→</span></Link>}
             <Link href="/processes">Browse request forms <span aria-hidden="true">→</span></Link>
             <Link href="/work">View my work <span aria-hidden="true">→</span></Link>
             <Link href="/tools">Browse tools <span aria-hidden="true">→</span></Link>
             {canConfigureAi && <Link href="/admin#admin-ai-title">Configure AI provider <span aria-hidden="true">→</span></Link>}
           </div>
+          {starters}
           {home && homeWork}
         </div>}
         {error && <div className="chat-recovery" role="group" aria-label="Reply recovery">
@@ -586,7 +768,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
             {canConfigureAi && error.provider && <Link className="trace-control" href="/admin#admin-ai-title">AI provider settings</Link>}
           </div>
         </div>}
-        {pending && <div className="ai-sidebar-thinking" role="status"><span className="ai-sidebar-avatar" aria-hidden="true"><AssistantMark /></span><span>Workshape is replying…</span></div>}
+        {pending && <div className="ai-sidebar-thinking" role="status"><span>{reviewing!==null ? reviewing ? `Reviewing totals and ${reviewing} ${reviewing===1 ? "group" : "groups"}…` : "Checking report coverage…" : aiAvailable ? "Thinking…" : "Loading report…"}</span></div>}
       </div>
       {showLatest && !historyOpen && <div className="chat-latest-control"><button type="button" onClick={() => {
         setFindState(null);
@@ -596,6 +778,9 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         setShowLatest(false);
         requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
       }}>Latest message <span aria-hidden="true">↓</span></button></div>}
+      {!aiAvailable && !!conversation.length && !historyOpen && !findOpen && <div className="ai-sidebar-bottom">
+        {starters}<div className="aq-chat-tools">{dataButton}<small>AI is offline. Quick questions are available.</small></div>
+      </div>}
       {aiAvailable && <div className="ai-sidebar-bottom" hidden={historyOpen || findOpen}>
         {home && !conversation.length && !table && <div className="home-intro"><Greeting name={firstName} /><h1>What would you like to <span>work on?</span></h1></div>}
         {chatScoringAvailable && !table && !files.length && <label className="ai-chat-score-control">
@@ -621,14 +806,15 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
           </ul>
           <p className="ai-chat-file-hint">File text goes to the AI provider when you send this message.</p>
         </>}
+        {!table && !files.length && starters}
         <form onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}>
-          <label className="sr-only" htmlFor="ai-sidebar-input">Message Workshape</label>
+          <label className="sr-only" htmlFor="ai-sidebar-input">Message Daywide</label>
           <textarea id="ai-sidebar-input" ref={inputRef} autoFocus={home} rows={1} maxLength={1000} value={draftInFlight ? "" : draft}
             aria-describedby="ai-sidebar-hint"
-            onChange={(event) => chat.update({ draft: event.target.value, draftInFlight: false })}
+            onChange={(event) => {setReportsOpen(false);chat.update({ draft: event.target.value, draftInFlight: false });}}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault(); event.currentTarget.form?.requestSubmit();
-            } }} placeholder={pending ? "Write your next message…" : table ? "Ask about this table…" : home && !conversation.length ? "Ask a question, find a form, or describe a process…" : "Message Workshape…"} required={!queuedFiles.length} />
+            } }} placeholder={pending ? "Write your next message…" : table ? "Ask about this table…" : !conversation.length ? "Ask about your data, tools, forms or processes…" : "Ask a follow-up or start another topic…"} required={!queuedFiles.length} />
           {!table && <>
             <input ref={fileInputRef} type="file" accept={chatFileExtensions.join(",")} multiple hidden onChange={(event) => {
               if (event.currentTarget.files) attachFiles(event.currentTarget.files);
@@ -643,14 +829,19 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
               </svg>
             </button>
           </>}
-          {canCreate && !table && !files.length && !pending && draft.trim() && <ChatPromptCoach key={draft} draft={draft} apply={suggest} />}
+          {!table && !files.length && <button type="button" className="aq-inline-reports"
+            title="Explore reports" aria-label="Explore reports" aria-expanded={reportsOpen} disabled={pending}
+            onClick={()=>setReportsOpen(!reportsOpen)}><ChartColumn size={16} aria-hidden="true"/>Explore reports</button>}
           <small className="sr-only" id="ai-sidebar-hint">Enter to send. Shift and Enter for a new line.</small>
           <small className="ai-chat-compose-hint" aria-hidden="true">{pending ? "Send when the reply is ready" : "Shift + Enter for a new line"}</small>
           <button type="submit" disabled={pending || (!draft.trim() && !queuedFiles.length)} aria-label="Send message" title="Send message">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
           </button>
         </form>
+        {!table && !files.length && (reportsOpen || !conversation.length) &&
+          <small className="aq-privacy"><ShieldCheck size={14} aria-hidden="true"/>AI reviews totals and up to 20 groups. Group names and records stay in Daywide.</small>}
         {home && !conversation.length && !table && <div className="home-shortcuts">
+          {analyseButton}
           <MapDraftLink actorId={actorId} brief={{ description: draft, files: queuedFiles }}><Workflow size={16} /> Map a process</MapDraftLink>
           <Link href="/processes"><FileText size={16} /> Browse request forms</Link>
           <Link href="/tools"><Wrench size={16} /> Find a tool</Link>
@@ -662,12 +853,7 @@ export function AiWorkspace({ actorId, canCreate, canConfigureAi, aiAvailable, c
         <span>PDF, Word, Excel, CSV or text · 4 MB total</span>
       </div>}
     </dialog>;
-  return <AssistantContext.Provider value={{ open, toggle, openTurn, openTable, pending, homePanel: home ? panel : null,
-    openChat: (trigger, id) => {
-      if (id ? !chat.openConversation(id) : !chat.newConversation()) return;
-      finishConversationTransition();
-      if (!open) toggle(trigger);
-    },
+  return <AssistantContext.Provider value={{ open, toggle, openTurn, openTable, currentReport, explain, pending, startNewChat, homePanel: home ? panel : null,
     getTurnMessages: (turnId) => conversation.filter((message) => message.turnId === turnId).map(({ role, content }) => ({ role, content })) }}>
     {children}
     {!home && panel}

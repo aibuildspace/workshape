@@ -1,10 +1,12 @@
-import { ChevronRight, FileText, GitCompareArrows } from "lucide-react";
+import { ChevronRight, FileText, GitCompareArrows, Link2 } from "lucide-react";
 import Markdown from "react-markdown";
 import { mapMarkdown, mapOrder } from "@/lib/map-markdown";
 import type { DepartmentMap } from "@/lib/department-process-maps";
 import { compareDepartmentMaps, type BoxField } from "@/lib/department-map-comparison";
 import { mapReviewIssues } from "@/lib/department-map-review";
+import type { MapDiscovery } from "@/lib/map-discovery";
 
+type Source = { id: string; kind: string; name: string; href?: string };
 type Box = DepartmentMap["steps"][number];
 type Link = DepartmentMap["connections"][number];
 type ValueChange = { field: string; before: string; after: string };
@@ -32,8 +34,97 @@ function ChangedValues({ values }: { values: ValueChange[] }) {
     </dd></div>)}</dl>;
 }
 
+function resourceType(kind: string, href?: string) {
+  const type = kind === "Published app" ? "Request form" : kind;
+  return href ? type : type + " · Reference only";
+}
+
+export function MapDiscoveryReview({ current, proposed, offered, sources, discovery, disabled, onChange }: {
+  current: DepartmentMap; proposed?: DepartmentMap; offered?: DepartmentMap; sources: Source[]; discovery?: MapDiscovery;
+  disabled: boolean; onChange: (stepId: string, sourceIds: string[]) => void;
+}) {
+  const map = proposed ?? current;
+  const { references = [], observations = [], gaps = [] } = discovery ?? {};
+  const order = mapOrder(map);
+  const catalog = new Map(sources.map((source) => [source.id, source]));
+  const original = new Map((offered ?? current).steps.map((step) => [step.id, step.sourceIds]));
+  const saved = new Map(current.steps.map((step) => [step.id, step.sourceIds]));
+  // A source can be accepted for one step and excluded from another. Use
+  // the original order even after toggling off and on again.
+  const included = new Set<Source>();
+  const linked = [...order.visited].flatMap((id) => {
+    const step = order.boxes.get(id)!;
+    const options = [...new Set([...(original.get(id) ?? []), ...step.sourceIds])];
+    const resources = options.flatMap((key) => catalog.get(key) ?? []);
+    for (const source of resources) if (step.sourceIds.includes(source.id)) included.add(source);
+    return resources.length ? [{ step, resources, options }] : [];
+  });
+  const needs = gaps.flatMap(({ stepId, need }) => {
+    const step = order.boxes.get(stepId);
+    if (!step) return [];
+    const suggested = original.get(stepId) ?? [];
+    const choice = step.sourceIds.find((id) => !suggested.includes(id));
+    const options = sources.filter(({ id }) => !suggested.includes(id));
+    return [{ step, need, choice, options }];
+  });
+  const resolved = needs.every(({ choice }) => choice);
+  const activities = [...included].flatMap(({ id, name }) => {
+    const labels = observations.filter(({ sourceId }) => sourceId === id).map(({ activity }) => activity);
+    return labels.length ? [{ id, name, labels }] : [];
+  });
+  if (!linked.length && !needs.length && !references.length) return null;
+  let heading = proposed ? "Linked in this preview" : "Linked resources";
+  if (!linked.length) heading = "Approved maps checked";
+  else if (!included.size) heading = "Choose links";
+  return <section className="map-discovery" aria-label="Resource review">
+    {!!needs.length && <div className="map-discovery-gaps" data-resolved={resolved}>
+      <strong>{resolved ? "Selected resources" : "Possible gaps"}</strong>
+      {needs.map(({ step, need, choice, options }) => <div key={step.id}>
+        <p><b>{boxName(map, step.id)}</b> · {need}</p>
+        {choice || (options.length > 0 && step.sourceIds.length < 5) ?
+          <select aria-label={`Link a resource for ${boxName(map, step.id)}`} value={choice ?? ""} disabled={disabled}
+            onChange={(event) => {
+              const ids = step.sourceIds.filter((id) => id !== choice);
+              onChange(step.id, event.target.value ? [...ids, event.target.value] : ids);
+            }}>
+            <option value="">Choose a resource…</option>
+            {options.map(({ id, kind, name, href }) =>
+              <option key={id} value={id}>{name} · {resourceType(kind, href)}</option>)}
+          </select> :
+          <small>{step.sourceIds.length >= 5 ? "This step has the maximum of five links." : "No other department resources available."}</small>}
+      </div>)}
+    </div>}
+    {(!!linked.length || !!references.length) && <details className="process-proposal-outline">
+      <summary><Link2 /><span className="map-proposal-resources">
+        <strong>{heading}</strong>
+        {[...included].map(({ name }) => name).join(" · ")}
+      </span><ChevronRight /></summary>
+      {!!linked.length && <dl>{linked.map(({ step, resources, options }) => <div key={step.id}>
+        <dt>{order.numbers.get(step.id)}. {step.label}</dt>
+        {resources.map(({ id, name, kind, href }) => {
+          const checked = step.sourceIds.includes(id);
+          const suggested = original.get(step.id)?.includes(id) && !saved.get(step.id)?.includes(id);
+          const atLimit = !checked && step.sourceIds.length >= 5;
+          return <dd key={id} data-selected={checked}>
+            {suggested && <input type="checkbox" aria-label={`Include ${name} for ${boxName(map, step.id)}`}
+              checked={checked} disabled={disabled || atLimit}
+              onChange={() => onChange(step.id, options.filter((key) => key === id ? !checked : step.sourceIds.includes(key)))} />}
+            <span>{href ? <a href={href} target="_blank" rel="noopener noreferrer">{name}</a> : name} · {resourceType(kind, href)}
+              {atLimit ? " · Five links selected" : !checked ? " · Excluded" : suggested ? " · New link" : ""}
+            </span>
+          </dd>;
+        })}
+      </div>)}</dl>}
+      {!!references.length && <p><strong>Approved maps</strong> {references.map(({ name, version }) => name + " v" + version).join(" · ")}</p>}
+      {!!activities.length && <div><strong>Recurring activity</strong>
+        {activities.map(({ id, name, labels }) => <p key={id}>{name} · {labels.join(", ")}</p>)}
+      </div>}
+    </details>}
+  </section>;
+}
+
 export function ProcessMapProposal({ current, proposed, sources }: {
-  current: DepartmentMap; proposed: DepartmentMap; sources: { id: string; kind: string; name: string }[];
+  current: DepartmentMap; proposed: DepartmentMap; sources: Source[];
 }) {
   const changes = compareDepartmentMaps(current, proposed);
   const { boxes, links } = changes;

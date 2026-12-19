@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { Actor } from "./accounts";
-import { db, transaction } from "./db";
+import { accountById, type Actor } from "./accounts";
+import { db, joinOrStartTransaction, transaction } from "./db";
 import { delimitedFinanceRows, ledgerHeaders, planHeaders, readFinanceFile, type FinanceUploadKind } from "./finance-file";
 import { ledgerComparisonKeys, type LedgerAnalysisScope, type LedgerEvidence, type LedgerPosting, type LedgerPostings,
   type LedgerPostingScope, type LedgerScope, type LedgerVarianceSource } from "./finance-ledger-types";
@@ -20,9 +20,9 @@ export const financeLedgerQuestionSchema = financeLedgerScopeSchema.extend({
   comparison: z.enum(ledgerComparisonKeys), question: z.string().trim().min(1).max(600),
 }).strict();
 export const financeLedgerPostingsSchema = financeLedgerScopeSchema.extend({
-  journal: codeSchema.optional(),
+  start: periodSchema.optional(), journal: codeSchema.optional(),
   after: z.string().regex(/^[1-9]\d{0,15}$/).transform(Number).pipe(z.number().int().positive()).optional(),
-}).strict();
+}).strict().refine(({ start, period, journal }) => !start || start <= period && (!journal || start === period));
 
 function unavailable() { return new WorkflowError("This Finance workspace is unavailable or you do not have access.", 404); }
 function row(domainId: string) {
@@ -70,9 +70,15 @@ export function assignedFinanceVariances(actor: Actor) {
     }[];
   return rows.filter(({ domainId }) => canReadDomain(actor, domainId));
 }
-const financeViews = { "finance-actuals": "actuals", "finance-planner": "budgets", "finance-forecast": "forecasts", "finance-spend-tool": "spend", "finance-close": "close" } as const;
+const financeViews = { "finance-actuals": "actuals", "finance-planner": "budgets", "finance-forecast": "forecasts", "finance-spend-tool": "spend", "finance-close": "close", "finance-reports": "reports" } as const;
+export function reportsInstalled(id: string) {
+  return !!db().prepare("SELECT 1 FROM module_tools WHERE domain_id=? AND tool_id='finance-reports'").get(id);
+}
 export function financeToolCatalog(actor: Actor) {
-  return financeDepartments(actor).flatMap((domain) => financeToolIds.map((id) => {
+  const current = accountById(actor.id);
+  if (!current) return [];
+  return financeDepartments(current).flatMap((domain) => financeToolIds
+    .filter(id => id !== "finance-reports" || reportsInstalled(domain.id)).map((id) => {
     const tool = libraryToolManifest(id);
     return { id, name: tool.name, description: tool.description, domain, view: financeViews[id],
       objectName: Object.values(tool.objects).map(({ name }) => name).join(" · ") };
@@ -80,10 +86,18 @@ export function financeToolCatalog(actor: Actor) {
 }
 export function financeObjectCatalog(actor: Actor) {
   const objects = new Map(financeToolIds.flatMap((id) => Object.values(libraryToolManifest(id).objects).map((object) => [object.id, object] as const)));
-  const views: Record<string, string> = { "finance-ledger": "actuals", "finance-budgets": "budgets", "finance-spend": "spend", "finance-reviews": "close" };
-  return financeDepartments(actor).flatMap((domain) => financeObjects.map((id) => {
+  const views: Record<string, string> = { "finance-dashboard":"reports", "finance-ledger": "actuals", "finance-budgets": "budgets", "finance-spend": "spend", "finance-reviews": "close" };
+  const current = accountById(actor.id);
+  if (!current) return [];
+  return financeDepartments(current).flatMap((domain) => financeObjects
+    .filter(id=>id!=="finance-dashboard" || reportsInstalled(domain.id)).map((id) => {
     const object = objects.get(id)!;
-    return { id, name: object.name, description: object.description, domain, view: views[id] };
+    const dashboard = id==="finance-dashboard";
+    const currentLayout = dashboard && db().prepare(`SELECT revision, json_extract(layout,'$.title') AS title
+      FROM finance_dashboard_versions WHERE domain_id=? ORDER BY revision DESC LIMIT 1`).get(domain.id);
+    const description = currentLayout ? `${currentLayout.title} · Layout v${currentLayout.revision} · Refresh from the ledger and approved budgets` : object.description;
+    const href = `/finance/${domain.id}?view=${views[id]}` + (dashboard ? "&report=dashboard" : "");
+    return { id, name:object.name, description, domain, view:views[id], href };
   }));
 }
 export function installFinance(actor: Actor, domainId: string) {
@@ -114,7 +128,19 @@ export function importLedger(actor: Actor, domainId: string, filename: string, t
   return saveLedger(actor, domainId, filename, text, delimitedFinanceRows(text, ledgerHeaders));
 }
 
-function saveLedger(actor: Actor, domainId: string, filename: string, source: string | Buffer, rows: string[][]) {
+export type FinanceJournalLine = {account:string; center:string; description:string; debit:number; credit:number};
+
+export function postFinanceJournal(actor:Actor, domainId:string, journal:string, month:string, lines:FinanceJournalLine[]) {
+  const current = accountById(actor.id);
+  if (!current) throw unavailable();
+  scope(current,domainId,true);
+  if (!lines.length || lines.some(l=>![l.debit,l.credit].every(Number.isSafeInteger)))
+    throw new WorkflowError("Review the journal amounts before posting.");
+  const rows = lines.map(l=>[journal,month,l.account,l.center,l.description,(l.debit/100).toFixed(2),(l.credit/100).toFixed(2)]);
+  return saveLedger(actor,domainId,journal,JSON.stringify(rows),rows,"posted");
+}
+
+function saveLedger(actor: Actor, domainId: string, filename: string, source: string | Buffer, rows: string[][], action="imported") {
   const entries = rows
     .map(([journal, p, account, center, description, debit, credit]) => {
       if (!journal || journal.length > 80 || description.length > 300) throw new WorkflowError("Each journal needs a reference and a short description.");
@@ -130,7 +156,7 @@ function saveLedger(actor: Actor, domainId: string, filename: string, source: st
   }
   if ([...journals.values()].some((total) => total !== 0n)) throw new WorkflowError("Every journal must balance within its period.");
   const digest = createHash("sha256").update(source).digest("hex");
-  return transaction(() => {
+  return joinOrStartTransaction(() => {
     if (entries.some((item) => db().prepare("SELECT 1 FROM finance_closes WHERE domain_id = ? AND period = ?")
       .get(domainId, item.period))) throw new WorkflowError("A signed period cannot receive new ledger entries.", 409);
     if (entries.some((item) => db().prepare(`SELECT 1 FROM finance_ledger_entries
@@ -146,7 +172,7 @@ function saveLedger(actor: Actor, domainId: string, filename: string, source: st
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const item of entries) insert.run(domainId, id, item.journal, item.period, item.account, item.center,
       item.description, item.debitCents, item.creditCents);
-    event(domainId, "import", id, "imported", actor, `${entries.length} journal lines`);
+    event(domainId, "import", id, action, actor, `${entries.length} journal lines`);
     return { id, count: entries.length };
   });
 }
@@ -165,9 +191,7 @@ function saveFinanceVersion(actor: Actor, domainId: string, kind: "budget" | "fo
   const keys = lines.map((item) => `${item.period}\0${item.account}\0${item.center}`);
   if (new Set(keys).size !== lines.length) throw new WorkflowError("A budget version cannot repeat the same period, account, and cost centre.");
   return transaction(() => {
-    const base = kind === "forecast" ? db().prepare(`SELECT id FROM finance_versions WHERE domain_id = ?
-      AND kind = 'budget' AND status = 'approved' ORDER BY approved_at DESC, id DESC LIMIT 1`)
-      .get(domainId) as { id: string } | undefined : undefined;
+    const base = kind === "forecast" ? latestApprovedPlan(domainId,"budget") : undefined;
     if (kind === "forecast" && !base) throw new WorkflowError("Approve a budget before creating a forecast.");
     const id = randomUUID(), at = new Date().toISOString();
     db().prepare(`INSERT INTO finance_versions
@@ -219,6 +243,10 @@ export function approveFinanceVersion(actor: Actor, domainId: string, id: string
 
 const dimensionInput = z.object({ period: periodSchema, account: codeSchema, costCenter: codeSchema });
 const varianceInput = dimensionInput.extend({ note: noteSchema });
+const manualVarianceInput = varianceInput.extend({
+  journal: z.union([codeSchema, z.literal("")]).optional(),
+  confirmUnmatched: z.literal("yes").optional(),
+});
 const ledgerVarianceInput = varianceInput.extend({
   comparison: z.enum(ledgerComparisonKeys), fingerprint: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(),
 }).strict();
@@ -238,23 +266,34 @@ function assertOpenVariancePeriod(domainId: string, selectedPeriod: string) {
     throw new WorkflowError("This period is signed off. Choose an open period.", 409);
 }
 
-function insertVariance(actor: Actor, domainId: string, id: string, data: z.infer<typeof varianceInput>, source?: LedgerVarianceSource) {
+function insertVariance(actor: Actor, domainId: string, id: string, data: z.infer<typeof varianceInput>, source?: LedgerVarianceSource, journal?: string) {
   db().prepare(`INSERT INTO finance_variances
-    (id, domain_id, period, account, cost_center, note, status, created_by, created_at, assignee_id, source_snapshot)
-    VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`)
+    (id, domain_id, period, account, cost_center, note, status, created_by, created_at, assignee_id, source_snapshot, source_journal)
+    VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`)
     .run(id, domainId, data.period, data.account, data.costCenter, data.note, actor.id, new Date().toISOString(),
-      actor.id, source ? JSON.stringify(source) : null);
+      actor.id, source ? JSON.stringify(source) : null, journal || null);
   event(domainId, "variance", id, "opened", actor, data.note);
   return id;
 }
 
 export function addVariance(actor: Actor, domainId: string, input: unknown) {
   scope(actor, domainId);
-  const parsed = varianceInput.safeParse(input);
+  const parsed = manualVarianceInput.safeParse(input);
   if (!parsed.success) throw new WorkflowError("Enter a period, account, cost centre, and explanation.");
   return transaction(() => {
-    assertOpenVariancePeriod(domainId, parsed.data.period);
-    return insertVariance(actor, domainId, randomUUID(), parsed.data);
+    const data = parsed.data;
+    assertOpenVariancePeriod(domainId, data.period);
+    if (data.journal && !db().prepare(`SELECT 1 FROM finance_ledger_entries
+      WHERE domain_id = ? AND period = ? AND account = ? AND cost_center = ? AND journal = ?`)
+      .get(domainId, data.period, data.account, data.costCenter, data.journal))
+      throw new WorkflowError("Check the journal reference for this period, account and cost centre.");
+    const comparison = financeLedgerEvidence(actor, domainId, { ...data, comparison: "budget" });
+    const row = comparison.evidence[0];
+    if (!row && !data.confirmUnmatched &&
+        !financePlanLines(data.period, financeApprovedPlans(domainId, data.period).forecastId, data).length)
+      throw new WorkflowError("Check the account and cost centre or confirm the unmatched combination.");
+    const source = ledgerVarianceSource("budget", comparison, row);
+    return insertVariance(actor, domainId, randomUUID(), data, source ?? undefined, data.journal);
   });
 }
 
@@ -305,16 +344,23 @@ export function resolveVariance(actor: Actor, domainId: string, id: string, evid
     event(domainId, "variance", id, "resolved", actor, evidence.trim());
   });
 }
-export function requestSpend(actor: Actor, domainId: string, input: unknown) {
+export const spendInput = dimensionInput.extend({ title: z.string().trim().min(2).max(120), amount: z.string().trim().max(16), reason: noteSchema });
+
+export function validateSpendRequest(actor: Actor, domainId: string, input: unknown) {
   scope(actor, domainId);
-  const parsed = dimensionInput.extend({ title: z.string().trim().min(2).max(120), amount: z.string(), reason: noteSchema }).safeParse(input);
+  const parsed = spendInput.safeParse(input);
   if (!parsed.success) throw new WorkflowError("Complete the spend request, including its amount and reason.");
   const amount = money(parsed.data.amount);
   if (amount <= 0) throw new WorkflowError("Spend amount must be greater than zero.");
-  const id = randomUUID(), at = new Date().toISOString(), data = parsed.data;
-  transaction(() => {
-    if (db().prepare("SELECT 1 FROM finance_closes WHERE domain_id = ? AND period = ?").get(domainId, data.period))
-      throw new WorkflowError("This period is signed off. Choose an open period.", 409);
+  if (db().prepare("SELECT 1 FROM finance_closes WHERE domain_id = ? AND period = ?").get(domainId, parsed.data.period))
+    throw new WorkflowError("This period is signed off. Choose an open period.", 409);
+  return { data: parsed.data, amount };
+}
+
+export function requestSpend(actor: Actor, domainId: string, input: unknown) {
+  const id = randomUUID(), at = new Date().toISOString();
+  joinOrStartTransaction(() => {
+    const { data, amount } = validateSpendRequest(actor, domainId, input);
     db().prepare(`INSERT INTO finance_spend
       (id, domain_id, title, period, account, cost_center, amount_cents, reason, status, requested_by, requested_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`)
@@ -324,8 +370,7 @@ export function requestSpend(actor: Actor, domainId: string, input: unknown) {
   return id;
 }
 function availableForSpend(domainId: string, p: string, account: string, center: string) {
-  const version = db().prepare(`SELECT id FROM finance_versions WHERE domain_id = ? AND kind = 'budget'
-    AND status = 'approved' ORDER BY approved_at DESC LIMIT 1`).get(domainId) as { id: string } | undefined;
+  const version = latestApprovedPlan(domainId,"budget");
   if (!version) return null;
   const line = db().prepare(`SELECT amount_cents AS amount FROM finance_lines
     WHERE version_id = ? AND period = ? AND account = ? AND cost_center = ?`)
@@ -380,6 +425,16 @@ export function reconcileSpend(actor: Actor, domainId: string, id: string, journ
     event(domainId, "spend", id, "matched to ledger", actor, journal.trim());
   });
 }
+function outstandingReviews(domainId: string, month: string) {
+  // Count the whole month, including records beyond the visible lists.
+  return db().prepare(`SELECT
+    (SELECT COUNT(*) FROM finance_variances WHERE domain_id = ? AND period = ? AND status = 'open') AS open,
+    COUNT(*) FILTER (WHERE status = 'pending') AS pending,
+    COUNT(*) FILTER (WHERE status = 'approved' AND posted_journal IS NULL) AS unmatched
+    FROM finance_spend WHERE domain_id = ? AND period = ?`).get(domainId, month, domainId, month) as
+    { open: number; pending: number; unmatched: number };
+}
+
 export function signClose(actor: Actor, domainId: string, p: string, note: string) {
   scope(actor, domainId, true);
   const selected = period(p);
@@ -387,28 +442,21 @@ export function signClose(actor: Actor, domainId: string, p: string, note: strin
   return transaction(() => {
     if (!db().prepare("SELECT 1 FROM finance_ledger_entries WHERE domain_id = ? AND period = ? LIMIT 1").get(domainId, selected))
       throw new WorkflowError("Import ledger entries for this period before signing off.");
-    const budget = db().prepare(`SELECT id FROM finance_versions WHERE domain_id = ? AND kind = 'budget'
-      AND status = 'approved' ORDER BY approved_at DESC LIMIT 1`).get(domainId) as { id: string } | undefined;
-    if (!budget)
-      throw new WorkflowError("Approve a budget before signing off.");
-    if (!db().prepare("SELECT 1 FROM finance_lines WHERE version_id = ? AND period = ?").get(budget.id, selected))
-      throw new WorkflowError("The approved budget has no lines for this period.");
-    if (db().prepare("SELECT 1 FROM finance_variances WHERE domain_id = ? AND period = ? AND status = 'open'").get(domainId, selected))
-      throw new WorkflowError("Resolve open variances for this period before signing off.");
-    if (db().prepare("SELECT 1 FROM finance_spend WHERE domain_id = ? AND period = ? AND status = 'pending'").get(domainId, selected))
-      throw new WorkflowError("Decide pending spend requests for this period before signing off.");
-    if (db().prepare(`SELECT 1 FROM finance_spend WHERE domain_id = ? AND period = ? AND status = 'approved'
-      AND posted_journal IS NULL`).get(domainId, selected))
-      throw new WorkflowError("Match approved spend requests to ledger journals before signing off.");
     if (db().prepare("SELECT 1 FROM finance_closes WHERE domain_id = ? AND period = ?").get(domainId, selected))
       throw new WorkflowError("This period is already signed off.", 409);
+    const { budgetId, forecastId } = financeApprovedPlans(domainId, selected);
+    if (!budgetId) throw new WorkflowError("Approve a budget before signing off.");
+    if (!db().prepare("SELECT 1 FROM finance_lines WHERE version_id = ? AND period = ?").get(budgetId, selected))
+      throw new WorkflowError("The approved budget has no lines for this period.");
+    const { open, pending, unmatched } = outstandingReviews(domainId, selected);
+    if (open) throw new WorkflowError("Resolve open variances for this period before signing off.");
+    if (pending) throw new WorkflowError("Decide pending spend requests for this period before signing off.");
+    if (unmatched) throw new WorkflowError("Match approved spend requests to ledger journals before signing off.");
     const id = randomUUID();
-    const forecast = db().prepare(`SELECT id FROM finance_versions WHERE domain_id = ? AND kind = 'forecast'
-      AND status = 'approved' ORDER BY approved_at DESC LIMIT 1`).get(domainId) as { id: string } | undefined;
     db().prepare(`INSERT INTO finance_closes
       (id, domain_id, period, note, signed_by, signed_at, budget_version_id, forecast_version_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, domainId, selected, note.trim(), actor.id, new Date().toISOString(), budget.id, forecast?.id ?? null);
+      .run(id, domainId, selected, note.trim(), actor.id, new Date().toISOString(), budgetId, forecastId ?? null);
     event(domainId, "close", id, "signed", actor, note.trim());
     return id;
   });
@@ -440,21 +488,48 @@ function financePlanLines(selectedPeriod: string, versionId?: string, filter: Fi
     (FinanceDimension & { amount: number })[];
 }
 
+function latestApprovedPlan(domainId: string, kind: "budget" | "forecast") {
+  // Approvals can share a millisecond. The audit sequence records their actual order.
+  return db().prepare(`SELECT v.id FROM finance_versions v
+    LEFT JOIN finance_events e ON e.domain_id = v.domain_id AND e.entity_id = v.id
+      AND e.entity_kind = 'version' AND e.action = 'approved'
+    WHERE v.domain_id = ? AND v.kind = ? AND v.status = 'approved'
+    ORDER BY v.approved_at DESC, e.id DESC, v.rowid DESC LIMIT 1`)
+    .get(domainId,kind) as { id:string } | undefined;
+}
+
 function financeApprovedPlans(domainId: string, selectedPeriod: string) {
   const close = db().prepare(`SELECT budget_version_id AS budgetId, forecast_version_id AS forecastId
     FROM finance_closes WHERE domain_id = ? AND period = ?`).get(domainId, selectedPeriod) as
     { budgetId: string | null; forecastId: string | null } | undefined;
-  if (close) return { budgetId: close.budgetId ?? undefined, forecastId: close.forecastId ?? undefined };
-  const approved = db().prepare(`SELECT id FROM finance_versions WHERE domain_id = ? AND kind = ? AND status = 'approved'
-    ORDER BY approved_at DESC, created_at DESC, rowid ASC LIMIT 1`);
-  const latest = (kind: "budget" | "forecast") => (approved.get(domainId, kind) as { id: string } | undefined)?.id;
-  return { budgetId: latest("budget"), forecastId: latest("forecast") };
+  if (close) return { signed:true, budgetId: close.budgetId ?? undefined, forecastId: close.forecastId ?? undefined };
+  return { signed:false, budgetId: latestApprovedPlan(domainId,"budget")?.id, forecastId: latestApprovedPlan(domainId,"forecast")?.id };
 }
 
 function priorFinancePeriod(value: string) {
   const [year, month] = value.split("-").map(Number);
   if (month > 1) return `${String(year).padStart(4, "0")}-${String(month - 1).padStart(2, "0")}`;
   return year > 0 ? `${String(year - 1).padStart(4, "0")}-12` : null;
+}
+
+// Use the same plan selection as Budget vs actuals, including the original budget at close.
+export function dashboardMonths(actor: Actor, domainId: string, through: string, center: string) {
+  const current = accountById(actor.id);
+  if (!current || !reportsInstalled(domainId)) throw unavailable();
+  scope(current, domainId);
+  const filter = center ? {costCenter:code(center)} : {};
+  const months = [];
+  let selected: string | null = period(through);
+  for (let i=0; selected && i<6; i++) {
+    const {budgetId, signed} = financeApprovedPlans(domainId,selected);
+    const actuals = financeActuals(domainId,selected,filter);
+    const budgets = financePlanLines(selected,budgetId,filter);
+    const posted = actuals.length>0 || !!(center && db().prepare(
+      "SELECT 1 FROM finance_ledger_entries WHERE domain_id=? AND period=? LIMIT 1").get(domainId,selected));
+    months.unshift({period:selected,signed,actuals,budgets,posted});
+    selected = priorFinancePeriod(selected);
+  }
+  return months;
 }
 
 export function requireFinanceLedgerAccess(actor: Actor, domainId: string) {
@@ -506,14 +581,16 @@ export function ledgerVarianceFingerprint(domainId: string, dimensions: LedgerSc
 export function financeLedgerPostings(actor: Actor, domainId: string, selection: LedgerPostingScope & { after?: number }): LedgerPostings {
   requireFinanceLedgerAccess(actor, domainId);
   const chosenPeriod = period(selection.period);
+  const start = selection.start === undefined ? chosenPeriod : period(selection.start);
+  if (start > chosenPeriod || (selection.journal && start !== chosenPeriod)) throw new WorkflowError("Choose a valid ledger period or a single journal month.");
   const { condition, values } = financeDimensions(selection);
   const journalFilter = selection.journal ? "AND journal = ?" : "";
   if (selection.journal) values.push(code(selection.journal));
   const pageSize = 25;
-  const rows = db().prepare(`SELECT id, journal, account, cost_center AS costCenter, description,
+  const rows = db().prepare(`SELECT id, period, journal, account, cost_center AS costCenter, description,
     debit_cents AS debit, credit_cents AS credit FROM finance_ledger_entries
-    WHERE domain_id = ? AND period = ? AND id > ? ${condition} ${journalFilter} ORDER BY id LIMIT ?`)
-    .all(domainId, chosenPeriod, selection.after ?? 0, ...values, pageSize + 1) as LedgerPosting[];
+    WHERE domain_id = ? AND period BETWEEN ? AND ? AND id > ? ${condition} ${journalFilter} ORDER BY id LIMIT ?`)
+    .all(domainId, start, chosenPeriod, selection.after ?? 0, ...values, pageSize + 1) as LedgerPosting[];
   return { rows: rows.slice(0, pageSize).map((row) => ({ ...row })), next: rows.length > pageSize ? rows[pageSize - 1].id : null };
 }
 
@@ -563,12 +640,12 @@ export function financeDetail(actor: Actor, domainId: string, selectedPeriod?: s
   }).sort((a, b) => a.account.localeCompare(b.account) || a.costCenter.localeCompare(b.costCenter));
   const variances = (db().prepare(`SELECT v.id, v.period, v.account, v.cost_center AS costCenter, v.note, v.status,
     v.assignee_id AS assigneeId, a.name AS assigneeName, v.resolution_note AS resolutionNote,
-    v.created_at AS createdAt, u.name AS createdBy, v.source_snapshot AS source FROM finance_variances v
+    v.created_at AS createdAt, u.name AS createdBy, v.source_snapshot AS source, v.source_journal AS journal FROM finance_variances v
     JOIN users u ON u.id = v.created_by LEFT JOIN users a ON a.id = v.assignee_id
-    WHERE v.domain_id = ? AND v.period = ? ORDER BY (v.id = ?) DESC, v.created_at DESC LIMIT 100`)
+    WHERE v.domain_id = ? AND v.period = ? ORDER BY (v.id = ?) DESC, (v.status = 'open') DESC, v.created_at DESC LIMIT 100`)
     .all(domainId, chosenPeriod, selectedVarianceId?.slice(0, 80) ?? "") as { id: string; period: string; account: string; costCenter: string; note: string; status: string;
       assigneeId: string | null; assigneeName: string | null; resolutionNote: string | null; createdAt: string; createdBy: string;
-      source: string | null }[]).map(({ source, ...variance }) => ({ ...variance, source: parseVarianceSource(source) }));
+      source: string | null; journal: string | null }[]).map(({ source, ...variance }) => ({ ...variance, source: parseVarianceSource(source) }));
   const members = canManage ? db().prepare(`SELECT m.user_id AS id, u.name FROM domain_memberships m
     JOIN users u ON u.id = m.user_id WHERE m.domain_id = ? ORDER BY u.name`).all(domainId) as
     { id: string; name: string }[] : [];
@@ -576,7 +653,8 @@ export function financeDetail(actor: Actor, domainId: string, selectedPeriod?: s
     s.reason, s.status, s.decision_note AS decisionNote, s.posted_journal AS postedJournal,
     s.requested_at AS requestedAt, u.name AS requestedBy
     FROM finance_spend s JOIN users u ON u.id = s.requested_by WHERE s.domain_id = ? AND s.period = ?
-    ORDER BY s.requested_at DESC LIMIT 100`)
+    ORDER BY (s.status = 'pending' OR (s.status = 'approved' AND s.posted_journal IS NULL)) DESC,
+      s.requested_at DESC LIMIT 100`)
     .all(domainId, chosenPeriod) as { id: string; title: string; period: string; account: string; costCenter: string; amount: number;
       reason: string; status: string; decisionNote: string | null; postedJournal: string | null;
       requestedAt: string; requestedBy: string }[];
@@ -586,8 +664,11 @@ export function financeDetail(actor: Actor, domainId: string, selectedPeriod?: s
     u.name AS actorName FROM finance_events e JOIN users u ON u.id = e.actor_id
     WHERE e.domain_id = ? ORDER BY e.id DESC LIMIT 25`).all(domainId) as
     { action: string; entityKind: string; note: string; createdAt: string; actorName: string }[];
-  return { domain, actorId: actor.id, canManage, imports, versions, period: chosenPeriod, comparison,
+  const payrollCurrency = db().prepare("SELECT currency FROM payroll_account_maps WHERE finance_id=? LIMIT 1")
+    .get(domainId)?.currency as string | undefined;
+  return { domain, actorId: actor.id, canManage, reportsInstalled: reportsInstalled(domainId), payrollCurrency, imports, versions, period: chosenPeriod, comparison,
     selectedVersion, planComparison, variances, members, spends: spendsWithAvailability, closes, events, budgetId, forecastId,
+    outstanding: canManage ? outstandingReviews(domainId, chosenPeriod) : null,
     hasActualLines: actuals.length > 0,
     hasBudgetLines: budgets.length > 0, hasForecastLines: forecasts.length > 0, hasSelectedLines: selectedLines.length > 0 };
 }

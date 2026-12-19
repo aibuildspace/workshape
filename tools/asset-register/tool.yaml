@@ -1,0 +1,58 @@
+schema_version: 1
+id: asset-register
+version: 1
+name: Asset register
+kind: asset_register
+description: Track equipment, who has it and when it’s due back.
+template:
+  description: Register equipment, issue it to department members, and record returns and retirements.
+  suggested_department: Operations
+objects:
+  team-assets:
+    id: team-assets
+    kind: team_assets
+    name: Assets
+    description: Tagged equipment, locations, custody and return history
+table_bindings:
+  adapter: asset-register.sqlite.v1
+  operational:
+    - team_assets
+    - team_resource_events
+  dbt_models: []
+  dbt_usage: none
+access_policy: assets.department.v1
+role_assignment: existing_policy
+access_summary: Department members can look up assets. Administrators register, issue, return, retire and restore equipment.
+roles:
+  administrator:
+    name: Department administrator
+    description: Manage records and record changes for this department.
+  member:
+    name: Department member
+    description: Read department records and history.
+forms:
+  create:
+    title: Register asset
+    implementation: assets.create
+    contract: assets.record.v1
+    audience: department_admin
+  change:
+    title: Update asset
+    implementation: assets.change
+    contract: assets.change.v1
+    audience: department_admin
+views:
+  workspace:
+    title: Asset register
+    implementation: assets.workspace
+    audience: department_member
+imports: {}
+skills: {}
+workflow:
+  implementation: assets.transitions.v1
+  states:
+    available: Available
+    issued: On loan
+    retired: Retired
+  summary: Lend available assets to department members with a due date. Record returns before retirement.
+defaults: {}

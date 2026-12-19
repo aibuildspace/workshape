@@ -4,8 +4,10 @@ import type { AppLinkScore } from "./ai-chat-scoring";
 
 export const chatEventsType = "application/x-ndjson";
 
-export type ChatReplyPayload = ResolvedChatReply["response"] & { traceId: string | null; checks: ChatChecks; promptPilot?: true };
+export type ChatReplyPayload = ResolvedChatReply["response"] & { reportReply?: import("../components/report-chat").ReportReply; traceId: string | null; checks: ChatChecks; promptPilot?: true };
 export type ChatReplyEvent =
+  | { type: "review"; groups:number }
+  | { type: "error"; status:number; error:string }
   | { type: "reply"; reply: ChatReplyPayload }
   | { type: "assessment"; assessment: AppLinkScore };
 
